@@ -473,6 +473,22 @@ AddressSpaceSnapshot::WriteResult AddressSpaceSnapshot::write(const QString &fil
 }
 
 /*!
+    \fn QJsonObject AddressSpaceSnapshot::completionJson(const SnapshotInput &input)
+    \brief Returns the \c completion member that toJson() writes for \a input.
+    \param input Captured nodes and traversal outcome.
+
+    Callers that report the outcome of a written snapshot, such as the
+    command-line client, state the same state, reasons and counters as the
+    file this way without building the whole document again.
+*/
+QJsonObject AddressSpaceSnapshot::completionJson(const SnapshotInput &input)
+{
+    int unresolvedTypes = 0;
+    dataTypesArray(input.nodes, unresolvedTypes);
+    return completionObject(input.completion, unresolvedTypes);
+}
+
+/*!
     \fn AddressSpaceSnapshot::ReadResult AddressSpaceSnapshot::read(const QString &filePath)
     \brief Reads the snapshot file \a filePath.
     \param filePath Path of a \c{*.uasnapshot.json} file.

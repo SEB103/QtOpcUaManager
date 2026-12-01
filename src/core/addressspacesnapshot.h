@@ -61,6 +61,9 @@ QString formatName();
 /** Returns the snapshot document for \a input. */
 QJsonObject toJson(const SnapshotInput &input);
 
+/** Returns the \c completion member that toJson() writes for \a input. */
+QJsonObject completionJson(const SnapshotInput &input);
+
 /** Outcome of write(). */
 struct WriteResult
 {

@@ -387,6 +387,7 @@ void OpcUaService::setBackend(const QString &backend)
     m_endpointList.clear();
     m_endpointsDisplay.clear();
     emit endpointsChanged(m_endpointsDisplay);
+    emit endpointDescriptionsChanged(m_endpointList);
 
     m_backend = selectedBackend;
     emit backendChanged(m_backend);
@@ -504,6 +505,7 @@ void OpcUaService::discoverServers(const QString &hostOrUrl)
     m_endpointList.clear();
     m_endpointsDisplay.clear();
     emit endpointsChanged(m_endpointsDisplay);
+    emit endpointDescriptionsChanged(m_endpointList);
     m_serverCandidateUrls.clear();
     setLastError(QString());
 
@@ -581,6 +583,7 @@ void OpcUaService::requestEndpoints(const QString &serverUrl)
     if (!m_endpointsDisplay.isEmpty()) {
         m_endpointsDisplay.clear();
         emit endpointsChanged(m_endpointsDisplay);
+        emit endpointDescriptionsChanged(m_endpointList);
     }
     setLastError(QString());
 
@@ -2191,6 +2194,7 @@ void OpcUaService::getEndpointsComplete(const QList<QOpcUaEndpointDescription> &
     if (!m_endpointsDisplay.isEmpty()) {
         m_endpointsDisplay.clear();
         emit endpointsChanged(m_endpointsDisplay);
+        emit endpointDescriptionsChanged(m_endpointList);
     }
     if (statusCode != QOpcUa::UaStatusCode::Good) {
         setLastError(QStringLiteral("GetEndpoints failed: %1%2")
@@ -2249,6 +2253,7 @@ void OpcUaService::getEndpointsComplete(const QList<QOpcUaEndpointDescription> &
     }
 
     emit endpointsChanged(m_endpointsDisplay);
+    emit endpointDescriptionsChanged(m_endpointList);
 }
 
 /*!

@@ -79,6 +79,10 @@ add_subdirectory(qml)
 # connection; see runtime/CMakeLists.txt.
 add_subdirectory(runtime)
 
+# Build the headless command-line client (separate console executable) on the
+# shared OPC UA core; see cli/CMakeLists.txt.
+add_subdirectory(cli)
+
 qt_add_executable(appOpcUaManager
     app/main.cpp
     app/appcore.cpp

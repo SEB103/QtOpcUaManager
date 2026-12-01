@@ -473,6 +473,27 @@ add_dependencies(tst_serverprojectruntime OpcUaServerRuntime)
 
 add_test(NAME ServerProjectRuntime.Integration COMMAND tst_serverprojectruntime)
 
+# Integration test of the headless snapshot runner against the runtime.
+qt_add_executable(tst_snapshotrunner
+    integration/tst_snapshotrunner.cpp
+)
+
+target_link_libraries(tst_snapshotrunner
+    PRIVATE
+        OpcUaCliCore
+        ServerProjectCore
+        Qt6::OpcUa
+        Qt6::Test
+)
+
+target_compile_definitions(tst_snapshotrunner
+    PRIVATE OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+)
+
+add_dependencies(tst_snapshotrunner OpcUaServerRuntime)
+
+add_test(NAME SnapshotRunner.Integration COMMAND tst_snapshotrunner)
+
 # Integration test for the Security Test Lab: authentication enforcement and
 # encrypted-endpoint advertisement.
 qt_add_executable(tst_serversecurity

@@ -131,6 +131,8 @@ signals:
     void serversChanged(const QStringList &servers);
     /** Emitted when endpoint display rows change. */
     void endpointsChanged(const QStringList &endpoints);
+    /** Emitted with endpointsChanged(): the endpoints in the order connectToEndpoint() indexes them. */
+    void endpointDescriptionsChanged(const QList<QOpcUaEndpointDescription> &endpoints);
     /** Emitted when the session connection state changes. */
     void connectedChanged(bool connected);
     /** Emitted when the last user-visible error text changes. */
