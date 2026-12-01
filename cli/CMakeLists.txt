@@ -20,3 +20,19 @@ target_link_libraries(OpcUaCliCore
         Qt6::Core
         Qt6::OpcUa
 )
+
+# The console executable. It shares the client identity (organization and
+# application name) with the GUI, so both use the same client PKI.
+qt_add_executable(opcuamanager-cli
+    main.cpp
+    clicommands.cpp
+    clicommands.h
+)
+
+target_include_directories(opcuamanager-cli
+    PRIVATE "${OPCUA_GENERATED_DIR}"
+)
+
+target_link_libraries(opcuamanager-cli
+    PRIVATE OpcUaCliCore
+)

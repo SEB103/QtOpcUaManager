@@ -494,6 +494,28 @@ add_dependencies(tst_snapshotrunner OpcUaServerRuntime)
 
 add_test(NAME SnapshotRunner.Integration COMMAND tst_snapshotrunner)
 
+# Integration test of the opcuamanager-cli executable against the runtime.
+qt_add_executable(tst_cli
+    integration/tst_cli.cpp
+)
+
+target_link_libraries(tst_cli
+    PRIVATE
+        ServerProjectCore
+        Qt6::OpcUa
+        Qt6::Test
+)
+
+target_compile_definitions(tst_cli
+    PRIVATE
+        OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+        OPCUA_CLI_PATH="$<TARGET_FILE:opcuamanager-cli>"
+)
+
+add_dependencies(tst_cli OpcUaServerRuntime opcuamanager-cli)
+
+add_test(NAME Cli.Integration COMMAND tst_cli)
+
 # Integration test for the Security Test Lab: authentication enforcement and
 # encrypted-endpoint advertisement.
 qt_add_executable(tst_serversecurity

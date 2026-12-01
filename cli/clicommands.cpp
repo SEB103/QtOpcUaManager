@@ -1,0 +1,579 @@
+#include "clicommands.h"
+
+#include <QCommandLineParser>
+#include <QCoreApplication>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMutex>
+#include <QPointer>
+#include <QSaveFile>
+#include <QTextStream>
+
+#include <cstdio>
+#include <functional>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <csignal>
+#endif
+
+#include "core/addressspacesnapshot.h"
+#include "core/snapshotdiff.h"
+#include "core/snapshotrequest.h"
+#include "snapshotrunner.h"
+
+/*!
+    \namespace Cli
+    \inmodule OpcUaManager
+    \brief Subcommands and output contract of the \c opcuamanager-cli executable.
+
+    The executable has three subcommands: \c endpoints lists the endpoints of
+    a server, \c snapshot writes an address-space snapshot like
+    \e{Save Server Snapshot…} in the application, and \c diff compares two
+    snapshot files by namespace URI. None of them writes to a server.
+
+    Every run prints exactly one JSON object on stdout with \c apiVersion,
+    \c command and \c outcome (\c Complete, \c Incomplete, \c Cancelled or
+    \c Error, plus \c error for the last one). Log and progress lines go to
+    stderr and, with \c{--log <file>}, to that file. The exit code follows
+    Cli::ExitCode. Passwords are read from stdin only (\c{--password-stdin})
+    and never printed or logged.
+*/
+
+namespace {
+
+QMutex g_logMutex;               //!< Guards g_logFile.
+QFile *g_logFile = nullptr;      //!< Log file of --log; owned until exit.
+QPointer<SnapshotRunner> g_runner; //!< Runner cancelled by Ctrl+C.
+
+/*!
+ * \internal
+ * \brief Writes \a message of \a type to stderr and the log file.
+ */
+void messageHandler(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    const QString line = qFormatLogMessage(type, context, message) + QLatin1Char('\n');
+    const QByteArray bytes = line.toUtf8();
+    QMutexLocker locker(&g_logMutex);
+    std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stderr);
+    std::fflush(stderr);
+    if (g_logFile) {
+        g_logFile->write(bytes);
+        g_logFile->flush();
+    }
+}
+
+#ifdef Q_OS_WIN
+/*!
+ * \internal
+ * \brief Cancels the running operation on Ctrl+C or Ctrl+Break instead of ending the process.
+ */
+BOOL WINAPI consoleHandler(DWORD event)
+{
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
+        return FALSE;
+    if (SnapshotRunner *runner = g_runner.data())
+        QMetaObject::invokeMethod(runner, &SnapshotRunner::cancel, Qt::QueuedConnection);
+    return TRUE;
+}
+#else
+/*!
+ * \internal
+ * \brief Cancels the running operation on SIGINT.
+ */
+void signalHandler(int)
+{
+    if (SnapshotRunner *runner = g_runner.data())
+        QMetaObject::invokeMethod(runner, &SnapshotRunner::cancel, Qt::QueuedConnection);
+}
+#endif
+
+/*!
+ * \internal
+ * \brief Prints \a text unchanged on stdout.
+ */
+void printOut(const QByteArray &text)
+{
+    std::fwrite(text.constData(), 1, size_t(text.size()), stdout);
+    std::fflush(stdout);
+}
+
+/*!
+ * \internal
+ * \brief Prints the result object of \a command with \a outcome and \a members on stdout.
+ */
+void printResult(const QString &command, const QString &outcome, const QJsonObject &members)
+{
+    QJsonObject result = members;
+    result.insert(QStringLiteral("apiVersion"), Cli::kApiVersion);
+    result.insert(QStringLiteral("command"), command);
+    result.insert(QStringLiteral("outcome"), outcome);
+    printOut(QJsonDocument(result).toJson(QJsonDocument::Indented));
+}
+
+/*!
+ * \internal
+ * \brief Prints an error result for \a command with \a error and returns ExitError.
+ */
+int fail(const QString &command, const QString &error)
+{
+    qWarning().noquote() << "error:" << error;
+    printResult(command, QStringLiteral("Error"), {{QStringLiteral("error"), error}});
+    return Cli::ExitError;
+}
+
+/*!
+ * \internal
+ * \brief Returns the name of \a outcome as printed in the result.
+ */
+QString outcomeName(RunnerResult::Outcome outcome)
+{
+    switch (outcome) {
+    case RunnerResult::Outcome::Complete: return QStringLiteral("Complete");
+    case RunnerResult::Outcome::Incomplete: return QStringLiteral("Incomplete");
+    case RunnerResult::Outcome::Cancelled: return QStringLiteral("Cancelled");
+    case RunnerResult::Outcome::Error: break;
+    }
+    return QStringLiteral("Error");
+}
+
+/*!
+ * \internal
+ * \brief Returns the exit code of \a outcome.
+ */
+int exitCode(RunnerResult::Outcome outcome)
+{
+    switch (outcome) {
+    case RunnerResult::Outcome::Complete: return Cli::ExitOk;
+    case RunnerResult::Outcome::Incomplete: return Cli::ExitIncomplete;
+    case RunnerResult::Outcome::Cancelled: return Cli::ExitCancelled;
+    case RunnerResult::Outcome::Error: break;
+    }
+    return Cli::ExitError;
+}
+
+/*!
+ * \internal
+ * \brief The options shared by the subcommands that connect to a server.
+ */
+struct ConnectionOptions
+{
+    QCommandLineOption endpoint{QStringLiteral("endpoint"),
+                                QStringLiteral("Discovery URL of the server, e.g. opc.tcp://host:4840."),
+                                QStringLiteral("url")};
+    QCommandLineOption security{QStringLiteral("security"),
+                                QStringLiteral("Message security: none (default), sign or signandencrypt."),
+                                QStringLiteral("mode"), QStringLiteral("none")};
+    QCommandLineOption policy{QStringLiteral("policy"),
+                              QStringLiteral("Security policy suffix, e.g. Basic256Sha256; default any."),
+                              QStringLiteral("policy")};
+    QCommandLineOption user{QStringLiteral("user"),
+                            QStringLiteral("User name; requires --password-stdin. Default: anonymous."),
+                            QStringLiteral("name")};
+    QCommandLineOption passwordStdin{QStringLiteral("password-stdin"),
+                                     QStringLiteral("Read the password from the first line of stdin.")};
+    QCommandLineOption noRewrite{QStringLiteral("no-rewrite-endpoint-url"),
+                                 QStringLiteral("Connect to advertised endpoint URLs as they are.")};
+    QCommandLineOption connectTimeout{QStringLiteral("connect-timeout"),
+                                      QStringLiteral("Seconds allowed for discovery and connection (default 30)."),
+                                      QStringLiteral("seconds"), QStringLiteral("30")};
+    QCommandLineOption log{QStringLiteral("log"),
+                           QStringLiteral("Also write the log lines to this file."),
+                           QStringLiteral("file")};
+
+    /*!
+     * \internal
+     * \brief Adds the options to \a parser.
+     */
+    void addTo(QCommandLineParser &parser) const
+    {
+        parser.addOptions({endpoint, security, policy, user, passwordStdin, noRewrite,
+                           connectTimeout, log});
+    }
+};
+
+/*!
+ * \internal
+ * \brief Opens the log file of --log in \a parser; returns an error text or an empty string.
+ */
+QString openLog(const QCommandLineParser &parser, const QCommandLineOption &option)
+{
+    if (!parser.isSet(option))
+        return {};
+    auto *file = new QFile(parser.value(option));
+    if (!file->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        const QString error = QStringLiteral("cannot open log file %1: %2")
+                                  .arg(file->fileName(), file->errorString());
+        delete file;
+        return error;
+    }
+    QMutexLocker locker(&g_logMutex);
+    g_logFile = file;
+    return {};
+}
+
+/*!
+ * \internal
+ * \brief Fills \a connection from the connection options in \a parser.
+ * \return An error text, or an empty string when the options are valid.
+ */
+QString readConnection(const QCommandLineParser &parser, const ConnectionOptions &options,
+                       RunnerConnection &connection)
+{
+    if (!parser.isSet(options.endpoint))
+        return QStringLiteral("--endpoint is required");
+    connection.endpointUrl = parser.value(options.endpoint);
+
+    const QString mode = parser.value(options.security).toLower();
+    if (mode == QLatin1String("none"))
+        connection.securityMode = QStringLiteral("None");
+    else if (mode == QLatin1String("sign"))
+        connection.securityMode = QStringLiteral("Sign");
+    else if (mode == QLatin1String("signandencrypt"))
+        connection.securityMode = QStringLiteral("SignAndEncrypt");
+    else
+        return QStringLiteral("--security must be none, sign or signandencrypt");
+    connection.securityPolicy = parser.value(options.policy);
+    connection.rewriteEndpointUrl = !parser.isSet(options.noRewrite);
+
+    bool ok = false;
+    const double seconds = parser.value(options.connectTimeout).toDouble(&ok);
+    if (!ok || seconds <= 0)
+        return QStringLiteral("--connect-timeout must be a positive number of seconds");
+    connection.connectTimeoutMs = int(seconds * 1000);
+
+    if (parser.isSet(options.user)) {
+        if (!parser.isSet(options.passwordStdin))
+            return QStringLiteral("--user requires --password-stdin");
+        connection.userName = parser.value(options.user);
+        QTextStream in(stdin);
+        connection.password = in.readLine();
+        if (connection.password.isEmpty())
+            return QStringLiteral("no password on stdin");
+    }
+    return {};
+}
+
+/*!
+ * \internal
+ * \brief Parses \a arguments with \a parser; prints help or an error result for \a command.
+ * \return -1 to continue, otherwise the exit code to return.
+ */
+int parse(QCommandLineParser &parser, const QStringList &arguments, const QString &command)
+{
+    const QCommandLineOption help = parser.addHelpOption();
+    if (!parser.parse(arguments))
+        return fail(command, parser.errorText());
+    if (parser.isSet(help)) {
+        printOut(parser.helpText().toUtf8());
+        return Cli::ExitOk;
+    }
+    return -1;
+}
+
+/*!
+ * \internal
+ * \brief Runs \a start on a new runner, waits for it and prints its result for \a command.
+ */
+int runRunner(const QString &command, const std::function<void(SnapshotRunner &)> &start)
+{
+    SnapshotRunner runner;
+    g_runner = &runner;
+    RunnerResult result;
+    QEventLoop loop;
+    QObject::connect(&runner, &SnapshotRunner::finished, &loop,
+                     [&result, &loop](const RunnerResult &finished) {
+                         result = finished;
+                         loop.quit();
+                     });
+    QObject::connect(&runner, &SnapshotRunner::progress, &runner, [](const CloneProgress &p) {
+        qInfo().noquote() << QStringLiteral("progress: captured %1, pending %2, reading %3")
+                                 .arg(p.captured)
+                                 .arg(p.pending())
+                                 .arg(p.reading);
+    });
+    start(runner);
+    loop.exec();
+    g_runner = nullptr;
+
+    QJsonObject members = result.details;
+    if (!result.error.isEmpty())
+        members.insert(QStringLiteral("error"), result.error);
+    if (result.outcome == RunnerResult::Outcome::Error)
+        qWarning().noquote() << "error:" << result.error;
+    printResult(command, outcomeName(result.outcome), members);
+    return exitCode(result.outcome);
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c endpoints subcommand with \a arguments.
+ */
+int runEndpoints(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("endpoints");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Lists the endpoints of an OPC UA server."));
+    const ConnectionOptions options;
+    options.addTo(parser);
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (const QString error = openLog(parser, options.log); !error.isEmpty())
+        return fail(command, error);
+    RunnerConnection connection;
+    if (const QString error = readConnection(parser, options, connection); !error.isEmpty())
+        return fail(command, error);
+    return runRunner(command, [&connection](SnapshotRunner &runner) {
+        runner.listEndpoints(connection);
+    });
+}
+
+/*!
+ * \internal
+ * \brief Returns the integer value of \a option in \a parser, or \a fallback when it is not set.
+ * \return Whether the value is a non-negative integer.
+ */
+bool intValue(const QCommandLineParser &parser, const QCommandLineOption &option, int &value)
+{
+    bool ok = true;
+    if (parser.isSet(option))
+        value = parser.value(option).toInt(&ok);
+    return ok && value >= 0;
+}
+
+/*!
+ * \internal
+ * \brief Checks that \a path can be written as a new output file.
+ * \return An error text, or an empty string when the file may be written.
+ */
+QString checkOutput(const QString &path, bool force)
+{
+    const QFileInfo info(path);
+    if (!info.absoluteDir().exists())
+        return QStringLiteral("output directory does not exist: %1").arg(info.absolutePath());
+    if (info.exists() && !force)
+        return QStringLiteral("output file exists: %1; pass --force to replace it")
+            .arg(info.absoluteFilePath());
+    return {};
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c snapshot subcommand with \a arguments.
+ */
+int runSnapshot(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("snapshot");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Writes an address-space snapshot (*.uasnapshot.json) of an OPC UA server."));
+    const ConnectionOptions options;
+    options.addTo(parser);
+    const QCommandLineOption output(QStringLiteral("output"),
+                                    QStringLiteral("Snapshot file to write."), QStringLiteral("file"));
+    const QCommandLineOption scope(QStringLiteral("scope"),
+                                   QStringLiteral("objects (default), root or node."),
+                                   QStringLiteral("scope"), QStringLiteral("objects"));
+    const QCommandLineOption node(QStringLiteral("node"),
+                                  QStringLiteral("Root node of --scope node, e.g. ns=4;s=|var|PLC.App.X."),
+                                  QStringLiteral("nodeId"));
+    const QCommandLineOption values(QStringLiteral("values"),
+                                    QStringLiteral("Read the variable values too."));
+    const QCommandLineOption maxNodes(QStringLiteral("max-nodes"),
+                                      QStringLiteral("Node limit (default 1000000)."),
+                                      QStringLiteral("count"), QStringLiteral("1000000"));
+    const QCommandLineOption maxArray(QStringLiteral("max-array-elements"),
+                                      QStringLiteral("Elements per array; 0 (default) captures all."),
+                                      QStringLiteral("count"), QStringLiteral("0"));
+    const QCommandLineOption force(QStringLiteral("force"),
+                                   QStringLiteral("Replace an existing output file."));
+    parser.addOptions({output, scope, node, values, maxNodes, maxArray, force});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (const QString error = openLog(parser, options.log); !error.isEmpty())
+        return fail(command, error);
+
+    if (!parser.isSet(output))
+        return fail(command, QStringLiteral("--output is required"));
+    const QString outputPath = QFileInfo(parser.value(output)).absoluteFilePath();
+    if (const QString error = checkOutput(outputPath, parser.isSet(force)); !error.isEmpty())
+        return fail(command, error);
+
+    SnapshotScopeKind kind = SnapshotScopeKind::Objects;
+    const QString scopeName = parser.value(scope).toLower();
+    if (scopeName == QLatin1String("root"))
+        kind = SnapshotScopeKind::Server;
+    else if (scopeName == QLatin1String("node"))
+        kind = SnapshotScopeKind::Node;
+    else if (scopeName != QLatin1String("objects"))
+        return fail(command, QStringLiteral("--scope must be objects, root or node"));
+    if (kind == SnapshotScopeKind::Node && parser.value(node).isEmpty())
+        return fail(command, QStringLiteral("--scope node requires --node"));
+
+    int nodeLimit = 1000000;
+    int arrayLimit = 0;
+    if (!intValue(parser, maxNodes, nodeLimit) || nodeLimit == 0)
+        return fail(command, QStringLiteral("--max-nodes must be a positive integer"));
+    if (!intValue(parser, maxArray, arrayLimit))
+        return fail(command, QStringLiteral("--max-array-elements must be a non-negative integer"));
+
+    RunnerConnection connection;
+    if (const QString error = readConnection(parser, options, connection); !error.isEmpty())
+        return fail(command, error);
+
+    const SnapshotRequest request = makeSnapshotRequest(kind, parser.value(node), parser.isSet(values),
+                                                        nodeLimit, arrayLimit);
+    return runRunner(command, [&](SnapshotRunner &runner) {
+        runner.takeSnapshot(connection, request, outputPath);
+    });
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c diff subcommand with \a arguments.
+ */
+int runDiff(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("diff");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Compares two snapshot files by namespace URI and identifier.\n"
+                       "Exit code 0: no differences, 1: differences, 2: error."));
+    parser.addPositionalArgument(QStringLiteral("left"), QStringLiteral("First snapshot file."));
+    parser.addPositionalArgument(QStringLiteral("right"), QStringLiteral("Second snapshot file."));
+    const QCommandLineOption output(QStringLiteral("output"),
+                                    QStringLiteral("Write the full diff document to this file."),
+                                    QStringLiteral("file"));
+    const QCommandLineOption limit(QStringLiteral("limit"),
+                                   QStringLiteral("Entries per list on stdout (default 50; 0 all)."),
+                                   QStringLiteral("count"), QStringLiteral("50"));
+    const QCommandLineOption force(QStringLiteral("force"),
+                                   QStringLiteral("Replace an existing output file."));
+    const QCommandLineOption log(QStringLiteral("log"),
+                                 QStringLiteral("Also write the log lines to this file."),
+                                 QStringLiteral("file"));
+    parser.addOptions({output, limit, force, log});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (const QString error = openLog(parser, log); !error.isEmpty())
+        return fail(command, error);
+
+    const QStringList files = parser.positionalArguments();
+    if (files.size() != 2)
+        return fail(command, QStringLiteral("diff needs exactly two snapshot files"));
+    int entryLimit = 50;
+    if (!intValue(parser, limit, entryLimit))
+        return fail(command, QStringLiteral("--limit must be a non-negative integer"));
+    QString outputPath;
+    if (parser.isSet(output)) {
+        outputPath = QFileInfo(parser.value(output)).absoluteFilePath();
+        if (const QString error = checkOutput(outputPath, parser.isSet(force)); !error.isEmpty())
+            return fail(command, error);
+    }
+
+    const AddressSpaceSnapshot::ReadResult left = AddressSpaceSnapshot::read(files.at(0));
+    if (!left.ok)
+        return fail(command, QStringLiteral("%1: %2").arg(files.at(0), left.errorString));
+    const AddressSpaceSnapshot::ReadResult right = AddressSpaceSnapshot::read(files.at(1));
+    if (!right.ok)
+        return fail(command, QStringLiteral("%1: %2").arg(files.at(1), right.errorString));
+
+    const SnapshotDiffResult diff = diffSnapshots(left.snapshot, right.snapshot);
+    const bool identical = diff.onlyLeft.isEmpty() && diff.onlyRight.isEmpty() && diff.changed.isEmpty();
+    QJsonObject members;
+    if (outputPath.isEmpty()) {
+        members = snapshotDiffToJson(diff, entryLimit);
+    } else {
+        const QJsonObject document = snapshotDiffToJson(diff, 0);
+        QSaveFile file(outputPath);
+        if (!file.open(QIODevice::WriteOnly)
+            || file.write(QJsonDocument(document).toJson(QJsonDocument::Indented)) < 0
+            || !file.commit()) {
+            return fail(command, QStringLiteral("cannot write %1: %2").arg(outputPath, file.errorString()));
+        }
+        members.insert(QStringLiteral("summary"), document.value(QStringLiteral("summary")));
+        members.insert(QStringLiteral("output"), outputPath);
+    }
+    members.remove(QStringLiteral("format"));
+    members.remove(QStringLiteral("formatVersion"));
+    members.insert(QStringLiteral("identical"), identical);
+    members.insert(QStringLiteral("left"), QFileInfo(files.at(0)).absoluteFilePath());
+    members.insert(QStringLiteral("right"), QFileInfo(files.at(1)).absoluteFilePath());
+    printResult(command, QStringLiteral("Complete"), members);
+    return identical ? Cli::ExitOk : Cli::ExitIncomplete;
+}
+
+/*!
+ * \internal
+ * \brief Returns the usage text of the executable.
+ */
+QByteArray usage()
+{
+    return QByteArrayLiteral(
+        "Usage: opcuamanager-cli <command> [options]\n"
+        "\n"
+        "Read-only command-line client of OPC UA Manager.\n"
+        "\n"
+        "Commands:\n"
+        "  endpoints  List the endpoints of an OPC UA server.\n"
+        "  snapshot   Write an address-space snapshot (*.uasnapshot.json).\n"
+        "  diff       Compare two snapshot files by namespace URI.\n"
+        "\n"
+        "Run 'opcuamanager-cli <command> --help' for the options of a command.\n"
+        "stdout carries one JSON result object; log lines go to stderr.\n");
+}
+
+} // namespace
+
+/*!
+    \brief Installs the message handler that writes log lines to stderr and the log file.
+
+    Also installs the Ctrl+C handler, which cancels the running operation
+    instead of ending the process, so a cancelled snapshot writes no file.
+*/
+void Cli::installMessageHandler()
+{
+    qInstallMessageHandler(messageHandler);
+#ifdef Q_OS_WIN
+    SetConsoleCtrlHandler(consoleHandler, TRUE);
+#else
+    std::signal(SIGINT, signalHandler);
+#endif
+}
+
+/*!
+    \brief Runs the command line \a arguments and returns the exit code.
+    \param arguments Program name, subcommand and its arguments.
+*/
+int Cli::run(const QStringList &arguments)
+{
+    const QString command = arguments.value(1);
+    if (command.isEmpty() || command == QLatin1String("--help") || command == QLatin1String("-h")
+        || command == QLatin1String("help")) {
+        printOut(usage());
+        return ExitOk;
+    }
+    if (command == QLatin1String("--version")) {
+        printOut(QStringLiteral("opcuamanager-cli %1\n")
+                     .arg(QCoreApplication::applicationVersion())
+                     .toUtf8());
+        return ExitOk;
+    }
+
+    // The subcommand parser sees "opcuamanager-cli <command>" as its program name.
+    QStringList subArguments = arguments.mid(2);
+    subArguments.prepend(arguments.value(0) + QLatin1Char(' ') + command);
+    if (command == QLatin1String("endpoints"))
+        return runEndpoints(subArguments);
+    if (command == QLatin1String("snapshot"))
+        return runSnapshot(subArguments);
+    if (command == QLatin1String("diff"))
+        return runDiff(subArguments);
+    printOut(usage());
+    return fail(command, QStringLiteral("unknown command '%1'").arg(command));
+}
