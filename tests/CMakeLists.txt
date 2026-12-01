@@ -395,6 +395,18 @@ target_link_libraries(tst_addressspacesnapshot
 
 add_test(NAME AddressSpaceSnapshot.Unit COMMAND tst_addressspacesnapshot)
 
+qt_add_executable(tst_snapshotdiff
+    unit/tst_snapshotdiff.cpp
+)
+
+target_link_libraries(tst_snapshotdiff
+    PRIVATE
+        OpcUaCore
+        Qt6::Test
+)
+
+add_test(NAME SnapshotDiff.Unit COMMAND tst_snapshotdiff)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )

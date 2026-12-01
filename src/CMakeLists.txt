@@ -29,6 +29,8 @@ target_sources(OpcUaCore
         core/opcuavaluetext.cpp
         core/opcuavaluetext.h
         core/opcuavaluetree.h
+        core/snapshotdiff.cpp
+        core/snapshotdiff.h
         core/snapshotrequest.cpp
         core/snapshotrequest.h
         core/snapshotvaluecodec.cpp
