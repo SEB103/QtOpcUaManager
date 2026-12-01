@@ -64,6 +64,21 @@ private slots:
     /*! Node and array limits override the defaults only with sensible values. */
     void snapshotRequestLimits();
 
+    /*! read() returns the namespaces, nodes and header of a written snapshot. */
+    void readRoundTrip();
+
+    /*! read() rejects a JSON file of another format. */
+    void readRejectsForeignFormat();
+
+    /*! read() rejects a snapshot written by a newer format version. */
+    void readRejectsNewerVersion();
+
+    /*! read() rejects a file that is not valid JSON. */
+    void readRejectsInvalidJson();
+
+    /*! read() rejects a namespace list whose indices do not match their positions. */
+    void readRejectsShuffledNamespaces();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -458,6 +473,98 @@ void AddressSpaceSnapshotTest::snapshotRequestLimits()
         makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 1000000, 10);
     QCOMPARE(limited.options.maxNodes, 1000000);
     QCOMPARE(limited.options.maxArrayElements, 10);
+}
+
+namespace {
+/*!
+ * \internal
+ * \brief Writes \a document as JSON to \a path and returns whether it succeeded.
+ */
+bool writeJson(const QString &path, const QJsonObject &document)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly)
+           && file.write(QJsonDocument(document).toJson()) > 0;
+}
+} // namespace
+
+void AddressSpaceSnapshotTest::readRoundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("plc.uasnapshot.json"));
+    const SnapshotInput input = sampleInput();
+    QVERIFY(AddressSpaceSnapshot::write(path, input).ok);
+
+    const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
+    QVERIFY2(result.ok, qPrintable(result.errorString));
+    QCOMPARE(result.snapshot.namespaceUris, input.namespaceUris);
+    QCOMPARE(result.snapshot.nodes.size(), input.nodes.size());
+    QCOMPARE(result.snapshot.header.value(QStringLiteral("format")).toString(),
+             AddressSpaceSnapshot::formatName());
+    QVERIFY(!result.snapshot.header.contains(QStringLiteral("nodes")));
+    QVERIFY(!result.snapshot.header.contains(QStringLiteral("diagnostics")));
+
+    const QJsonArray written =
+        AddressSpaceSnapshot::toJson(input).value(QStringLiteral("nodes")).toArray();
+    QCOMPARE(result.snapshot.nodes.first(), written.first().toObject());
+}
+
+void AddressSpaceSnapshotTest::readRejectsForeignFormat()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("other.json"));
+    QJsonObject document = AddressSpaceSnapshot::toJson(sampleInput());
+    document.insert(QStringLiteral("format"), QStringLiteral("something.else"));
+    QVERIFY(writeJson(path, document));
+
+    const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
+    QVERIFY(!result.ok);
+    QVERIFY(result.errorString.contains(QStringLiteral("something.else")));
+}
+
+void AddressSpaceSnapshotTest::readRejectsNewerVersion()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("newer.uasnapshot.json"));
+    QJsonObject document = AddressSpaceSnapshot::toJson(sampleInput());
+    document.insert(QStringLiteral("formatVersion"), AddressSpaceSnapshot::kFormatVersion + 1);
+    QVERIFY(writeJson(path, document));
+
+    const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
+    QVERIFY(!result.ok);
+    QVERIFY(result.errorString.contains(QString::number(AddressSpaceSnapshot::kFormatVersion + 1)));
+}
+
+void AddressSpaceSnapshotTest::readRejectsInvalidJson()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("broken.uasnapshot.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("{\"format\": ");
+    file.close();
+
+    const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
+    QVERIFY(!result.ok);
+    QVERIFY(!result.errorString.isEmpty());
+}
+
+void AddressSpaceSnapshotTest::readRejectsShuffledNamespaces()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("shuffled.uasnapshot.json"));
+    QJsonObject document = AddressSpaceSnapshot::toJson(sampleInput());
+    QJsonArray namespaces = document.value(QStringLiteral("namespaces")).toArray();
+    QJsonObject first = namespaces.at(0).toObject();
+    first.insert(QStringLiteral("index"), 7);
+    namespaces.replace(0, first);
+    document.insert(QStringLiteral("namespaces"), namespaces);
+    QVERIFY(writeJson(path, document));
+
+    const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
+    QVERIFY(!result.ok);
+    QVERIFY(result.errorString.contains(QStringLiteral("namespace")));
 }
 
 QTEST_GUILESS_MAIN(AddressSpaceSnapshotTest)

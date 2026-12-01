@@ -1,5 +1,6 @@
 #include "addressspacesnapshot.h"
 
+#include <QFile>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -468,5 +469,74 @@ AddressSpaceSnapshot::WriteResult AddressSpaceSnapshot::write(const QString &fil
     }
     result.ok = true;
     result.bytes = data.size();
+    return result;
+}
+
+/*!
+    \fn AddressSpaceSnapshot::ReadResult AddressSpaceSnapshot::read(const QString &filePath)
+    \brief Reads the snapshot file \a filePath.
+    \param filePath Path of a \c{*.uasnapshot.json} file.
+
+    The whole document is parsed at once. The file is rejected with a reason
+    in ReadResult::errorString when it cannot be opened, is not valid JSON,
+    carries another \c format than formatName(), was written by a newer
+    \c formatVersion than kFormatVersion, or lists a namespace whose \c index
+    differs from its position (the NamespaceArray order is what the node ids
+    refer to). Nodes are returned as written; the reader does not interpret
+    their members.
+*/
+AddressSpaceSnapshot::ReadResult AddressSpaceSnapshot::read(const QString &filePath)
+{
+    ReadResult result;
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        result.errorString = file.errorString();
+        return result;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        result.errorString = QStringLiteral("not a JSON object: %1 at offset %2")
+                                 .arg(parseError.errorString())
+                                 .arg(parseError.offset);
+        return result;
+    }
+
+    QJsonObject root = document.object();
+    const QString format = root.value(QStringLiteral("format")).toString();
+    if (format != formatName()) {
+        result.errorString = QStringLiteral("unknown format '%1', expected '%2'")
+                                 .arg(format, formatName());
+        return result;
+    }
+    const int version = root.value(QStringLiteral("formatVersion")).toInt();
+    if (version < 1 || version > kFormatVersion) {
+        result.errorString = QStringLiteral("unsupported formatVersion %1, this version reads up to %2")
+                                 .arg(version)
+                                 .arg(kFormatVersion);
+        return result;
+    }
+
+    LoadedSnapshot &snapshot = result.snapshot;
+    const QJsonArray namespaces = root.value(QStringLiteral("namespaces")).toArray();
+    for (qsizetype i = 0; i < namespaces.size(); ++i) {
+        const QJsonObject entry = namespaces.at(i).toObject();
+        if (entry.value(QStringLiteral("index")).toInt(-1) != i) {
+            result.errorString = QStringLiteral("namespace entry %1 has index %2")
+                                     .arg(i)
+                                     .arg(entry.value(QStringLiteral("index")).toInt(-1));
+            result.snapshot = LoadedSnapshot();
+            return result;
+        }
+        snapshot.namespaceUris.append(entry.value(QStringLiteral("uri")).toString());
+    }
+
+    const QJsonArray nodes = root.take(QStringLiteral("nodes")).toArray();
+    snapshot.nodes.reserve(nodes.size());
+    for (const QJsonValue &node : nodes)
+        snapshot.nodes.append(node.toObject());
+    root.remove(QStringLiteral("diagnostics"));
+    snapshot.header = root;
+    result.ok = true;
     return result;
 }

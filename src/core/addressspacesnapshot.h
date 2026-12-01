@@ -75,6 +75,31 @@ struct WriteResult
 /** Writes the snapshot of \a input to \a filePath atomically, as indented JSON. */
 WriteResult write(const QString &filePath, const SnapshotInput &input);
 
+/** Contents of a snapshot file as read by read(). */
+struct LoadedSnapshot
+{
+    /** Every top-level member of the document except \c nodes and \c diagnostics. */
+    QJsonObject header;
+    /** NamespaceArray of the source server; index i is the URI of namespace i. */
+    QStringList namespaceUris;
+    /** Node objects in file order, as written by toJson(). */
+    QList<QJsonObject> nodes;
+};
+
+/** Outcome of read(). */
+struct ReadResult
+{
+    /** Whether the file is a snapshot this version can read. */
+    bool ok = false;
+    /** Reason of a failure; empty on success. */
+    QString errorString;
+    /** The file contents; empty on failure. */
+    LoadedSnapshot snapshot;
+};
+
+/** Reads the snapshot file \a filePath, rejecting foreign formats and newer format versions. */
+ReadResult read(const QString &filePath);
+
 } // namespace AddressSpaceSnapshot
 
 #endif // ADDRESSSPACESNAPSHOT_H
