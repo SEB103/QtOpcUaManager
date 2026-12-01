@@ -20,6 +20,7 @@
 #include <limits>
 
 #include "core/addressspacesnapshot.h"
+#include "core/snapshotrequest.h"
 #include "core/snapshotvaluecodec.h"
 
 using Resolution = ResolvedDataType::Resolution;
@@ -50,6 +51,18 @@ private slots:
 
     /*! write() produces the same document that toJson() returns. */
     void writesFile();
+
+    /*! The Objects scope browses ns=0;i=85 below /Objects without capturing the root. */
+    void snapshotRequestObjects();
+
+    /*! The node scope browses the given node and captures it as the root. */
+    void snapshotRequestNode();
+
+    /*! The server scope browses the Root folder ns=0;i=84. */
+    void snapshotRequestServer();
+
+    /*! Node and array limits override the defaults only with sensible values. */
+    void snapshotRequestLimits();
 
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
@@ -397,6 +410,54 @@ void AddressSpaceSnapshotTest::writesFile()
         AddressSpaceSnapshot::write(dir.filePath(QStringLiteral("missing/x.json")), input);
     QVERIFY(!failed.ok);
     QVERIFY(!failed.errorString.isEmpty());
+}
+
+void AddressSpaceSnapshotTest::snapshotRequestObjects()
+{
+    const SnapshotRequest request =
+        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, 0);
+    QCOMPARE(request.scope.kind, QStringLiteral("Objects"));
+    QCOMPARE(request.scope.rootNodeId, QStringLiteral("ns=0;i=85"));
+    QCOMPARE(request.scope.rootBrowsePath, QStringLiteral("/Objects"));
+    QVERIFY(request.scope.includeValues);
+    QVERIFY(request.options.readValues);
+    QVERIFY(!request.options.captureRoot);
+    QVERIFY(!request.options.copyTemplateMetadata);
+}
+
+void AddressSpaceSnapshotTest::snapshotRequestNode()
+{
+    const SnapshotRequest request = makeSnapshotRequest(
+        SnapshotScopeKind::Node, QStringLiteral("ns=4;s=|var|A.B"), false, 0, 0);
+    QCOMPARE(request.scope.kind, QStringLiteral("Node"));
+    QCOMPARE(request.scope.rootNodeId, QStringLiteral("ns=4;s=|var|A.B"));
+    QVERIFY(request.scope.rootBrowsePath.isEmpty());
+    QVERIFY(!request.scope.includeValues);
+    QVERIFY(!request.options.readValues);
+    QVERIFY(request.options.captureRoot);
+}
+
+void AddressSpaceSnapshotTest::snapshotRequestServer()
+{
+    const SnapshotRequest request =
+        makeSnapshotRequest(SnapshotScopeKind::Server, QString(), true, 0, 0);
+    QCOMPARE(request.scope.kind, QStringLiteral("Server"));
+    QCOMPARE(request.scope.rootNodeId, QStringLiteral("ns=0;i=84"));
+    QVERIFY(request.scope.rootBrowsePath.isEmpty());
+    QVERIFY(!request.options.captureRoot);
+}
+
+void AddressSpaceSnapshotTest::snapshotRequestLimits()
+{
+    const SnapshotRequest defaults =
+        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, -5);
+    QCOMPARE(defaults.options.maxNodes, CloneOptions().maxNodes);
+    QCOMPARE(defaults.options.maxArrayElements, 0);
+
+    const SnapshotRequest limited =
+        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 1000000, 10);
+    QCOMPARE(limited.options.maxNodes, 1000000);
+    QCOMPARE(limited.options.maxArrayElements, 10);
 }
 
 QTEST_GUILESS_MAIN(AddressSpaceSnapshotTest)

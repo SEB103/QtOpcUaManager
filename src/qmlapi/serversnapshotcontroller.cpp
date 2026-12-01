@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "browseprogresstext.h"
+#include "core/snapshotrequest.h"
 #include "opcuamanager.h"
 
 /*!
@@ -158,39 +159,29 @@ bool ServerSnapshotController::start(int scope, bool includeValues, int maxNodes
         return false;
     }
 
-    SnapshotScope snapshotScope;
-    snapshotScope.includeValues = includeValues;
-    CloneOptions options;
-    options.readValues = includeValues;
-    if (maxNodes > 0)
-        options.maxNodes = maxNodes;
-    options.maxArrayElements = std::max(0, maxArrayElements);
-    // A snapshot records the attributes as the server reports them, so the
-    // nodes built from template elements read their full metadata.
-    options.copyTemplateMetadata = false;
-
+    SnapshotScopeKind kind = SnapshotScopeKind::Objects;
+    QString rootNodeId;
     switch (scope) {
     case SelectedNodeScope:
-        snapshotScope.kind = QStringLiteral("Node");
-        snapshotScope.rootNodeId = m_manager->selectedNodeId();
-        options.captureRoot = true;
-        if (snapshotScope.rootNodeId.isEmpty()) {
+        kind = SnapshotScopeKind::Node;
+        rootNodeId = m_manager->selectedNodeId();
+        if (rootNodeId.isEmpty()) {
             notify(Diagnostics::Error,
                    [] { return tr("Select a node in the address-space tree first."); });
             return false;
         }
         break;
     case WholeServerScope:
-        snapshotScope.kind = QStringLiteral("Server");
-        snapshotScope.rootNodeId = QStringLiteral("ns=0;i=84");
+        kind = SnapshotScopeKind::Server;
         break;
     case ObjectsScope:
     default:
-        snapshotScope.kind = QStringLiteral("Objects");
-        snapshotScope.rootNodeId = QStringLiteral("ns=0;i=85");
-        snapshotScope.rootBrowsePath = QStringLiteral("/Objects");
         break;
     }
+    const SnapshotRequest request =
+        makeSnapshotRequest(kind, rootNodeId, includeValues, maxNodes, maxArrayElements);
+    const SnapshotScope &snapshotScope = request.scope;
+    const CloneOptions &options = request.options;
 
     const quint64 requestId = m_manager->requestAddressSpaceBrowse(snapshotScope.rootNodeId,
                                                                    options);
