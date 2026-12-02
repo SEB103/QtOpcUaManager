@@ -293,6 +293,13 @@ private:
             const QByteArray name = QByteArrayLiteral("Bulk.V") + QByteArray::number(i);
             ok = addInt32(name.constData(), bulk, i, readWrite, hasComponent);
         }
+        // A child of the last scalar, behind the leaf probes: only a strict
+        // traversal (or browseScalarLeaves) finds it.
+        const QByteArray last = QByteArrayLiteral("Bulk.V") + QByteArray::number(kBulkCount - 1);
+        ok = ok
+             && addInt32((last + ".Note").constData(),
+                         UA_NODEID_STRING(m_ns, const_cast<char *>(last.constData())), 1,
+                         readWrite, hasComponent);
         return ok;
     }
 
@@ -627,6 +634,21 @@ private slots:
     /*! Nodes built from a template element name the node they were copied from. */
     void templateNodesNameTheirTemplate();
 
+    /*! Strict browses every variable, so a child behind the leaf probes is found. */
+    void strictBrowsesEveryVariable();
+
+    /*! The Clone profile keeps its leaf probes and misses that child. */
+    void cloneProfileStillProbes();
+
+    /*! Strict builds no node from a template; every element is browsed. */
+    void strictBuildsNoTemplates();
+
+    /*! Strict ignores maxArrayElements and captures every element. */
+    void strictIgnoresArrayLimit();
+
+    /*! One structure Value per DataType is read as its probe, even without values. */
+    void probesOneStructureValuePerType();
+
     /*! On a slow server, structures still get no Value read and members do. */
     void skipsStructureValuesOnSlowServer();
 
@@ -911,7 +933,8 @@ void CloneTraversalTest::browsesAllLeavesWhenRequested()
     QVERIFY(result.finished);
     QCOMPARE(result.completion.state, State::Complete);
     QCOMPARE(result.completion.leafVariablesNotBrowsed, 0);
-    QCOMPARE(result.completion.browseRequests, kBulkCount + 1);
+    // Every variable, its child Note and the root are browsed.
+    QCOMPARE(result.completion.browseRequests, kBulkCount + 2);
 }
 
 void CloneTraversalTest::probeKeepsChildrenOfScalars()
@@ -1459,6 +1482,88 @@ void CloneTraversalTest::templateNodesNameTheirTemplate()
         QVERIFY2(!node.templateNodeId.isEmpty(), qPrintable(node.nodeId));
     }
     QVERIFY(synthesized > 0);
+}
+
+void CloneTraversalTest::strictBrowsesEveryVariable()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    const Result result = run(m_server.nodeId("Bulk"), options);
+    QVERIFY(result.finished);
+    const QByteArray note =
+        QByteArrayLiteral("Bulk.V") + QByteArray::number(kBulkCount - 1) + ".Note";
+    QVERIFY(!find(result.nodes, m_server.nodeId(note.constData())).nodeId.isEmpty());
+    QCOMPARE(result.completion.leafVariablesNotBrowsed, 0);
+    for (const CloneNode &node : result.nodes)
+        QVERIFY2(node.browseOutcome == BrowseOutcome::Browsed, qPrintable(node.nodeId));
+    QVERIFY(result.completion.browseRequests >= result.completion.nodeCount);
+}
+
+void CloneTraversalTest::cloneProfileStillProbes()
+{
+    const Result result = run(m_server.nodeId("Bulk"));
+    QVERIFY(result.finished);
+    const QByteArray note =
+        QByteArrayLiteral("Bulk.V") + QByteArray::number(kBulkCount - 1) + ".Note";
+    QVERIFY(find(result.nodes, m_server.nodeId(note.constData())).nodeId.isEmpty());
+    QVERIFY(result.completion.leafVariablesNotBrowsed > 0);
+}
+
+void CloneTraversalTest::strictBuildsNoTemplates()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    const Result result = run(m_server.nodeId("Tables"), options);
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.synthesizedNodes, 0);
+    QCOMPARE(result.completion.expandedArrays, 0);
+    for (const CloneNode &node : result.nodes)
+        QVERIFY2(!node.synthesized, qPrintable(node.nodeId));
+    QVERIFY(!find(result.nodes, m_server.nodeId("Rows[7]")).nodeId.isEmpty());
+    QVERIFY(find(result.nodes, m_server.nodeId("Rows[7].Count")).nodeId.isEmpty());
+    QVERIFY(!find(result.nodes, m_server.nodeId("Rows[8].Count")).nodeId.isEmpty());
+}
+
+void CloneTraversalTest::strictIgnoresArrayLimit()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    options.maxArrayElements = 1;
+    const Result result = run(m_server.nodeId("Structs"), options);
+    QVERIFY(result.finished);
+    QVERIFY(!find(result.nodes, m_server.nodeId("Buttons[1]")).nodeId.isEmpty());
+    QVERIFY(!find(result.nodes, m_server.nodeId("Buttons[2]")).nodeId.isEmpty());
+    QCOMPARE(result.completion.limitedArrays, 0);
+}
+
+void CloneTraversalTest::probesOneStructureValuePerType()
+{
+    CloneOptions options;
+    options.readValues = false;
+    options.probeStructureValues = true;
+    const Result result = run(m_server.nodeId("Structs"), options);
+    QVERIFY(result.finished);
+    const QString buttonType = QStringLiteral("ns=%1;i=%2").arg(m_server.ns()).arg(kButtonTypeId);
+    int probes = 0;
+    int skipped = 0;
+    for (const CloneNode &node : result.nodes) {
+        if (!node.isVariable)
+            continue;
+        if (node.dataTypeId == buttonType) {
+            if (node.structureProbe) {
+                ++probes;
+                QVERIFY2(node.valueRead, qPrintable(node.nodeId));
+            } else {
+                ++skipped;
+                QVERIFY2(node.valueSkipped, qPrintable(node.nodeId));
+            }
+        } else {
+            QVERIFY2(!node.valueRead, qPrintable(node.nodeId));
+        }
+    }
+    QCOMPARE(probes, 1);
+    QVERIFY(skipped >= 1);
+    QCOMPARE(result.completion.structureProbes, 1);
 }
 
 void CloneTraversalTest::cleanupTestCase()

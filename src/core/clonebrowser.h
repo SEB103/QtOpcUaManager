@@ -160,6 +160,9 @@ struct CloneNode
     /** For a node built or expanded from a template: the template node it follows. */
     QString templateNodeId;
 
+    /** Whether this node's Value was read as the probe of its structure DataType. */
+    bool structureProbe = false;
+
     /** Browse failure of this node ("Status" text); empty when browsed or not browsed. */
     QString browseError;
 
@@ -174,8 +177,26 @@ Q_DECLARE_METATYPE(CloneNode)
 Q_DECLARE_METATYPE(QList<CloneNode>)
 
 /** Limits of one clone traversal. */
+/** How thoroughly a traversal explores the address space. */
+enum class TraversalProfile {
+    /** Fast, for Server Studio clones: leaf probes and template-built arrays allowed. */
+    Clone,
+    /**
+     * Every node in scope is browsed as soon as it is found, independently of
+     * its attributes; no leaf probes, no template-built nodes, no array limit.
+     */
+    Strict
+};
+
 struct CloneOptions
 {
+    /** How thoroughly the address space is explored; Strict overrides the heuristic options. */
+    TraversalProfile profile = TraversalProfile::Clone;
+    /**
+     * Whether one Value of each structure DataType is read as its probe, even
+     * when readValues is off; the other instances keep no Value.
+     */
+    bool probeStructureValues = false;
     /** Maximum number of captured nodes; reaching it marks the result Truncated. */
     int maxNodes = 200000;
     /** Maximum depth below the root; deeper nodes are captured but not browsed. */
@@ -327,6 +348,10 @@ struct CloneCompletion
     int leafVariablesNotBrowsed = 0;
     /** Captured nodes whose Browse was never decided although the traversal finished normally. */
     int undecidedBrowses = 0;
+    /** DataTypes whose lookup was given up after its timeout; their variables got no Value. */
+    int typeLookupTimeouts = 0;
+    /** Structure DataTypes whose probe Value was read. */
+    int structureProbes = 0;
     /** Arrays whose elements were cut at CloneOptions::maxArrayElements. */
     int limitedArrays = 0;
     /** Array elements not captured because of CloneOptions::maxArrayElements. */
@@ -518,6 +543,7 @@ private:
     DataTypeResolver *m_typeLookup = nullptr; //!< Type lookup running during the traversal.
     int m_loggedReadFailures = 0;             //!< Read failures written to the log so far.
     QHash<QString, int> m_typeLookupRounds;   //!< Lookup rounds that timed out, per DataType id.
+    QSet<QString> m_probedStructureTypes;     //!< Structure DataTypes that already have a probe.
     QSet<QString> m_typeLookupGivenUp;        //!< DataType ids whose lookups kept timing out.
     int m_progressTicks = 0;                  //!< Progress reports since the last log line.
     QHash<QString, int> m_pendingBrowseDepth; //!< Variables whose browse waits for their metadata.

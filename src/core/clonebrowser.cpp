@@ -308,6 +308,13 @@ CloneBrowser::CloneBrowser(QOpcUaClient *client, const QString &rootNodeId, quin
     m_options.maxValuesPerRead = std::max(1, m_options.maxValuesPerRead);
     m_options.maxNodes = std::max(1, m_options.maxNodes);
     m_options.maxDepth = std::max(1, m_options.maxDepth);
+    // Strict explores every node itself: no heuristic may stand in for a Browse.
+    if (m_options.profile == TraversalProfile::Strict) {
+        m_options.browseScalarLeaves = true;
+        m_options.expandArraysByTemplate = false;
+        m_options.copyTemplateMetadata = false;
+        m_options.maxArrayElements = 0;
+    }
 }
 
 /*!
@@ -658,7 +665,7 @@ void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
             ++m_completion.depthLimitedNodes;
             m_nodes.last().browseOutcome = BrowseOutcome::DepthLimit;
         }
-        else if (child.isVariable)
+        else if (child.isVariable && m_options.profile != TraversalProfile::Strict)
             m_pendingBrowseDepth.insert(childId, childDepth);
         else
             m_browseQueue.enqueue({childId, childDepth});
@@ -1046,10 +1053,22 @@ void CloneBrowser::settleVariable(CloneNode &node, const ResolvedDataType &type)
 {
     // Without values only the Value read is left out; the browse decision
     // below still runs, so the members of structures are captured.
-    if (type.builtInBase == kStructureBase)
-        node.valueSkipped = true;
-    else if (m_options.readValues)
+    if (type.builtInBase == kStructureBase) {
+        // One instance per structure DataType is read as its probe: whether
+        // the server delivers the structure as a whole is worth knowing.
+        const QString typeId = DataTypeIds::normalize(node.dataTypeId);
+        if (m_options.probeStructureValues && !typeId.isEmpty()
+            && !m_probedStructureTypes.contains(typeId)) {
+            m_probedStructureTypes.insert(typeId);
+            node.structureProbe = true;
+            ++m_completion.structureProbes;
+            m_valueQueue.append(node.nodeId);
+        } else {
+            node.valueSkipped = true;
+        }
+    } else if (m_options.readValues) {
         m_valueQueue.append(node.nodeId);
+    }
 
     if (!isScalarLeaf(node, type)) {
         browseVariable(node.nodeId);
@@ -1571,6 +1590,7 @@ void CloneBrowser::handleTypeLookupFinished()
 void CloneBrowser::failTypeLookup(const QString &typeId)
 {
     m_typeLookupGivenUp.insert(typeId);
+    ++m_completion.typeLookupTimeouts;
     const QStringList waiting = m_waitingForType.take(typeId);
     for (const QString &nodeId : waiting) {
         const auto it = m_index.constFind(nodeId);
