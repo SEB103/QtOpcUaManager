@@ -29,7 +29,10 @@ using namespace ServerProject;
 namespace {
 constexpr quint16 kPort = 48452;
 
-/*! \internal Result of one CLI run. */
+/*!
+ * \internal
+ * \brief Result of one CLI run.
+ */
 struct CliRun
 {
     int exitCode = -1;      //!< Process exit code; -1 when it did not finish.
@@ -71,6 +74,18 @@ private slots:
 
     /*! --help prints the usage and exits 0 without connecting. */
     void helpDoesNotConnect();
+
+    /*! An unknown command prints only the JSON error result on stdout. */
+    void unknownCommandPrintsOnlyJson();
+
+    /*! An existing directory as output fails before connecting, even with --force. */
+    void rejectsDirectoryAsOutput();
+
+    /*! An output file that cannot be created fails before connecting. */
+    void failsOnUnwritableOutput();
+
+    /*! An empty --user fails instead of connecting anonymously. */
+    void rejectsBlankUser();
 
     /*! Stops the runtime. */
     void cleanupTestCase();
@@ -309,6 +324,50 @@ void CliTest::helpDoesNotConnect()
     QCOMPARE(result.exitCode, 0);
     QVERIFY(result.out.contains("snapshot"));
     QVERIFY(result.out.contains("diff"));
+}
+
+void CliTest::unknownCommandPrintsOnlyJson()
+{
+    const CliRun result = run({QStringLiteral("frobnicate")});
+    QCOMPARE(result.exitCode, 2);
+    QVERIFY2(!result.result.isEmpty(), result.out.constData());
+    QCOMPARE(result.result.value(QStringLiteral("outcome")).toString(), QStringLiteral("Error"));
+    QVERIFY(result.err.contains("Usage"));
+}
+
+void CliTest::rejectsDirectoryAsOutput()
+{
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"),
+                               QStringLiteral("opc.tcp://127.0.0.1:1"), QStringLiteral("--output"),
+                               m_dir.path(), QStringLiteral("--force")});
+    QCOMPARE(result.exitCode, 2);
+    QVERIFY2(result.result.value(QStringLiteral("error")).toString()
+                 .contains(QStringLiteral("is a directory")),
+             result.out.constData());
+}
+
+void CliTest::failsOnUnwritableOutput()
+{
+    // '|' is not allowed in Windows file names, so the file cannot be created.
+    const QString output = m_dir.filePath(QStringLiteral("bad|name.uasnapshot.json"));
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"),
+                               QStringLiteral("opc.tcp://127.0.0.1:1"), QStringLiteral("--output"),
+                               output});
+    QCOMPARE(result.exitCode, 2);
+    QVERIFY2(result.result.value(QStringLiteral("error")).toString()
+                 .contains(QStringLiteral("cannot write")),
+             result.out.constData());
+}
+
+void CliTest::rejectsBlankUser()
+{
+    const CliRun result = run({QStringLiteral("endpoints"), QStringLiteral("--endpoint"),
+                               QStringLiteral("opc.tcp://127.0.0.1:1"), QStringLiteral("--user"),
+                               QStringLiteral(" "), QStringLiteral("--password-stdin")},
+                              "secret\n");
+    QCOMPARE(result.exitCode, 2);
+    QVERIFY2(result.result.value(QStringLiteral("error")).toString().contains(QStringLiteral("--user")),
+             result.out.constData());
 }
 
 void CliTest::cleanupTestCase()

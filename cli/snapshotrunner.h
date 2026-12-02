@@ -114,28 +114,35 @@ private:
     /** Phase of the running operation. */
     enum class Phase { Idle, Endpoints, Connecting, Browsing, Finishing };
 
+    /** Creates the service for \a connection and requests the endpoints. */
     void start(const RunnerConnection &connection);
+    /** Reports \a endpoints or connects to the one matching the requested security. */
     void handleEndpoints(const QList<QOpcUaEndpointDescription> &endpoints);
+    /** Ends discovery or connection with the service error \a error. */
     void handleError(const QString &error);
+    /** Starts the browse once \a connected; finishes once disconnected at the end. */
     void handleConnected(bool connected);
+    /** Writes the snapshot of a finished browse and reports its outcome. */
     void handleSnapshot(quint64 requestId, const QList<CloneNode> &nodes,
                         const QStringList &namespaceUris, const CloneCompletion &completion);
+    /** Stores the result and closes the session; finished() follows asynchronously. */
     void finish(RunnerResult::Outcome outcome, const QString &error = QString(),
                 const QJsonObject &details = QJsonObject());
+    /** Emits finished() once. */
     void emitFinished();
 
     OpcUaService *m_service = nullptr; //!< Owned service of this operation.
     QTimer m_connectTimer;             //!< Limits discovery and connection.
     QTimer m_disconnectTimer;          //!< Limits waiting for the session to close.
-    Phase m_phase = Phase::Idle;
+    Phase m_phase = Phase::Idle;       //!< Phase of the running operation.
     bool m_listOnly = false;           //!< listEndpoints() rather than takeSnapshot().
     bool m_connected = false;          //!< Whether the session is open.
     bool m_done = false;               //!< Whether finished() was emitted.
-    RunnerConnection m_connection;
-    SnapshotRequest m_request;
-    QString m_outputPath;
-    QDateTime m_created;
-    RunnerResult m_result;
+    RunnerConnection m_connection;     //!< Connection of the running operation.
+    SnapshotRequest m_request;         //!< Scope and options of the snapshot.
+    QString m_outputPath;              //!< File the snapshot is written to.
+    QDateTime m_created;               //!< Time the browse started, written into the file.
+    RunnerResult m_result;             //!< Result reported by finished().
 };
 
 #endif // SNAPSHOTRUNNER_H

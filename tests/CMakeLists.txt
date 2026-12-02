@@ -407,6 +407,18 @@ target_link_libraries(tst_snapshotdiff
 
 add_test(NAME SnapshotDiff.Unit COMMAND tst_snapshotdiff)
 
+qt_add_executable(tst_cancelregistry
+    unit/tst_cancelregistry.cpp
+)
+
+target_link_libraries(tst_cancelregistry
+    PRIVATE
+        OpcUaCliCore
+        Qt6::Test
+)
+
+add_test(NAME CancelRegistry.Unit COMMAND tst_cancelregistry)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )

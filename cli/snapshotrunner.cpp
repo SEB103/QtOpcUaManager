@@ -35,10 +35,16 @@
 
 namespace {
 
-/*! \internal Request id of the single browse of a runner. */
+/*!
+ * \internal
+ * \brief Request id of the single browse of a runner.
+ */
 constexpr quint64 kBrowseRequestId = 1;
 
-/*! \internal Time allowed for the session to close after the operation, in milliseconds. */
+/*!
+ * \internal
+ * \brief Time allowed for the session to close after the operation, in milliseconds.
+ */
 constexpr int kDisconnectTimeoutMs = 5000;
 
 /*!

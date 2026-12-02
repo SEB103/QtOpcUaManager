@@ -9,7 +9,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutex>
-#include <QPointer>
 #include <QSaveFile>
 #include <QTextStream>
 
@@ -18,13 +17,12 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
-#else
-#include <csignal>
 #endif
 
 #include "core/addressspacesnapshot.h"
 #include "core/snapshotdiff.h"
 #include "core/snapshotrequest.h"
+#include "cancelregistry.h"
 #include "snapshotrunner.h"
 
 /*!
@@ -49,7 +47,6 @@ namespace {
 
 QMutex g_logMutex;               //!< Guards g_logFile.
 QFile *g_logFile = nullptr;      //!< Log file of --log; owned until exit.
-QPointer<SnapshotRunner> g_runner; //!< Runner cancelled by Ctrl+C.
 
 /*!
  * \internal
@@ -72,24 +69,16 @@ void messageHandler(QtMsgType type, const QMessageLogContext &context, const QSt
 /*!
  * \internal
  * \brief Cancels the running operation on Ctrl+C or Ctrl+Break instead of ending the process.
+ *
+ * Runs on a thread of its own. Returns FALSE (the default handling ends the
+ * process) when no operation runs or a cancel was already requested, so a
+ * second Ctrl+C always stops the program.
  */
 BOOL WINAPI consoleHandler(DWORD event)
 {
     if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
         return FALSE;
-    if (SnapshotRunner *runner = g_runner.data())
-        QMetaObject::invokeMethod(runner, &SnapshotRunner::cancel, Qt::QueuedConnection);
-    return TRUE;
-}
-#else
-/*!
- * \internal
- * \brief Cancels the running operation on SIGINT.
- */
-void signalHandler(int)
-{
-    if (SnapshotRunner *runner = g_runner.data())
-        QMetaObject::invokeMethod(runner, &SnapshotRunner::cancel, Qt::QueuedConnection);
+    return CancelRegistry::requestCancel() ? TRUE : FALSE;
 }
 #endif
 
@@ -251,6 +240,8 @@ QString readConnection(const QCommandLineParser &parser, const ConnectionOptions
         if (!parser.isSet(options.passwordStdin))
             return QStringLiteral("--user requires --password-stdin");
         connection.userName = parser.value(options.user);
+        if (connection.userName.trimmed().isEmpty())
+            return QStringLiteral("--user needs a non-empty user name");
         QTextStream in(stdin);
         connection.password = in.readLine();
         if (connection.password.isEmpty())
@@ -283,7 +274,7 @@ int parse(QCommandLineParser &parser, const QStringList &arguments, const QStrin
 int runRunner(const QString &command, const std::function<void(SnapshotRunner &)> &start)
 {
     SnapshotRunner runner;
-    g_runner = &runner;
+    CancelRegistry::setTarget(&runner, [&runner] { runner.cancel(); });
     RunnerResult result;
     QEventLoop loop;
     QObject::connect(&runner, &SnapshotRunner::finished, &loop,
@@ -299,7 +290,7 @@ int runRunner(const QString &command, const std::function<void(SnapshotRunner &)
     });
     start(runner);
     loop.exec();
-    g_runner = nullptr;
+    CancelRegistry::clearTarget();
 
     QJsonObject members = result.details;
     if (!result.error.isEmpty())
@@ -349,16 +340,29 @@ bool intValue(const QCommandLineParser &parser, const QCommandLineOption &option
 /*!
  * \internal
  * \brief Checks that \a path can be written as a new output file.
+ * \param path Absolute path of the output file.
+ * \param force Whether an existing file may be replaced.
  * \return An error text, or an empty string when the file may be written.
+ *
+ * Runs before connecting, so a snapshot that browses for an hour is not lost
+ * to an output path that cannot be written. Writability is probed by opening
+ * a QSaveFile, which creates and then discards a temporary file next to the
+ * target without touching an existing file.
  */
 QString checkOutput(const QString &path, bool force)
 {
     const QFileInfo info(path);
     if (!info.absoluteDir().exists())
         return QStringLiteral("output directory does not exist: %1").arg(info.absolutePath());
+    if (info.isDir())
+        return QStringLiteral("output path is a directory: %1").arg(info.absoluteFilePath());
     if (info.exists() && !force)
         return QStringLiteral("output file exists: %1; pass --force to replace it")
             .arg(info.absoluteFilePath());
+    QSaveFile probe(path);
+    if (!probe.open(QIODevice::WriteOnly))
+        return QStringLiteral("cannot write %1: %2").arg(info.absoluteFilePath(), probe.errorString());
+    probe.cancelWriting();
     return {};
 }
 
@@ -541,8 +545,6 @@ void Cli::installMessageHandler()
     qInstallMessageHandler(messageHandler);
 #ifdef Q_OS_WIN
     SetConsoleCtrlHandler(consoleHandler, TRUE);
-#else
-    std::signal(SIGINT, signalHandler);
 #endif
 }
 
@@ -574,6 +576,6 @@ int Cli::run(const QStringList &arguments)
         return runSnapshot(subArguments);
     if (command == QLatin1String("diff"))
         return runDiff(subArguments);
-    printOut(usage());
+    std::fwrite(usage().constData(), 1, size_t(usage().size()), stderr);
     return fail(command, QStringLiteral("unknown command '%1'").arg(command));
 }

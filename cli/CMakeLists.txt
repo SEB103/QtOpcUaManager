@@ -6,6 +6,8 @@
 # that writes to a server.
 
 qt_add_library(OpcUaCliCore STATIC
+    cancelregistry.cpp
+    cancelregistry.h
     snapshotrunner.cpp
     snapshotrunner.h
 )
