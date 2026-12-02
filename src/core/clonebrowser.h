@@ -19,6 +19,8 @@
 
 #include "datatyperesolver.h"
 
+class BrowseProvider;
+struct BrowseResultItem;
 class QOpcUaClient;
 class QOpcUaNode;
 class QTimer;
@@ -366,8 +368,16 @@ struct CloneCompletion
     int templateMetadataNodes = 0;
     /** The server's MaxNodesPerRead (0: no limit), or -1 when it could not be read. */
     int serverMaxNodesPerRead = -1;
-    /** Browse requests sent. */
+    /** Nodes whose Browse was sent (a retry counts again). */
     int browseRequests = 0;
+    /** Browse and BrowseNext service requests sent. */
+    int browseServiceRequests = 0;
+    /** Browse provider that ran: "qt", "open62541", or "open62541+qt" after a switch. */
+    QString browseProvider;
+    /** Why the direct provider was not used or was given up; empty otherwise. */
+    QString browseProviderReason;
+    /** Nodes browsed before the switch to the Qt provider; 0 without a switch. */
+    int nodesBrowsedBeforeSwitch = 0;
     /** Read requests sent (metadata, values or both). */
     int readRequests = 0;
     /** Limits the traversal ran with. */
@@ -405,6 +415,12 @@ public:
     CloneBrowser(QOpcUaClient *client, const QString &rootNodeId, quint64 requestId,
                  const CloneOptions &options = CloneOptions(), QObject *parent = nullptr);
     ~CloneBrowser() override;
+
+    /**
+     * Sets the provider that answers the Browse requests; call before start().
+     * Takes ownership of \a provider. Without one, Qt OPC UA browses.
+     */
+    void setBrowseProvider(BrowseProvider *provider);
 
     /** Starts the traversal; finished() reports the result. */
     void start();
@@ -481,9 +497,19 @@ private:
         int empty = 0;       //!< Browses that returned no children.
     };
 
+    /** A node whose Browse is in flight. */
+    struct InFlightBrowse
+    {
+        BrowseItem item;        //!< The node and its depth.
+        qint64 startedMs = 0;   //!< Traversal time when its call was sent.
+    };
+
     void pump();
-    void startBrowse(const BrowseItem &item);
-    void handleBrowse(const BrowseItem &item, QOpcUaNode *node,
+    void connectBrowseProvider();
+    void startBrowseCall(const QList<BrowseItem> &items);
+    void handleBrowsed(const QList<BrowseResultItem> &results);
+    void handleBrowseProviderLost(const QString &reason);
+    void handleBrowse(const BrowseItem &item,
                       const QList<QOpcUaReferenceDescription> &references,
                       QOpcUa::UaStatusCode status);
     void markBrowseError(const QString &nodeId, quint32 status, const QString &reason);
@@ -533,7 +559,10 @@ private:
     QList<CloneNode> m_nodes;                 //!< Captured nodes, parents first.
     QHash<QString, qsizetype> m_index;        //!< Node id -> index in m_nodes.
     QQueue<BrowseItem> m_browseQueue;         //!< Nodes waiting to be browsed.
-    QSet<QOpcUaNode *> m_browsing;            //!< Browse requests in flight.
+    BrowseProvider *m_browseProvider = nullptr; //!< Answers the Browse requests (owned).
+    QHash<QString, QList<InFlightBrowse>> m_browseInFlight; //!< Browses in flight by node id.
+    int m_browseInFlightCount = 0;            //!< Nodes in m_browseInFlight.
+    int m_browseCalls = 0;                    //!< browse() calls of the provider in flight.
     QStringList m_readQueue;                  //!< Variables waiting for the metadata read.
     QStringList m_valueQueue;                 //!< Variables waiting for the Value read.
     QStringList m_probeQueue;                 //!< Structure probes waiting for their own Value read.
@@ -551,7 +580,6 @@ private:
     QHash<QString, int> m_pendingBrowseDepth; //!< Variables whose browse waits for their metadata.
     QHash<QString, LeafProbe> m_leafProbes;   //!< Leaf probes per TypeDefinition id.
     QHash<QString, QString> m_probeNodes;     //!< Probe browses in flight: node -> TypeDefinition.
-    QHash<QOpcUaNode *, qint64> m_browseStarted; //!< Start time of each browse in flight.
     RequestStats m_browseWindow;              //!< Browse statistics since the last log line.
     RequestStats m_readWindow;                //!< Read statistics since the last log line.
     QHash<QString, QList<qsizetype>> m_children; //!< Parent node id -> indices of its children.

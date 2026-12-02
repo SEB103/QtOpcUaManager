@@ -7,6 +7,7 @@ target_sources(OpcUaCore
         core/addressspacesnapshot.h
         core/apppaths.cpp
         core/apppaths.h
+        core/browseprovider.h
         core/cloneattributes.cpp
         core/cloneattributes.h
         core/clonebrowser.cpp
@@ -35,6 +36,8 @@ target_sources(OpcUaCore
         core/opcuavaluetext.cpp
         core/opcuavaluetext.h
         core/opcuavaluetree.h
+        core/qtbrowseprovider.cpp
+        core/qtbrowseprovider.h
         core/snapshotdiff.cpp
         core/snapshotdiff.h
         core/snapshotcompleteness.cpp

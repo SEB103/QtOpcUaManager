@@ -13,7 +13,9 @@
 #include <climits>
 #include <utility>
 
+#include "browseprovider.h"
 #include "cloneattributes.h"
+#include "qtbrowseprovider.h"
 
 /*!
  * \internal
@@ -349,6 +351,39 @@ bool CloneBrowser::isTransientBrowseStatus(QOpcUa::UaStatusCode status)
 }
 
 /*!
+ * \brief Sets the provider that answers the Browse requests.
+ * \param provider The provider; ownership passes to this browser.
+ *
+ * Only takes effect before start(); afterwards \a provider is deleted. Without
+ * a provider, start() browses through Qt OPC UA (QtBrowseProvider).
+ */
+void CloneBrowser::setBrowseProvider(BrowseProvider *provider)
+{
+    if (!provider)
+        return;
+    if (m_started) {
+        provider->deleteLater();
+        return;
+    }
+    delete m_browseProvider;
+    m_browseProvider = provider;
+    m_browseProvider->setParent(this);
+}
+
+/*!
+ * \internal
+ * \brief Connects the signals of the current Browse provider to this browser.
+ */
+void CloneBrowser::connectBrowseProvider()
+{
+    connect(m_browseProvider, &BrowseProvider::browsed, this, &CloneBrowser::handleBrowsed);
+    connect(m_browseProvider, &BrowseProvider::serviceRequestSent, this,
+            [this]() { ++m_completion.browseServiceRequests; });
+    connect(m_browseProvider, &BrowseProvider::lost, this,
+            &CloneBrowser::handleBrowseProviderLost);
+}
+
+/*!
  * \brief Starts the traversal at the root node and arms the timers.
  */
 void CloneBrowser::start()
@@ -411,6 +446,13 @@ void CloneBrowser::start()
         appendNode(root);
         startRootInfoRead();
     }
+
+    if (!m_browseProvider) {
+        m_browseProvider = new QtBrowseProvider(m_client, m_options.maxConcurrentBrowses, this);
+    }
+    connectBrowseProvider();
+    if (m_completion.browseProvider.isEmpty())
+        m_completion.browseProvider = m_browseProvider->name();
 
     startLimitsRead();
     m_browseQueue.enqueue({m_rootNodeId, 0});
@@ -476,8 +518,16 @@ void CloneBrowser::pump()
     if (m_finished)
         return;
 
-    while (m_browsing.size() < m_options.maxConcurrentBrowses && !m_browseQueue.isEmpty())
-        startBrowse(m_browseQueue.dequeue());
+    // Each provider call carries up to maxBatchSize() queued nodes: one node
+    // for Qt OPC UA, the server's MaxNodesPerBrowse for the direct session.
+    while (m_browseProvider && m_browseCalls < m_browseProvider->maxInFlight()
+           && !m_browseQueue.isEmpty()) {
+        const int batchSize = std::max(1, m_browseProvider->maxBatchSize());
+        QList<BrowseItem> batch;
+        while (batch.size() < batchSize && !m_browseQueue.isEmpty())
+            batch.append(m_browseQueue.dequeue());
+        startBrowseCall(batch);
+    }
 
     // A metadata request also carries up to as many queued values as it has
     // variables, so a variable costs no round trip of its own (the request
@@ -521,35 +571,38 @@ void CloneBrowser::pump()
 
 /*!
  * \internal
- * \brief Browses the hierarchical Object and Variable children of \a item.
+ * \brief Asks the Browse provider to browse the hierarchical Object and Variable
+ * children of \a items in one call.
+ * \param items Queued nodes, at most the provider's batch size.
  *
- * A request that cannot be started is recorded as a browse failure of that node.
+ * The nodes stay in flight until the provider answers them or is lost. A call
+ * that cannot be started is recorded as a browse failure of each of its nodes.
  */
-void CloneBrowser::startBrowse(const BrowseItem &item)
+void CloneBrowser::startBrowseCall(const QList<BrowseItem> &items)
 {
-    QOpcUaNode *node = m_client->node(item.nodeId);
-    if (!node) {
-        markBrowseError(item.nodeId, quint32(QOpcUa::UaStatusCode::BadNodeIdInvalid),
-                        QStringLiteral("BadNodeIdInvalid"));
-        return;
+    QStringList nodeIds;
+    nodeIds.reserve(items.size());
+    const qint64 now = m_elapsed.elapsed();
+    for (const BrowseItem &item : items) {
+        nodeIds.append(item.nodeId);
+        m_browseInFlight[item.nodeId].append({item, now});
     }
-    node->setParent(this);
-    m_browsing.insert(node);
-    m_browseStarted.insert(node, m_elapsed.elapsed());
-    ++m_completion.browseRequests;
+    m_browseInFlightCount += int(items.size());
+    m_completion.browseRequests += int(items.size());
+    ++m_browseCalls;
 
-    connect(node, &QOpcUaNode::browseFinished, this,
-            [this, item, node](const QList<QOpcUaReferenceDescription> &references,
-                               QOpcUa::UaStatusCode status) {
-                handleBrowse(item, node, references, status);
-            },
-            Qt::SingleShotConnection);
+    if (m_browseProvider->browse(nodeIds))
+        return;
 
-    if (!node->browseChildren(QOpcUa::ReferenceTypeId::HierarchicalReferences,
-                              QOpcUa::NodeClass::Object | QOpcUa::NodeClass::Variable)) {
-        m_browsing.remove(node);
-        m_browseStarted.remove(node);
-        node->deleteLater();
+    --m_browseCalls;
+    for (const BrowseItem &item : items) {
+        auto it = m_browseInFlight.find(item.nodeId);
+        if (it != m_browseInFlight.end()) {
+            it->removeFirst();
+            if (it->isEmpty())
+                m_browseInFlight.erase(it);
+            --m_browseInFlightCount;
+        }
         markBrowseError(item.nodeId, kRequestNotStarted,
                         QStringLiteral("browse request could not be started"));
     }
@@ -557,7 +610,95 @@ void CloneBrowser::startBrowse(const BrowseItem &item)
 
 /*!
  * \internal
+ * \brief Handles the answers of one provider call.
+ * \param results One answer per node of the call.
+ *
+ * Each answer is matched to its node in flight and handed to handleBrowse();
+ * the queues are pumped once for the whole call.
+ */
+void CloneBrowser::handleBrowsed(const QList<BrowseResultItem> &results)
+{
+    m_browseCalls = std::max(0, m_browseCalls - 1);
+    if (m_finished)
+        return;
+    touch();
+
+    const qint64 now = m_elapsed.elapsed();
+    bool counted = false;
+    for (const BrowseResultItem &result : results) {
+        auto it = m_browseInFlight.find(result.nodeId);
+        if (it == m_browseInFlight.end() || it->isEmpty())
+            continue;
+        const InFlightBrowse entry = it->takeFirst();
+        if (it->isEmpty())
+            m_browseInFlight.erase(it);
+        --m_browseInFlightCount;
+
+        if (!counted) {
+            ++m_browseWindow.count;
+            m_browseWindow.totalMs += now - entry.startedMs;
+            counted = true;
+        }
+        ++m_browseWindow.items;
+        if (result.references.isEmpty())
+            ++m_browseWindow.empty;
+        handleBrowse(entry.item, result.references,
+                     static_cast<QOpcUa::UaStatusCode>(result.status));
+    }
+    pump();
+}
+
+/*!
+ * \internal
+ * \brief Replaces a lost Browse provider by the Qt OPC UA provider.
+ * \param reason Why the provider can no longer browse.
+ *
+ * The nodes in flight on the lost provider got no answer: they are queued
+ * again in front of the others and browsed through Qt OPC UA, so the switch
+ * loses no node and records no failure. The completion records the switch
+ * ("<provider>+qt"), its reason and the nodes browsed before it.
+ */
+void CloneBrowser::handleBrowseProviderLost(const QString &reason)
+{
+    if (m_finished || !m_browseProvider)
+        return;
+    BrowseProvider *lost = m_browseProvider;
+    const QString lostName = lost->name();
+    disconnect(lost, nullptr, this, nullptr);
+    lost->cancel();
+    lost->deleteLater();
+
+    QList<BrowseItem> requeue;
+    for (const QList<InFlightBrowse> &entries : std::as_const(m_browseInFlight)) {
+        for (const InFlightBrowse &entry : entries)
+            requeue.append(entry.item);
+    }
+    m_browseInFlight.clear();
+    m_browseInFlightCount = 0;
+    m_browseCalls = 0;
+    m_completion.browseRequests -= int(requeue.size());
+    for (auto it = requeue.crbegin(); it != requeue.crend(); ++it)
+        m_browseQueue.prepend(*it);
+
+    m_completion.browseProvider = lostName + QStringLiteral("+qt");
+    m_completion.browseProviderReason = reason;
+    m_completion.nodesBrowsedBeforeSwitch = m_completion.browseRequests;
+    qCInfo(lcOpcUaClone).noquote()
+        << "browse provider" << lostName << "lost:" << reason << "- continuing with qt after"
+        << m_completion.browseRequests << "nodes," << requeue.size() << "re-queued";
+
+    m_browseProvider = new QtBrowseProvider(m_client, m_options.maxConcurrentBrowses, this);
+    connectBrowseProvider();
+    touch();
+    pump();
+}
+
+/*!
+ * \internal
  * \brief Captures the children found under \a item and queues their own work.
+ * \param item The browsed node and its depth.
+ * \param references Its hierarchical Object and Variable references.
+ * \param status StatusCode of the Browse of this node.
  *
  * A child already captured through another reference is not captured again;
  * \a item is recorded as an additional parent instead. New children are
@@ -567,34 +708,21 @@ void CloneBrowser::startBrowse(const BrowseItem &item)
  * by settleVariable() once its type is known. Below an array variable only the
  * first CloneOptions::maxArrayElements element children (browse names ending
  * in "[...]") are captured; other children, such as the CODESYS Dimensions,
- * IndexMin and IndexMax properties, are always captured.
+ * IndexMin and IndexMax properties, are always captured. The caller pumps the
+ * queues afterwards.
  */
-void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
+void CloneBrowser::handleBrowse(const BrowseItem &item,
                                 const QList<QOpcUaReferenceDescription> &references,
                                 QOpcUa::UaStatusCode status)
 {
-    m_browsing.remove(node);
-    const qint64 startedMs = m_browseStarted.take(node);
-    node->deleteLater();
-    if (m_finished)
-        return;
-    touch();
-
-    ++m_browseWindow.count;
-    m_browseWindow.totalMs += m_elapsed.elapsed() - startedMs;
-    ++m_browseWindow.items;
-    if (references.isEmpty())
-        ++m_browseWindow.empty;
     if (status != QOpcUa::UaStatusCode::Good) {
         // A transient failure gets one more try; any other failure is recorded,
         // and a failed probe never counts as a probe without children.
         if (!item.retried && isTransientBrowseStatus(status)) {
             m_browseQueue.enqueue({item.nodeId, item.depth, true});
-            pump();
             return;
         }
         markBrowseError(item.nodeId, quint32(status), QOpcUa::statusToString(status));
-        pump();
         return;
     }
     recordProbe(item.nodeId, !references.isEmpty());
@@ -691,8 +819,6 @@ void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
                 << "of" << (m_options.maxArrayElements + skippedElements) << "elements";
         }
     }
-
-    pump();
 }
 
 /*!
@@ -1646,7 +1772,7 @@ CloneProgress CloneBrowser::progressSnapshot() const
     CloneProgress snapshot;
     snapshot.captured = int(liveNodeCount());
     snapshot.browseQueued = int(m_browseQueue.size());
-    snapshot.browsing = int(m_browsing.size());
+    snapshot.browsing = m_browseInFlightCount;
     snapshot.metadataQueued = int(m_readQueue.size());
     snapshot.valuesQueued = int(m_valueQueue.size() + m_checkQueue.size() + m_probeQueue.size());
     for (const QStringList &nodeIds : m_waitingForType)
@@ -1715,7 +1841,7 @@ int CloneBrowser::pendingCount() const
  */
 void CloneBrowser::finishIfIdle()
 {
-    if (m_finished || !m_browseQueue.isEmpty() || !m_browsing.isEmpty()
+    if (m_finished || !m_browseQueue.isEmpty() || m_browseCalls > 0 || m_browseInFlightCount > 0
         || !m_readQueue.isEmpty() || !m_valueQueue.isEmpty() || !m_checkQueue.isEmpty()
         || !m_probeQueue.isEmpty()
         || !m_reading.isEmpty()
@@ -1746,6 +1872,10 @@ void CloneBrowser::finish(CloneCompletion::State state)
         return;
     m_finished = true;
 
+    // Releases what the provider still holds on the server (continuation
+    // points, the direct session); late answers are ignored.
+    if (m_browseProvider)
+        m_browseProvider->cancel();
     if (m_overallTimer)
         m_overallTimer->stop();
     if (m_idleTimer)
@@ -1792,7 +1922,9 @@ void CloneBrowser::finish(CloneCompletion::State state)
         << "pending" << m_completion.pendingRequests << "failedBrowses"
         << m_completion.failedBrowses << "failedReads" << m_completion.failedReads
         << "depthLimited" << m_completion.depthLimitedNodes << "browseRequests"
-        << m_completion.browseRequests << "readRequests" << m_completion.readRequests
+        << m_completion.browseRequests << "browseServiceRequests"
+        << m_completion.browseServiceRequests << "browseProvider" << m_completion.browseProvider
+        << "readRequests" << m_completion.readRequests
         << "leavesNotBrowsed" << m_completion.leafVariablesNotBrowsed << "limitedArrays"
         << m_completion.limitedArrays << "arrayElementsSkipped"
         << m_completion.arrayElementsSkipped << "expandedArrays" << m_completion.expandedArrays

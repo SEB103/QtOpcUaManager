@@ -32,6 +32,7 @@
 #include <string>
 #include <thread>
 
+#include "core/browseprovider.h"
 #include "core/cloneattributes.h"
 #include "core/clonebrowser.h"
 #include "core/snapshotcompleteness.h"
@@ -579,6 +580,35 @@ private:
     std::thread m_thread;               //!< Runs the event loop.
 };
 
+/*!
+    \internal
+    \brief Browse provider that loses its connection on the first request.
+
+    Delivers nothing: the first browse() call is answered with lost(), so the
+    traversal must switch to the Qt provider and re-issue the request there.
+*/
+class LosingBrowseProvider : public BrowseProvider
+{
+    Q_OBJECT
+
+public:
+    using BrowseProvider::BrowseProvider;
+
+    QString name() const override { return QStringLiteral("fake"); }
+    int maxBatchSize() const override { return 8; }
+    int maxInFlight() const override { return 1; }
+
+    bool browse(const QStringList &nodeIds) override
+    {
+        Q_UNUSED(nodeIds);
+        QMetaObject::invokeMethod(
+            this, [this]() { emit lost(QStringLiteral("test")); }, Qt::QueuedConnection);
+        return true;
+    }
+
+    void cancel() override {}
+};
+
 /*! Verifies completeness reporting and node capture of CloneBrowser. */
 class CloneTraversalTest : public QObject
 {
@@ -683,6 +713,9 @@ private slots:
     /*! Template-deferred array elements never take a leaf probe slot, so nothing stays undecided. */
     void deferredElementsDoNotLeakProbes();
 
+    /*! A provider that is lost is replaced by the Qt provider without losing nodes. */
+    void switchesProviderWhenLost();
+
 
     /*! On a slow server, structures still get no Value read and members do. */
     void skipsStructureValuesOnSlowServer();
@@ -737,7 +770,7 @@ private:
 
     /*! Runs a traversal of \a rootNodeId with \a options; \a cancel cancels right after start. */
     Result run(const QString &rootNodeId, const CloneOptions &options = CloneOptions(),
-               bool cancel = false);
+               bool cancel = false, BrowseProvider *provider = nullptr);
 
     /*! Returns the captured node \a nodeId, or a default node. */
     static CloneNode find(const QList<CloneNode> &nodes, const QString &nodeId);
@@ -748,10 +781,13 @@ private:
 };
 
 CloneTraversalTest::Result CloneTraversalTest::run(const QString &rootNodeId,
-                                                   const CloneOptions &options, bool cancel)
+                                                   const CloneOptions &options, bool cancel,
+                                                   BrowseProvider *provider)
 {
     Result result;
     auto *browser = new CloneBrowser(m_client, rootNodeId, 1, options);
+    if (provider)
+        browser->setBrowseProvider(provider);
     QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
     browser->start();
     if (cancel)
@@ -1629,6 +1665,30 @@ void CloneTraversalTest::deferredElementsDoNotLeakProbes()
     for (const CloneNode &node : result.nodes)
         QVERIFY2(node.browseOutcome != BrowseOutcome::Pending, qPrintable(node.nodeId));
     QVERIFY(result.completion.leafVariablesNotBrowsed > 0);
+}
+
+void CloneTraversalTest::switchesProviderWhenLost()
+{
+    const auto nodeIds = [](const QList<CloneNode> &nodes) {
+        QStringList ids;
+        for (const CloneNode &node : nodes)
+            ids.append(node.nodeId);
+        ids.sort();
+        return ids;
+    };
+    const Result plain = run(m_server.nodeId("Bulk"));
+    QVERIFY(plain.finished);
+    QCOMPARE(plain.completion.browseProvider, QStringLiteral("qt"));
+
+    const Result switched =
+        run(m_server.nodeId("Bulk"), CloneOptions(), false, new LosingBrowseProvider);
+    QVERIFY(switched.finished);
+    QCOMPARE(switched.completion.state, CloneCompletion::State::Complete);
+    QCOMPARE(switched.completion.browseProvider, QStringLiteral("fake+qt"));
+    QCOMPARE(switched.completion.browseProviderReason, QStringLiteral("test"));
+    QCOMPARE(switched.completion.nodesBrowsedBeforeSwitch, 0);
+    QCOMPARE(nodeIds(switched.nodes), nodeIds(plain.nodes));
+    QCOMPARE(switched.completion.browseRequests, plain.completion.browseRequests);
 }
 
 void CloneTraversalTest::cleanupTestCase()
