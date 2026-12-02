@@ -33,6 +33,8 @@ target_sources(OpcUaCore
         core/opcuavaluetree.h
         core/snapshotdiff.cpp
         core/snapshotdiff.h
+        core/snapshotcompleteness.cpp
+        core/snapshotcompleteness.h
         core/snapshotrequest.cpp
         core/snapshotrequest.h
         core/snapshotvaluecodec.cpp

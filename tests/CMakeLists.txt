@@ -419,6 +419,18 @@ target_link_libraries(tst_cloneattributes
 
 add_test(NAME CloneAttributes.Unit COMMAND tst_cloneattributes)
 
+qt_add_executable(tst_snapshotcompleteness
+    unit/tst_snapshotcompleteness.cpp
+)
+
+target_link_libraries(tst_snapshotcompleteness
+    PRIVATE
+        OpcUaCore
+        Qt6::Test
+)
+
+add_test(NAME SnapshotCompleteness.Unit COMMAND tst_snapshotcompleteness)
+
 qt_add_executable(tst_cancelregistry
     unit/tst_cancelregistry.cpp
 )
