@@ -407,6 +407,18 @@ target_link_libraries(tst_snapshotdiff
 
 add_test(NAME SnapshotDiff.Unit COMMAND tst_snapshotdiff)
 
+qt_add_executable(tst_cloneattributes
+    unit/tst_cloneattributes.cpp
+)
+
+target_link_libraries(tst_cloneattributes
+    PRIVATE
+        OpcUaCore
+        Qt6::Test
+)
+
+add_test(NAME CloneAttributes.Unit COMMAND tst_cloneattributes)
+
 qt_add_executable(tst_cancelregistry
     unit/tst_cancelregistry.cpp
 )

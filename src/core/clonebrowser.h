@@ -15,12 +15,24 @@
 
 #include <QOpcUaReadResult>
 #include <QOpcUaReferenceDescription>
+#include <QtOpcUa/qopcuatype.h>
 
 #include "datatyperesolver.h"
 
 class QOpcUaClient;
 class QOpcUaNode;
 class QTimer;
+
+/** Outcome of one requested attribute read of a captured node. */
+struct AttributeOutcome
+{
+    /** The requested attribute. */
+    QOpcUa::NodeAttribute attribute = QOpcUa::NodeAttribute::None;
+    /** Whether a per-attribute result arrived; false while pending or after a failed request. */
+    bool answered = false;
+    /** StatusCode of the result, or the service-level status when the request failed. */
+    quint32 status = 0;
+};
 
 /**
  * One browsed node captured for an address-space clone.
@@ -119,6 +131,9 @@ struct CloneNode
 
     /** Failed reads as "Attribute: Status" texts, e.g. "Value: BadNotReadable". */
     QStringList attributeErrors;
+
+    /** Outcome of every requested attribute read, in request order; see CloneAttributes. */
+    QList<AttributeOutcome> attributeOutcomes;
 
     /** Browse failure of this node ("Status" text); empty when browsed or not browsed. */
     QString browseError;
@@ -438,7 +453,7 @@ private:
     void logReadFailure(const QString &nodeId, const QString &what);
     void handleReadResults(const QList<QOpcUaReadResult> &results,
                            QOpcUa::UaStatusCode serviceResult);
-    void failRead(const QStringList &nodeIds, const QString &reason);
+    void failRead(const QStringList &nodeIds, const QString &reason, quint32 serviceStatus);
     void applyReadResult(CloneNode &node, const QOpcUaReadResult &result);
     void touch();
     void finishIfIdle();

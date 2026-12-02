@@ -7,6 +7,8 @@ target_sources(OpcUaCore
         core/addressspacesnapshot.h
         core/apppaths.cpp
         core/apppaths.h
+        core/cloneattributes.cpp
+        core/cloneattributes.h
         core/clonebrowser.cpp
         core/clonebrowser.h
         core/datatyperesolver.cpp

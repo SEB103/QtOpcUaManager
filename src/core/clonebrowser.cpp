@@ -13,6 +13,8 @@
 #include <climits>
 #include <utility>
 
+#include "cloneattributes.h"
+
 /*!
  * \internal
  * \brief Logging category for clone diagnostics.
@@ -272,41 +274,9 @@ bool isBad(QOpcUa::UaStatusCode status)
 
 /*!
  * \internal
- * \brief Returns the attribute name of \a attribute used in error texts.
+ * \brief Status recorded for attributes whose read request could not be started.
  */
-QString attributeName(QOpcUa::NodeAttribute attribute)
-{
-    switch (attribute) {
-    case QOpcUa::NodeAttribute::Value: return QStringLiteral("Value");
-    case QOpcUa::NodeAttribute::DataType: return QStringLiteral("DataType");
-    case QOpcUa::NodeAttribute::ValueRank: return QStringLiteral("ValueRank");
-    case QOpcUa::NodeAttribute::ArrayDimensions: return QStringLiteral("ArrayDimensions");
-    case QOpcUa::NodeAttribute::AccessLevel: return QStringLiteral("AccessLevel");
-    case QOpcUa::NodeAttribute::UserAccessLevel: return QStringLiteral("UserAccessLevel");
-    default: return QStringLiteral("Attribute");
-    }
-}
-
-/*!
- * \internal
- * \brief Converts an ArrayDimensions attribute value \a value to a list.
- *
- * Qt OPC UA returns a one-element array as a scalar, so both forms are accepted.
- */
-QList<quint32> toArrayDimensions(const QVariant &value)
-{
-    QList<quint32> dimensions;
-    if (!value.isValid())
-        return dimensions;
-    if (value.typeId() == QMetaType::QVariantList) {
-        const QVariantList list = value.toList();
-        for (const QVariant &entry : list)
-            dimensions.append(entry.toUInt());
-    } else {
-        dimensions.append(value.toUInt());
-    }
-    return dimensions;
-}
+constexpr quint32 kRequestNotStarted = quint32(QOpcUa::UaStatusCode::BadInternalError);
 
 } // namespace
 
@@ -711,14 +681,20 @@ void CloneBrowser::startRead(const QStringList &metadataIds, const QStringList &
     QList<QOpcUaReadItem> items;
     items.reserve(metadataIds.size() * kMetadataAttributes.size() + valueIds.size()
                   + checkIds.size());
+    const auto request = [this, &items](const QString &nodeId, QOpcUa::NodeAttribute attribute) {
+        items.append(QOpcUaReadItem(nodeId, attribute));
+        const auto it = m_index.constFind(nodeId);
+        if (it != m_index.constEnd())
+            CloneAttributes::markRequested(m_nodes[it.value()], attribute);
+    };
     for (const QString &nodeId : metadataIds) {
         for (const QOpcUa::NodeAttribute attribute : kMetadataAttributes)
-            items.append(QOpcUaReadItem(nodeId, attribute));
+            request(nodeId, attribute);
     }
     for (const QString &nodeId : valueIds)
-        items.append(QOpcUaReadItem(nodeId, QOpcUa::NodeAttribute::Value));
+        request(nodeId, QOpcUa::NodeAttribute::Value);
     for (const QString &nodeId : checkIds)
-        items.append(QOpcUaReadItem(nodeId, QOpcUa::NodeAttribute::DataType));
+        request(nodeId, QOpcUa::NodeAttribute::DataType);
 
     QSet<QString> keySet(metadataIds.cbegin(), metadataIds.cend());
     keySet.unite(QSet<QString>(valueIds.cbegin(), valueIds.cend()));
@@ -727,9 +703,9 @@ void CloneBrowser::startRead(const QStringList &metadataIds, const QStringList &
     ++m_completion.readRequests;
     if (!m_client->readNodeAttributes(items)) {
         m_reading.removeLast();
-        failRead(metadataIds, QStringLiteral("Read: read request could not be started"));
-        failRead(valueIds, QStringLiteral("Value: read request could not be started"));
-        failRead(checkIds, QStringLiteral("DataType: read request could not be started"));
+        failRead(metadataIds, QStringLiteral("Read: read request could not be started"), kRequestNotStarted);
+        failRead(valueIds, QStringLiteral("Value: read request could not be started"), kRequestNotStarted);
+        failRead(checkIds, QStringLiteral("DataType: read request could not be started"), kRequestNotStarted);
     }
 }
 
@@ -848,9 +824,9 @@ void CloneBrowser::handleReadResults(const QList<QOpcUaReadResult> &results,
             m_checkQueue = batch.checkIds + m_checkQueue;
         } else {
             const QString status = QOpcUa::statusToString(serviceResult);
-            failRead(batch.metadataIds, QStringLiteral("Read: %1").arg(status));
-            failRead(batch.valueIds, QStringLiteral("Value: %1").arg(status));
-            failRead(batch.checkIds, QStringLiteral("DataType: %1").arg(status));
+            failRead(batch.metadataIds, QStringLiteral("Read: %1").arg(status), quint32(serviceResult));
+            failRead(batch.valueIds, QStringLiteral("Value: %1").arg(status), quint32(serviceResult));
+            failRead(batch.checkIds, QStringLiteral("DataType: %1").arg(status), quint32(serviceResult));
         }
         pump();
         return;
@@ -916,7 +892,8 @@ void CloneBrowser::handleReadResults(const QList<QOpcUaReadResult> &results,
  * A variable whose metadata could not be read has an unknown type, so it is
  * browsed for children: it may be a structure or an array.
  */
-void CloneBrowser::failRead(const QStringList &nodeIds, const QString &reason)
+void CloneBrowser::failRead(const QStringList &nodeIds, const QString &reason,
+                            quint32 serviceStatus)
 {
     for (const QString &nodeId : nodeIds) {
         const auto it = m_index.constFind(nodeId);
@@ -925,6 +902,11 @@ void CloneBrowser::failRead(const QStringList &nodeIds, const QString &reason)
         CloneNode &node = m_nodes[it.value()];
         node.attributesRead = true;
         node.attributeErrors.append(reason);
+        // Attributes requested by the failed request stay unanswered.
+        for (AttributeOutcome &outcome : node.attributeOutcomes) {
+            if (!outcome.answered)
+                CloneAttributes::markUnanswered(node, outcome.attribute, serviceStatus);
+        }
         logReadFailure(nodeId, reason);
         browseVariable(nodeId);
     }
@@ -1562,52 +1544,11 @@ void CloneBrowser::logReadFailure(const QString &nodeId, const QString &what)
  */
 void CloneBrowser::applyReadResult(CloneNode &node, const QOpcUaReadResult &result)
 {
-    node.attributesRead = true;
-    const QOpcUa::UaStatusCode status = result.statusCode();
-    const QOpcUa::NodeAttribute attribute = result.attribute();
-
-    if (attribute == QOpcUa::NodeAttribute::Value) {
-        node.valueRead = true;
-        node.valueStatus = static_cast<quint32>(status);
-    }
-
-    if (isBad(status)) {
-        if (attribute == QOpcUa::NodeAttribute::ArrayDimensions)
-            return;
-        const QString error =
-            QStringLiteral("%1: %2").arg(attributeName(attribute), QOpcUa::statusToString(status));
-        node.attributeErrors.append(error);
+    const QString error = CloneAttributes::applyResult(
+        node, result.attribute(), static_cast<quint32>(result.statusCode()), result.value(),
+        result.sourceTimestamp(), result.serverTimestamp());
+    if (!error.isEmpty())
         logReadFailure(node.nodeId, error);
-        return;
-    }
-
-    switch (attribute) {
-    case QOpcUa::NodeAttribute::Value:
-        node.value = result.value();
-        node.sourceTimestamp = result.sourceTimestamp();
-        node.serverTimestamp = result.serverTimestamp();
-        break;
-    case QOpcUa::NodeAttribute::DataType:
-        node.dataTypeId = result.value().toString();
-        break;
-    case QOpcUa::NodeAttribute::ValueRank:
-        if (result.value().isValid())
-            node.valueRank = result.value().toInt();
-        break;
-    case QOpcUa::NodeAttribute::ArrayDimensions:
-        node.arrayDimensions = toArrayDimensions(result.value());
-        break;
-    case QOpcUa::NodeAttribute::AccessLevel:
-        if (result.value().isValid())
-            node.accessLevel = int(result.value().toUInt());
-        break;
-    case QOpcUa::NodeAttribute::UserAccessLevel:
-        if (result.value().isValid())
-            node.userAccessLevel = int(result.value().toUInt());
-        break;
-    default:
-        break;
-    }
 }
 
 /*!
