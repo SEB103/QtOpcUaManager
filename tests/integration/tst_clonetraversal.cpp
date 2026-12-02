@@ -9,6 +9,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
+#include <QMutex>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -33,6 +35,7 @@
 #include <string>
 #include <thread>
 
+#include "core/addressspacesnapshot.h"
 #include "core/browseprovider.h"
 #include "core/cloneattributes.h"
 #include "core/directbrowseconnection.h"
@@ -830,6 +833,9 @@ private slots:
 
     /*! A direct session lost mid-traversal is replaced by Qt OPC UA without losing nodes. */
     void directSwitchesToQtWhenSessionLost();
+
+    /*! The password of a direct user name session appears neither in the log nor in the snapshot. */
+    void directPasswordNotInSnapshotOrLog();
 
 
     /*! On a slow server, structures still get no Value read and members do. */
@@ -2036,6 +2042,53 @@ void CloneTraversalTest::directSwitchesToQtWhenSessionLost()
     QCOMPARE(switched.completion.state, State::Complete);
     QCOMPARE(switched.completion.failedBrowses, 0);
     QCOMPARE(treeLines(switched.nodes), treeLines(qt.nodes));
+}
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Log messages captured by captureMessage().
+ */
+QStringList gCapturedMessages;
+
+QMutex gCapturedMutex; // Messages arrive from the worker threads, too.
+
+/*!
+ * \internal
+ * \brief Message handler that records every log message in gCapturedMessages.
+ */
+void captureMessage(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    const QMutexLocker locker(&gCapturedMutex);
+    gCapturedMessages.append(message);
+}
+
+} // namespace
+
+void CloneTraversalTest::directPasswordNotInSnapshotOrLog()
+{
+    const QString password = QStringLiteral("secret");
+    gCapturedMessages.clear();
+    QLoggingCategory::setFilterRules(QStringLiteral("*.debug=true"));
+    const QtMessageHandler previous = qInstallMessageHandler(captureMessage);
+    const Result result = runDirect(m_server.nodeId("Area"), CloneOptions(),
+                                    directConnection(QStringLiteral("operator"), password));
+    qInstallMessageHandler(previous);
+    QLoggingCategory::setFilterRules(QString());
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.browseProvider, QStringLiteral("open62541"));
+    QVERIFY(!gCapturedMessages.isEmpty());
+    const QMutexLocker locker(&gCapturedMutex);
+    for (const QString &message : std::as_const(gCapturedMessages))
+        QVERIFY2(!message.contains(password), qPrintable(message));
+
+    SnapshotInput input;
+    input.nodes = result.nodes;
+    input.completion = result.completion;
+    const QByteArray json =
+        QJsonDocument(AddressSpaceSnapshot::toJson(input)).toJson(QJsonDocument::Compact);
+    QVERIFY(!json.contains(password.toUtf8()));
 }
 
 void CloneTraversalTest::cleanupTestCase()

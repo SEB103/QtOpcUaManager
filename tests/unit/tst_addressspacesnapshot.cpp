@@ -106,6 +106,9 @@ private slots:
     /*! A version 1 file is still read. */
     void readsVersion1File();
 
+    /*! The Browse provider is written; the Qt limitation only when Qt browsed. */
+    void writesBrowseProvider();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -720,6 +723,55 @@ void AddressSpaceSnapshotTest::writesVersion2Members()
     QVERIFY(completion.value(QStringLiteral("serverFindings")).isObject());
     QCOMPARE(completion.value(QStringLiteral("structureProbes")).toInt(), 0);
     QVERIFY(!document.value(QStringLiteral("knownLimitations")).toArray().isEmpty());
+}
+
+void AddressSpaceSnapshotTest::writesBrowseProvider()
+{
+    const auto documentFor = [](const QString &provider, const QString &reason,
+                                int beforeSwitch) {
+        SnapshotInput input = inputWith({probeNode()});
+        input.completion.browseProvider = provider;
+        input.completion.browseProviderReason = reason;
+        input.completion.browseRequests = 120;
+        input.completion.browseServiceRequests = 3;
+        input.completion.nodesBrowsedBeforeSwitch = beforeSwitch;
+        return AddressSpaceSnapshot::toJson(input);
+    };
+    const auto mentionsQt = [](const QJsonObject &document) {
+        for (const QJsonValue &entry : document.value(QStringLiteral("knownLimitations")).toArray()) {
+            if (entry.toString().contains(QStringLiteral("Qt OPC UA")))
+                return true;
+        }
+        return false;
+    };
+
+    const QJsonObject direct = documentFor(QStringLiteral("open62541"), QString(), 0);
+    const QJsonObject directLimits = direct.value(QStringLiteral("limits")).toObject();
+    QCOMPARE(directLimits.value(QStringLiteral("browseProvider")).toString(),
+             QStringLiteral("open62541"));
+    QVERIFY(!directLimits.contains(QStringLiteral("browseProviderReason")));
+    const QJsonObject directCompletion = direct.value(QStringLiteral("completion")).toObject();
+    QCOMPARE(directCompletion.value(QStringLiteral("browseServiceRequests")).toInt(), 3);
+    QCOMPARE(directCompletion.value(QStringLiteral("browseRequests")).toInt(), 120);
+    QVERIFY(!directCompletion.contains(QStringLiteral("nodesBrowsedBeforeSwitch")));
+    QVERIFY(direct.value(QStringLiteral("knownLimitations")).isArray());
+    QVERIFY(!mentionsQt(direct));
+
+    const QJsonObject qt =
+        documentFor(QStringLiteral("qt"), QStringLiteral("security mode is not None"), 0);
+    QCOMPARE(qt.value(QStringLiteral("limits")).toObject()
+                 .value(QStringLiteral("browseProviderReason")).toString(),
+             QStringLiteral("security mode is not None"));
+    QVERIFY(mentionsQt(qt));
+
+    const QJsonObject switched =
+        documentFor(QStringLiteral("open62541+qt"), QStringLiteral("Browse: BadSessionClosed"), 40);
+    QCOMPARE(switched.value(QStringLiteral("limits")).toObject()
+                 .value(QStringLiteral("browseProvider")).toString(),
+             QStringLiteral("open62541+qt"));
+    QCOMPARE(switched.value(QStringLiteral("completion")).toObject()
+                 .value(QStringLiteral("nodesBrowsedBeforeSwitch")).toInt(), 40);
+    QVERIFY(mentionsQt(switched));
 }
 
 void AddressSpaceSnapshotTest::omitsUnreadValueRank()

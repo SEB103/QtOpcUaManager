@@ -45,9 +45,17 @@ version 1.4.14**.
   (`LICENSES/Apache-2.0.txt`), and MIT (`LICENSES/MIT.txt`).
 - **Project homepage:** <https://open62541.org> — upstream version 1.4.14.
 
+The same open62541 version 1.4.14 is also linked statically into the OpcUaManager
+executables: into the application (`appOpcUaManager`) and the command-line client
+(`opcuamanager-cli`), which use it for their own Browse session when capturing an
+address space, and into the headless server runtime (`OpcUaServerRuntime`), which
+uses it as its OPC UA server stack. These copies are built from the unmodified
+upstream sources of the release tag `v1.4.14`.
+
 MPL-2.0 is a file-level (weak) copyleft license and is compatible with
-GPL-3.0-or-later. open62541 is distributed as a separate plugin binary; its MPL
-obligations apply to the open62541 files, not to the OpcUaManager source code.
+GPL-3.0-or-later. Its obligations apply to the open62541 files, whether they are
+distributed in the plugin binary or linked into the executables, not to the
+OpcUaManager source code.
 
 ## OpenSSL 3
 

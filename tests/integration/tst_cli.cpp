@@ -96,6 +96,12 @@ private slots:
     /*! --strategy fast writes a snapshot marked as fast. */
     void fastSnapshotRuns();
 
+    /*! A None + anonymous endpoint is browsed over the direct open62541 session. */
+    void snapshotUsesDirectBrowse();
+
+    /*! The password from --password-stdin never appears in the output or the log. */
+    void passwordNotInOutputOrLog();
+
     /*! Stops the runtime. */
     void cleanupTestCase();
 
@@ -407,6 +413,47 @@ void CliTest::strictSnapshotIsComplete()
     const QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
     QCOMPARE(document.value(QStringLiteral("scope")).toObject().value(QStringLiteral("strategy")),
              QJsonValue(QStringLiteral("strict")));
+}
+
+void CliTest::snapshotUsesDirectBrowse()
+{
+    const QString output = m_dir.filePath(QStringLiteral("direct.uasnapshot.json"));
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--output"), output});
+    QVERIFY2(result.exitCode == 0, result.out.constData());
+    QVERIFY(result.result.value(QStringLiteral("complete")).toBool());
+
+    QFile file(output);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(document.value(QStringLiteral("limits")).toObject()
+                 .value(QStringLiteral("browseProvider")).toString(),
+             QStringLiteral("open62541"));
+    const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
+    const int serviceRequests = completion.value(QStringLiteral("browseServiceRequests")).toInt();
+    QVERIFY(serviceRequests > 0);
+    QVERIFY2(serviceRequests < completion.value(QStringLiteral("nodeCount")).toInt(),
+             qPrintable(QString::number(serviceRequests)));
+}
+
+void CliTest::passwordNotInOutputOrLog()
+{
+    const QByteArray password("Pw-9f3c1e-never-shown");
+    const QString output = m_dir.filePath(QStringLiteral("user.uasnapshot.json"));
+    const QString log = m_dir.filePath(QStringLiteral("user.log"));
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--output"), output, QStringLiteral("--log"), log,
+                               QStringLiteral("--user"), QStringLiteral("operator"),
+                               QStringLiteral("--password-stdin")},
+                              password + "\n");
+    QVERIFY(!result.out.contains(password));
+    QVERIFY(!result.err.contains(password));
+    QFile logFile(log);
+    if (logFile.open(QIODevice::ReadOnly))
+        QVERIFY(!logFile.readAll().contains(password));
+    QFile snapshot(output);
+    if (snapshot.open(QIODevice::ReadOnly))
+        QVERIFY(!snapshot.readAll().contains(password));
 }
 
 void CliTest::fastSnapshotRuns()

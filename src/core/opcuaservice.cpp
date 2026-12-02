@@ -882,6 +882,9 @@ void OpcUaService::browseForClone(const QString &rootNodeId, quint64 requestId,
     }
 
     auto *browser = new CloneBrowser(m_client, rootNodeId, requestId, options, this);
+    // Browse/BrowseNext over an own open62541 session when the live session is
+    // None with anonymous or plain user-name login; otherwise Qt OPC UA browses.
+    browser->setDirectBrowse(directBrowseConnectionFor(m_client->endpoint(), m_authInfo));
     m_cloneBrowser = browser;
     connect(browser, &CloneBrowser::progress, this, &OpcUaService::cloneProgress);
     connect(browser, &CloneBrowser::finished, this, &OpcUaService::cloneSnapshotReady);

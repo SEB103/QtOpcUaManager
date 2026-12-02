@@ -35,9 +35,17 @@
         \c completion.complete and \c completion.reasons follow the single
         completeness rule (see assessCompleteness()); Bad or Uncertain answers
         of the server are counted in \c completion.serverFindings instead.
+    \li \c limits.browseProvider says which Browse path ran: \c open62541 (the
+        traversal's own open62541 session, per-node Browse StatusCodes as the
+        server sent them), \c qt (Qt OPC UA; \c limits.browseProviderReason
+        says why the direct session was not used) or \c open62541+qt (the
+        direct session was lost and Qt OPC UA browsed the rest;
+        \c completion.nodesBrowsedBeforeSwitch). \c completion.browseRequests
+        counts browsed nodes, \c completion.browseServiceRequests the Browse and
+        BrowseNext service requests.
     \li \c knownLimitations names what the capture cannot see, such as a failed
         Browse of a single node, which Qt OPC UA reports as a node without
-        children.
+        children; it is empty when only the direct open62541 session browsed.
     \li \c dataTypes lists every DataType used by a variable with its name,
         built-in base type, supertype chain and how it was resolved; a
         structure type read as a probe carries \c valueProbe (status, variant
@@ -461,6 +469,7 @@ QJsonObject completionObject(const CloneCompletion &completion, int unresolvedTy
         {QStringLiteral("templateMisses"), completion.templateMisses},
         {QStringLiteral("templateMetadataNodes"), completion.templateMetadataNodes},
         {QStringLiteral("browseRequests"), completion.browseRequests},
+        {QStringLiteral("browseServiceRequests"), completion.browseServiceRequests},
         {QStringLiteral("readRequests"), completion.readRequests},
         {QStringLiteral("nodeCount"), completion.nodeCount},
         {QStringLiteral("pendingRequests"), completion.pendingRequests},
@@ -518,12 +527,36 @@ QString profileName(TraversalProfile profile)
  * The Qt OPC UA open62541 backend reports the result of a single node's
  * Browse that carries no references with the service status, so a node whose
  * Browse the server refused is indistinguishable from a node without children.
+ * The limitation applies when \a browseProvider ("qt", "open62541",
+ * "open62541+qt") includes Qt OPC UA or is unknown.
  */
-QJsonArray knownLimitations()
+QJsonArray knownLimitations(const QString &browseProvider)
 {
+    // Unknown (empty) counts as Qt: the limitation is stated unless it is
+    // known that only the direct session browsed.
+    if (!browseProvider.isEmpty() && !browseProvider.contains(QLatin1String("qt")))
+        return {};
     return {QStringLiteral(
         "Qt OPC UA reports a failed Browse of a single node as Good without references; "
         "such a node appears browsed without children.")};
+}
+
+/*!
+ * \internal
+ * \brief Returns the \c completion object for \a completion, plus
+ * \c nodesBrowsedBeforeSwitch when the Browse provider was switched.
+ * \param completion Outcome of the traversal.
+ * \param unresolvedTypes Number of DataTypes that could not be resolved.
+ * \param report Result of assessCompleteness() for the traversal.
+ */
+QJsonObject completionWithSwitch(const CloneCompletion &completion, int unresolvedTypes,
+                                 const CompletenessReport &report)
+{
+    QJsonObject object = completionObject(completion, unresolvedTypes, report);
+    if (completion.browseProvider.contains(QLatin1Char('+')))
+        object.insert(QStringLiteral("nodesBrowsedBeforeSwitch"),
+                      completion.nodesBrowsedBeforeSwitch);
+    return object;
 }
 
 } // namespace
@@ -578,6 +611,24 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
     const QJsonArray dataTypes = dataTypesArray(input.nodes, unresolvedTypes);
     const CloneOptions &limits = input.completion.options;
     const CompletenessReport report = assessCompleteness(input.completion, input.nodes);
+    QJsonObject limitsObject{
+        {QStringLiteral("maxNodes"), limits.maxNodes},
+        {QStringLiteral("maxDepth"), limits.maxDepth},
+        {QStringLiteral("overallTimeoutMs"), limits.overallTimeoutMs},
+        {QStringLiteral("idleTimeoutMs"), limits.idleTimeoutMs},
+        {QStringLiteral("typeLookupTimeoutMs"), limits.typeLookupTimeoutMs},
+        {QStringLiteral("profile"), profileName(limits.profile)},
+        {QStringLiteral("maxArrayElements"), limits.maxArrayElements},
+        {QStringLiteral("browseScalarLeaves"), limits.browseScalarLeaves},
+        {QStringLiteral("expandArraysByTemplate"), limits.expandArraysByTemplate},
+        {QStringLiteral("leafProbeCount"), limits.leafProbeCount},
+        {QStringLiteral("probeStructureValues"), limits.probeStructureValues},
+        {QStringLiteral("maxConcurrentBrowses"), limits.maxConcurrentBrowses},
+        {QStringLiteral("maxConcurrentReads"), limits.maxConcurrentReads},
+        {QStringLiteral("browseProvider"), input.completion.browseProvider}};
+    if (!input.completion.browseProviderReason.isEmpty())
+        limitsObject.insert(QStringLiteral("browseProviderReason"),
+                            input.completion.browseProviderReason);
     QJsonObject scope{{QStringLiteral("kind"), input.scope.kind},
                       {QStringLiteral("rootNodeId"), input.scope.rootNodeId},
                       {QStringLiteral("rootBrowsePath"), input.scope.rootBrowsePath},
@@ -595,22 +646,10 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
         {QStringLiteral("server"), serverObject(input.completion.server)},
         {QStringLiteral("namespaces"), namespaces},
         {QStringLiteral("scope"), scope},
-        {QStringLiteral("limits"),
-         QJsonObject{{QStringLiteral("maxNodes"), limits.maxNodes},
-                     {QStringLiteral("maxDepth"), limits.maxDepth},
-                     {QStringLiteral("overallTimeoutMs"), limits.overallTimeoutMs},
-                     {QStringLiteral("idleTimeoutMs"), limits.idleTimeoutMs},
-                     {QStringLiteral("typeLookupTimeoutMs"), limits.typeLookupTimeoutMs},
-                     {QStringLiteral("profile"), profileName(limits.profile)},
-                     {QStringLiteral("maxArrayElements"), limits.maxArrayElements},
-                     {QStringLiteral("browseScalarLeaves"), limits.browseScalarLeaves},
-                     {QStringLiteral("expandArraysByTemplate"), limits.expandArraysByTemplate},
-                     {QStringLiteral("leafProbeCount"), limits.leafProbeCount},
-                     {QStringLiteral("probeStructureValues"), limits.probeStructureValues},
-                     {QStringLiteral("maxConcurrentBrowses"), limits.maxConcurrentBrowses},
-                     {QStringLiteral("maxConcurrentReads"), limits.maxConcurrentReads}}},
-        {QStringLiteral("completion"), completionObject(input.completion, unresolvedTypes, report)},
-        {QStringLiteral("knownLimitations"), knownLimitations()},
+        {QStringLiteral("limits"), limitsObject},
+        {QStringLiteral("completion"),
+         completionWithSwitch(input.completion, unresolvedTypes, report)},
+        {QStringLiteral("knownLimitations"), knownLimitations(input.completion.browseProvider)},
         {QStringLiteral("dataTypes"), dataTypes},
         {QStringLiteral("nodes"), nodes},
         {QStringLiteral("diagnostics"), diagnostics},
@@ -661,8 +700,8 @@ QJsonObject AddressSpaceSnapshot::completionJson(const SnapshotInput &input)
 {
     int unresolvedTypes = 0;
     dataTypesArray(input.nodes, unresolvedTypes);
-    return completionObject(input.completion, unresolvedTypes,
-                            assessCompleteness(input.completion, input.nodes));
+    return completionWithSwitch(input.completion, unresolvedTypes,
+                                assessCompleteness(input.completion, input.nodes));
 }
 
 /*!
