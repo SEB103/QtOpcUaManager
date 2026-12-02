@@ -2,6 +2,7 @@
 #define BROWSEPROVIDER_H
 
 #include <QList>
+#include <QMetaType>
 #include <QObject>
 #include <QOpcUaReferenceDescription>
 #include <QString>
@@ -17,6 +18,8 @@ struct BrowseResultItem
     /** StatusCode of the Browse of this node (QOpcUa::UaStatusCode); 0 is Good. */
     quint32 status = 0;
 };
+
+Q_DECLARE_METATYPE(BrowseResultItem)
 
 /**
  * Answers the Browse requests of a traversal: forward HierarchicalReferences

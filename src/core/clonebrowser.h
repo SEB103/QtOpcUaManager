@@ -18,6 +18,7 @@
 #include <QtOpcUa/qopcuatype.h>
 
 #include "datatyperesolver.h"
+#include "directbrowseconnection.h"
 
 class BrowseProvider;
 struct BrowseResultItem;
@@ -199,6 +200,11 @@ struct CloneOptions
      * when readValues is off; the other instances keep no Value.
      */
     bool probeStructureValues = false;
+    /**
+     * Whether Browse runs over an own open62541 session when setDirectBrowse()
+     * provided a usable connection; false forces Qt OPC UA.
+     */
+    bool useDirectBrowse = true;
     /** Maximum number of captured nodes; reaching it marks the result Truncated. */
     int maxNodes = 200000;
     /** Maximum depth below the root; deeper nodes are captured but not browsed. */
@@ -422,6 +428,13 @@ public:
      */
     void setBrowseProvider(BrowseProvider *provider);
 
+    /**
+     * Sets the connection for the direct open62541 Browse session; call before
+     * start(). Used when CloneOptions::useDirectBrowse is set and \a connection
+     * is usable; otherwise, or when the session cannot be opened, Qt OPC UA browses.
+     */
+    void setDirectBrowse(const DirectBrowseConnection &connection);
+
     /** Starts the traversal; finished() reports the result. */
     void start();
 
@@ -506,6 +519,7 @@ private:
 
     void pump();
     void connectBrowseProvider();
+    void useQtBrowseProvider();
     void startBrowseCall(const QList<BrowseItem> &items);
     void handleBrowsed(const QList<BrowseResultItem> &results);
     void handleBrowseProviderLost(const QString &reason);
@@ -563,6 +577,9 @@ private:
     QHash<QString, QList<InFlightBrowse>> m_browseInFlight; //!< Browses in flight by node id.
     int m_browseInFlightCount = 0;            //!< Nodes in m_browseInFlight.
     int m_browseCalls = 0;                    //!< browse() calls of the provider in flight.
+    DirectBrowseConnection m_directConnection; //!< Set by setDirectBrowse(); password cleared at start.
+    bool m_hasDirectConnection = false;       //!< setDirectBrowse() was called.
+    BrowseProvider *m_openingProvider = nullptr; //!< Direct provider whose session is opening.
     QStringList m_readQueue;                  //!< Variables waiting for the metadata read.
     QStringList m_valueQueue;                 //!< Variables waiting for the Value read.
     QStringList m_probeQueue;                 //!< Structure probes waiting for their own Value read.

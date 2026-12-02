@@ -17,6 +17,8 @@ target_sources(OpcUaCore
         core/diagnosticslevel.h
         core/directbrowseconnection.cpp
         core/directbrowseconnection.h
+        core/directbrowseprovider.cpp
+        core/directbrowseprovider.h
         core/iprange.cpp
         core/iprange.h
         core/networkscanner.cpp

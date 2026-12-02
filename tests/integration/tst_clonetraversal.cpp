@@ -22,6 +22,7 @@
 #include <QOpcUaProvider>
 #include <QOpcUaQualifiedName>
 
+#include <open62541/plugin/accesscontrol_default.h>
 #include <open62541/plugin/log_stdout.h>
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
@@ -34,6 +35,7 @@
 
 #include "core/browseprovider.h"
 #include "core/cloneattributes.h"
+#include "core/directbrowseconnection.h"
 #include "core/clonebrowser.h"
 #include "core/snapshotcompleteness.h"
 #include "qmlapi/opcuamanager.h"
@@ -97,13 +99,76 @@ bool isBrowseDenied(const UA_NodeId *nodeId)
 
 /*!
  * \internal
+ * \brief User name whose session the test server closes after
+ * gDropAfterBrowses Browses of that session.
+ */
+constexpr const char *kDropUser = "dropper";
+
+/*!
+ * \internal
+ * \brief Browses of the kDropUser session after which it is closed; 0 disables it.
+ */
+std::atomic<int> gDropAfterBrowses{0};
+
+/*!
+ * \internal
+ * \brief Set when the kDropUser session is to be closed by the server loop.
+ */
+std::atomic<bool> gDropRequested{false};
+
+/*!
+ * \internal
+ * \brief Session of the last kDropUser login; used on the server thread only.
+ */
+UA_NodeId gDropSession = UA_NODEID_NULL;
+
+/*!
+ * \internal
+ * \brief The default activateSession() of the server's access control.
+ */
+UA_StatusCode (*gDefaultActivateSession)(UA_Server *, UA_AccessControl *,
+                                         const UA_EndpointDescription *, const UA_ByteString *,
+                                         const UA_NodeId *, const UA_ExtensionObject *,
+                                         void **) = nullptr;
+
+/*!
+ * \internal
+ * \brief Access-control hook: activates the session and remembers a kDropUser session.
+ */
+UA_StatusCode activateSessionRecording(UA_Server *server, UA_AccessControl *ac,
+                                       const UA_EndpointDescription *endpoint,
+                                       const UA_ByteString *certificate,
+                                       const UA_NodeId *sessionId,
+                                       const UA_ExtensionObject *token, void **sessionContext)
+{
+    const UA_StatusCode status = gDefaultActivateSession(server, ac, endpoint, certificate,
+                                                         sessionId, token, sessionContext);
+    if (status == UA_STATUSCODE_GOOD && token->encoding == UA_EXTENSIONOBJECT_DECODED
+        && token->content.decoded.type == &UA_TYPES[UA_TYPES_USERNAMEIDENTITYTOKEN]) {
+        const auto *user =
+            static_cast<const UA_UserNameIdentityToken *>(token->content.decoded.data);
+        const UA_String dropUser = UA_STRING(const_cast<char *>(kDropUser));
+        if (UA_String_equal(&user->userName, &dropUser)) {
+            UA_NodeId_clear(&gDropSession);
+            UA_NodeId_copy(sessionId, &gDropSession);
+        }
+    }
+    return status;
+}
+
+/*!
+ * \internal
  * \brief Access-control hook of the test server: denies the Browse of the nodes of isBrowseDenied().
  *
- * open62541 then answers such a Browse with BadUserAccessDenied.
+ * open62541 then answers such a Browse with BadUserAccessDenied. Also counts the
+ * Browses of the kDropUser session and requests its closing (dropSessionAfter()).
  */
-UA_Boolean allowBrowseNode(UA_Server *, UA_AccessControl *, const UA_NodeId *, void *,
+UA_Boolean allowBrowseNode(UA_Server *, UA_AccessControl *, const UA_NodeId *sessionId, void *,
                            const UA_NodeId *nodeId, void *)
 {
+    if (gDropAfterBrowses.load() > 0 && !UA_NodeId_isNull(&gDropSession)
+        && UA_NodeId_equal(sessionId, &gDropSession) && --gDropAfterBrowses == 0)
+        gDropRequested = true;
     return !isBrowseDenied(nodeId);
 }
 
@@ -142,7 +207,23 @@ public:
             return false;
         // Structure variables carry no value of their own, like on CODESYS.
         config.allowEmptyVariables = UA_RULEHANDLING_ACCEPT;
+        // A user name token on SecurityPolicy None (password sent unencrypted),
+        // like the WAGO/CODESYS PLC; anonymous login stays allowed.
+        config.allowNonePolicyPassword = true;
+        UA_UsernamePasswordLogin logins[2];
+        logins[0].username = UA_STRING_STATIC("operator");
+        logins[0].password = UA_STRING_STATIC("secret");
+        logins[1].username = UA_STRING(const_cast<char *>(kDropUser));
+        logins[1].password = UA_STRING_STATIC("drop");
+        if (UA_AccessControl_default(&config, true, nullptr, 2, logins) != UA_STATUSCODE_GOOD)
+            return false;
         config.accessControl.allowBrowseNode = allowBrowseNode;
+        gDefaultActivateSession = config.accessControl.activateSession;
+        config.accessControl.activateSession = activateSessionRecording;
+        // The Bulk folder (5201 children) needs continuation points; a Browse
+        // request carries at most 100 nodes, like on the PLC.
+        config.maxReferencesPerNode = 1000;
+        config.maxNodesPerBrowse = 100;
         m_server = UA_Server_newWithConfig(&config);
         if (!m_server)
             return false;
@@ -155,6 +236,8 @@ public:
         m_thread = std::thread([this]() {
             while (m_running) {
                 UA_Server_run_iterate(m_server, true);
+                if (gDropRequested.exchange(false))
+                    UA_Server_closeSession(m_server, &gDropSession);
                 // An artificial delay after each iteration makes every request
                 // wait, like a busy embedded PLC.
                 if (const int delay = m_delayMs.load())
@@ -179,6 +262,12 @@ public:
             m_server = nullptr;
         }
     }
+
+    /*!
+     * \brief Closes the next session of the user "dropper" after \a browses of
+     * its Browse checks; 0 turns it off.
+     */
+    void dropSessionAfter(int browses) { gDropAfterBrowses = browses; }
 
     /*!
      * \brief Delays every server iteration by \a delayMs milliseconds; 0 turns it off.
@@ -716,6 +805,32 @@ private slots:
     /*! A provider that is lost is replaced by the Qt provider without losing nodes. */
     void switchesProviderWhenLost();
 
+    /*! The direct session reports a refused Browse as Failed with its status. */
+    void directBrowseRecordsDeniedBrowse();
+
+    /*! The direct session captures the same nodes and references as Qt OPC UA. */
+    void directMatchesQtResults_data();
+    /*! The direct session captures the same nodes and references as Qt OPC UA. */
+    void directMatchesQtResults();
+
+    /*! The direct session browses many nodes per Browse request. */
+    void directBatchesBrowseRequests();
+
+    /*! A Browse answered with a continuation point is completed with BrowseNext. */
+    void directCompletesContinuationPoints();
+
+    /*! An unreachable direct session falls back to Qt OPC UA. */
+    void directFallsBackWhenUnreachable();
+
+    /*! The direct session logs in with a plain user name; a wrong password falls back. */
+    void directUserNameSession();
+
+    /*! Cancel during a direct traversal ends it promptly. */
+    void directCancelEndsPromptly();
+
+    /*! A direct session lost mid-traversal is replaced by Qt OPC UA without losing nodes. */
+    void directSwitchesToQtWhenSessionLost();
+
 
     /*! On a slow server, structures still get no Value read and members do. */
     void skipsStructureValuesOnSlowServer();
@@ -772,6 +887,17 @@ private:
     Result run(const QString &rootNodeId, const CloneOptions &options = CloneOptions(),
                bool cancel = false, BrowseProvider *provider = nullptr);
 
+    /*!
+        Runs a traversal of \a rootNodeId with \a options through the direct
+        session \a connection; \a cancel cancels right after start.
+    */
+    Result runDirect(const QString &rootNodeId, const CloneOptions &options,
+                     const DirectBrowseConnection &connection, bool cancel = false);
+
+    /*! Returns the direct connection to the embedded server as \a user with \a password. */
+    static DirectBrowseConnection directConnection(const QString &user = QString(),
+                                                   const QString &password = QString());
+
     /*! Returns the captured node \a nodeId, or a default node. */
     static CloneNode find(const QList<CloneNode> &nodes, const QString &nodeId);
 
@@ -799,6 +925,42 @@ CloneTraversalTest::Result CloneTraversalTest::run(const QString &rootNodeId,
     result.completion = args.at(3).value<CloneCompletion>();
     result.finished = true;
     return result;
+}
+
+CloneTraversalTest::Result CloneTraversalTest::runDirect(const QString &rootNodeId,
+                                                         const CloneOptions &options,
+                                                         const DirectBrowseConnection &connection,
+                                                         bool cancel)
+{
+    Result result;
+    auto *browser = new CloneBrowser(m_client, rootNodeId, 1, options);
+    browser->setDirectBrowse(connection);
+    QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
+    browser->start();
+    if (cancel)
+        browser->cancel();
+    if (finishedSpy.isEmpty() && !finishedSpy.wait(120000)) {
+        delete browser;
+        return result;
+    }
+    const QList<QVariant> args = finishedSpy.takeFirst();
+    result.nodes = args.at(1).value<QList<CloneNode>>();
+    result.completion = args.at(3).value<CloneCompletion>();
+    result.finished = true;
+    // Closes the direct session before the next test.
+    delete browser;
+    return result;
+}
+
+DirectBrowseConnection CloneTraversalTest::directConnection(const QString &user,
+                                                            const QString &password)
+{
+    DirectBrowseConnection connection;
+    connection.endpointUrl = QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kPort);
+    connection.userName = user;
+    connection.password = password;
+    connection.usable = true;
+    return connection;
 }
 
 CloneNode CloneTraversalTest::find(const QList<CloneNode> &nodes, const QString &nodeId)
@@ -1689,6 +1851,191 @@ void CloneTraversalTest::switchesProviderWhenLost()
     QCOMPARE(switched.completion.nodesBrowsedBeforeSwitch, 0);
     QCOMPARE(nodeIds(switched.nodes), nodeIds(plain.nodes));
     QCOMPARE(switched.completion.browseRequests, plain.completion.browseRequests);
+}
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Returns the captured tree of \a nodes as comparable lines.
+ *
+ * One line per node: node id, parent, browse name, reference type, type
+ * definition and node class.
+ */
+QStringList treeLines(const QList<CloneNode> &nodes)
+{
+    QStringList lines;
+    for (const CloneNode &node : nodes) {
+        lines.append(QStringList{node.nodeId, node.parentNodeId, node.browseName,
+                                 node.referenceTypeId, node.typeDefinitionId,
+                                 QString::number(node.nodeClass)}
+                         .join(QLatin1Char('|')));
+    }
+    lines.sort();
+    return lines;
+}
+
+} // namespace
+
+void CloneTraversalTest::directBrowseRecordsDeniedBrowse()
+{
+    const Result result = runDirect(m_server.nodeId("Faults"), CloneOptions(), directConnection());
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.browseProvider, QStringLiteral("open62541"));
+    const CloneNode denied = find(result.nodes, m_server.nodeId("Faults.Denied"));
+    QCOMPARE(denied.nodeId, m_server.nodeId("Faults.Denied"));
+    QCOMPARE(denied.browseOutcome, BrowseOutcome::Failed);
+    QCOMPARE(denied.browseStatus, quint32(QOpcUa::UaStatusCode::BadUserAccessDenied));
+    QCOMPARE(result.completion.failedBrowses, 1);
+}
+
+void CloneTraversalTest::directMatchesQtResults_data()
+{
+    QTest::addColumn<QString>("root");
+    QTest::newRow("Bulk") << "Bulk";
+    QTest::newRow("Tables") << "Tables";
+    QTest::newRow("Structs") << "Structs";
+    QTest::newRow("Leaks") << "Leaks";
+}
+
+void CloneTraversalTest::directMatchesQtResults()
+{
+    QFETCH(QString, root);
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    const QString rootId = m_server.nodeId(root.toUtf8().constData());
+    const Result qt = run(rootId, options);
+    const Result direct = runDirect(rootId, options, directConnection());
+    QVERIFY(qt.finished);
+    QVERIFY(direct.finished);
+    QCOMPARE(qt.completion.browseProvider, QStringLiteral("qt"));
+    QCOMPARE(direct.completion.browseProvider, QStringLiteral("open62541"));
+    QCOMPARE(direct.completion.state, qt.completion.state);
+    QCOMPARE(treeLines(direct.nodes), treeLines(qt.nodes));
+}
+
+void CloneTraversalTest::directBatchesBrowseRequests()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    const Result result = runDirect(m_server.nodeId("Bulk"), options, directConnection());
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.browseProvider, QStringLiteral("open62541"));
+    QVERIFY(result.completion.browseServiceRequests > 0);
+    QVERIFY2(result.completion.browseServiceRequests * 20 <= result.completion.nodeCount,
+             qPrintable(QStringLiteral("%1 requests for %2 nodes")
+                            .arg(result.completion.browseServiceRequests)
+                            .arg(result.completion.nodeCount)));
+}
+
+void CloneTraversalTest::directCompletesContinuationPoints()
+{
+    const Result qt = run(m_server.nodeId("Bulk"));
+    const Result direct = runDirect(m_server.nodeId("Bulk"), CloneOptions(), directConnection());
+    QVERIFY(qt.finished);
+    QVERIFY(direct.finished);
+    QCOMPARE(direct.completion.browseProvider, QStringLiteral("open62541"));
+    QCOMPARE(direct.completion.nodeCount, qt.completion.nodeCount);
+    QCOMPARE(direct.completion.nodeCount, kBulkCount);
+    // The Bulk folder alone needs at least five BrowseNext calls (1000 references each).
+    const int browseCalls = (direct.completion.browseRequests + 99) / 100;
+    QVERIFY2(direct.completion.browseServiceRequests >= browseCalls + 5,
+             qPrintable(QString::number(direct.completion.browseServiceRequests)));
+}
+
+void CloneTraversalTest::directFallsBackWhenUnreachable()
+{
+    DirectBrowseConnection unreachable = directConnection();
+    unreachable.endpointUrl = QStringLiteral("opc.tcp://127.0.0.1:1");
+    const Result qt = run(m_server.nodeId("Area"));
+    const Result fallback = runDirect(m_server.nodeId("Area"), CloneOptions(), unreachable);
+    QVERIFY(fallback.finished);
+    QCOMPARE(fallback.completion.browseProvider, QStringLiteral("qt"));
+    QVERIFY(!fallback.completion.browseProviderReason.isEmpty());
+    QCOMPARE(treeLines(fallback.nodes), treeLines(qt.nodes));
+
+    DirectBrowseConnection unusable = directConnection();
+    unusable.usable = false;
+    unusable.reason = QStringLiteral("security mode is not None");
+    const Result skipped = runDirect(m_server.nodeId("Area"), CloneOptions(), unusable);
+    QVERIFY(skipped.finished);
+    QCOMPARE(skipped.completion.browseProvider, QStringLiteral("qt"));
+    QCOMPARE(skipped.completion.browseProviderReason, QStringLiteral("security mode is not None"));
+
+    CloneOptions forced;
+    forced.useDirectBrowse = false;
+    const Result forcedQt = runDirect(m_server.nodeId("Area"), forced, directConnection());
+    QVERIFY(forcedQt.finished);
+    QCOMPARE(forcedQt.completion.browseProvider, QStringLiteral("qt"));
+}
+
+void CloneTraversalTest::directUserNameSession()
+{
+    const Result user = runDirect(m_server.nodeId("Area"), CloneOptions(),
+                                  directConnection(QStringLiteral("operator"),
+                                                   QStringLiteral("secret")));
+    QVERIFY(user.finished);
+    QCOMPARE(user.completion.browseProvider, QStringLiteral("open62541"));
+    QVERIFY(user.completion.browseProviderReason.isEmpty());
+
+    const Result wrong = runDirect(m_server.nodeId("Area"), CloneOptions(),
+                                   directConnection(QStringLiteral("operator"),
+                                                    QStringLiteral("wrong")));
+    QVERIFY(wrong.finished);
+    QCOMPARE(wrong.completion.browseProvider, QStringLiteral("qt"));
+    QVERIFY(!wrong.completion.browseProviderReason.isEmpty());
+    QVERIFY(!wrong.completion.browseProviderReason.contains(QStringLiteral("wrong")));
+    QCOMPARE(wrong.completion.state, State::Complete);
+}
+
+void CloneTraversalTest::directCancelEndsPromptly()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    QElapsedTimer timer;
+    timer.start();
+    const Result early = runDirect(m_server.nodeId("Bulk"), options, directConnection(), true);
+    QVERIFY(early.finished);
+    QCOMPARE(early.completion.state, State::Cancelled);
+    QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+
+    // Cancel while direct Browse requests are running, then delete the
+    // browser: the session must close without blocking for long.
+    auto *browser = new CloneBrowser(m_client, m_server.nodeId("Bulk"), 1, options);
+    browser->setDirectBrowse(directConnection());
+    QSignalSpy progressSpy(browser, &CloneBrowser::progress);
+    QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
+    browser->start();
+    QVERIFY(progressSpy.wait(10000));
+    timer.restart();
+    browser->cancel();
+    QVERIFY(!finishedSpy.isEmpty() || finishedSpy.wait(5000));
+    QCOMPARE(finishedSpy.takeFirst().at(3).value<CloneCompletion>().state, State::Cancelled);
+    delete browser;
+    QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+}
+
+void CloneTraversalTest::directSwitchesToQtWhenSessionLost()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    const Result qt = run(m_server.nodeId("Bulk"), options);
+    QVERIFY(qt.finished);
+
+    m_server.dropSessionAfter(300);
+    const Result switched =
+        runDirect(m_server.nodeId("Bulk"), options,
+                  directConnection(QStringLiteral("dropper"), QStringLiteral("drop")));
+    m_server.dropSessionAfter(0);
+    QVERIFY(switched.finished);
+    QCOMPARE(switched.completion.browseProvider, QStringLiteral("open62541+qt"));
+    QVERIFY(!switched.completion.browseProviderReason.isEmpty());
+    QVERIFY2(switched.completion.nodesBrowsedBeforeSwitch > 0,
+             qPrintable(QString::number(switched.completion.nodesBrowsedBeforeSwitch)));
+    QVERIFY(switched.completion.nodesBrowsedBeforeSwitch < switched.completion.nodeCount);
+    QCOMPARE(switched.completion.state, State::Complete);
+    QCOMPARE(switched.completion.failedBrowses, 0);
+    QCOMPARE(treeLines(switched.nodes), treeLines(qt.nodes));
 }
 
 void CloneTraversalTest::cleanupTestCase()

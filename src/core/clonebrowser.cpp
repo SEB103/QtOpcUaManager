@@ -15,6 +15,7 @@
 
 #include "browseprovider.h"
 #include "cloneattributes.h"
+#include "directbrowseprovider.h"
 #include "qtbrowseprovider.h"
 
 /*!
@@ -280,6 +281,12 @@ bool isBad(QOpcUa::UaStatusCode status)
  */
 constexpr quint32 kRequestNotStarted = quint32(QOpcUa::UaStatusCode::BadInternalError);
 
+/*!
+ * \internal
+ * \brief Time the direct open62541 Browse session may take to open, in milliseconds.
+ */
+constexpr int kDirectBrowseOpenTimeoutMs = 5000;
+
 } // namespace
 
 /*!
@@ -371,6 +378,32 @@ void CloneBrowser::setBrowseProvider(BrowseProvider *provider)
 }
 
 /*!
+ * \brief Sets the connection of the direct open62541 Browse session.
+ * \param connection Endpoint and login of the live session; the password is
+ *        dropped from this browser once the direct provider has been created.
+ *
+ * Only takes effect before start().
+ */
+void CloneBrowser::setDirectBrowse(const DirectBrowseConnection &connection)
+{
+    if (m_started)
+        return;
+    m_directConnection = connection;
+    m_hasDirectConnection = true;
+}
+
+/*!
+ * \internal
+ * \brief Makes Qt OPC UA the Browse provider.
+ */
+void CloneBrowser::useQtBrowseProvider()
+{
+    m_browseProvider = new QtBrowseProvider(m_client, m_options.maxConcurrentBrowses, this);
+    m_completion.browseProvider = m_browseProvider->name();
+    connectBrowseProvider();
+}
+
+/*!
  * \internal
  * \brief Connects the signals of the current Browse provider to this browser.
  */
@@ -447,12 +480,46 @@ void CloneBrowser::start()
         startRootInfoRead();
     }
 
-    if (!m_browseProvider) {
-        m_browseProvider = new QtBrowseProvider(m_client, m_options.maxConcurrentBrowses, this);
-    }
-    connectBrowseProvider();
-    if (m_completion.browseProvider.isEmpty())
+    // The direct open62541 session browses when the live session allows it:
+    // it opens first, and the traversal's Browses wait for it (reads start at
+    // once). A connection that is not usable, or a session that cannot be
+    // opened, leaves the Browses to Qt OPC UA with the reason recorded.
+    if (m_browseProvider) {
         m_completion.browseProvider = m_browseProvider->name();
+        connectBrowseProvider();
+    } else if (m_options.useDirectBrowse && m_hasDirectConnection
+               && m_directConnection.usable) {
+        auto *direct = new DirectBrowseProvider(m_directConnection, this);
+        m_directConnection.password.clear();
+        m_openingProvider = direct;
+        connect(direct, &DirectBrowseProvider::opened, this, [this, direct]() {
+            m_openingProvider = nullptr;
+            if (m_finished)
+                return;
+            touch();
+            m_browseProvider = direct;
+            m_completion.browseProvider = direct->name();
+            connectBrowseProvider();
+            pump();
+        });
+        connect(direct, &DirectBrowseProvider::openFailed, this,
+                [this, direct](const QString &reason) {
+                    m_openingProvider = nullptr;
+                    direct->deleteLater();
+                    if (m_finished)
+                        return;
+                    touch();
+                    m_completion.browseProviderReason = reason;
+                    useQtBrowseProvider();
+                    pump();
+                });
+        direct->open(kDirectBrowseOpenTimeoutMs);
+    } else {
+        if (m_options.useDirectBrowse && m_hasDirectConnection)
+            m_completion.browseProviderReason = m_directConnection.reason;
+        useQtBrowseProvider();
+    }
+    m_directConnection.password.clear();
 
     startLimitsRead();
     m_browseQueue.enqueue({m_rootNodeId, 0});
@@ -1876,6 +1943,8 @@ void CloneBrowser::finish(CloneCompletion::State state)
     // points, the direct session); late answers are ignored.
     if (m_browseProvider)
         m_browseProvider->cancel();
+    if (m_openingProvider)
+        m_openingProvider->cancel();
     if (m_overallTimer)
         m_overallTimer->stop();
     if (m_idleTimer)
