@@ -320,6 +320,27 @@ CloneBrowser::~CloneBrowser()
 }
 
 /*!
+    \brief Returns whether a Browse that failed with \a status is retried once.
+
+    Transient: BadTimeout, BadRequestTimeout, BadTooManyOperations,
+    BadResourceUnavailable and BadCommunicationError. A second failure of the
+    same node is recorded; there is never more than one retry.
+*/
+bool CloneBrowser::isTransientBrowseStatus(QOpcUa::UaStatusCode status)
+{
+    switch (status) {
+    case QOpcUa::UaStatusCode::BadTimeout:
+    case QOpcUa::UaStatusCode::BadRequestTimeout:
+    case QOpcUa::UaStatusCode::BadTooManyOperations:
+    case QOpcUa::UaStatusCode::BadResourceUnavailable:
+    case QOpcUa::UaStatusCode::BadCommunicationError:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/*!
  * \brief Starts the traversal at the root node and arms the timers.
  */
 void CloneBrowser::start()
@@ -494,7 +515,8 @@ void CloneBrowser::startBrowse(const BrowseItem &item)
 {
     QOpcUaNode *node = m_client->node(item.nodeId);
     if (!node) {
-        markBrowseError(item.nodeId, QStringLiteral("BadNodeIdInvalid"));
+        markBrowseError(item.nodeId, quint32(QOpcUa::UaStatusCode::BadNodeIdInvalid),
+                        QStringLiteral("BadNodeIdInvalid"));
         return;
     }
     node->setParent(this);
@@ -514,7 +536,8 @@ void CloneBrowser::startBrowse(const BrowseItem &item)
         m_browsing.remove(node);
         m_browseStarted.remove(node);
         node->deleteLater();
-        markBrowseError(item.nodeId, QStringLiteral("browse request could not be started"));
+        markBrowseError(item.nodeId, kRequestNotStarted,
+                        QStringLiteral("browse request could not be started"));
     }
 }
 
@@ -548,13 +571,21 @@ void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
     ++m_browseWindow.items;
     if (references.isEmpty())
         ++m_browseWindow.empty;
-    recordProbe(item.nodeId, status == QOpcUa::UaStatusCode::Good && !references.isEmpty());
-
     if (status != QOpcUa::UaStatusCode::Good) {
-        markBrowseError(item.nodeId, QOpcUa::statusToString(status));
+        // A transient failure gets one more try; any other failure is recorded,
+        // and a failed probe never counts as a probe without children.
+        if (!item.retried && isTransientBrowseStatus(status)) {
+            m_browseQueue.enqueue({item.nodeId, item.depth, true});
+            pump();
+            return;
+        }
+        markBrowseError(item.nodeId, quint32(status), QOpcUa::statusToString(status));
+        releaseProbe(item.nodeId);
         pump();
         return;
     }
+    recordProbe(item.nodeId, !references.isEmpty());
+    setBrowseOutcome(item.nodeId, BrowseOutcome::Browsed);
 
     const bool parentIsRoot = item.depth == 0;
     const QString parentId = parentIsRoot && !m_options.captureRoot ? QString() : item.nodeId;
@@ -623,8 +654,10 @@ void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
         appendNode(child);
 
         const int childDepth = item.depth + 1;
-        if (childDepth >= m_options.maxDepth)
+        if (childDepth >= m_options.maxDepth) {
             ++m_completion.depthLimitedNodes;
+            m_nodes.last().browseOutcome = BrowseOutcome::DepthLimit;
+        }
         else if (child.isVariable)
             m_pendingBrowseDepth.insert(childId, childDepth);
         else
@@ -653,16 +686,58 @@ void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
  * \internal
  * \brief Records a browse failure \a reason for \a nodeId.
  */
-void CloneBrowser::markBrowseError(const QString &nodeId, const QString &reason)
+void CloneBrowser::markBrowseError(const QString &nodeId, quint32 status, const QString &reason)
 {
     ++m_completion.failedBrowses;
+    setBrowseOutcome(nodeId, BrowseOutcome::Failed);
     if (nodeId == m_rootNodeId) {
         m_rootBrowseFailed = true;
         return;
     }
     const auto it = m_index.constFind(nodeId);
-    if (it != m_index.constEnd())
+    if (it != m_index.constEnd()) {
         m_nodes[it.value()].browseError = reason;
+        m_nodes[it.value()].browseStatus = status;
+    }
+}
+
+/*!
+ * \internal
+ * \brief Sets the browse outcome of the captured node \a nodeId to \a outcome.
+ *
+ * A root that is not captured has no node and is skipped.
+ */
+void CloneBrowser::setBrowseOutcome(const QString &nodeId, BrowseOutcome outcome)
+{
+    const auto it = m_index.constFind(nodeId);
+    if (it != m_index.constEnd())
+        m_nodes[it.value()].browseOutcome = outcome;
+}
+
+/*!
+ * \internal
+ * \brief Frees the probe slot of \a nodeId after its Browse failed.
+ *
+ * The failure says nothing about children, so it is not an answer: the slot
+ * goes to the next variable waiting for this TypeDefinition, which is browsed
+ * as a probe instead. Without this, a failed probe would leave the waiting
+ * variables undecided.
+ */
+void CloneBrowser::releaseProbe(const QString &nodeId)
+{
+    const auto it = m_probeNodes.constFind(nodeId);
+    if (it == m_probeNodes.constEnd())
+        return;
+    const QString typeDefinition = it.value();
+    m_probeNodes.erase(it);
+    LeafProbe &probe = m_leafProbes[typeDefinition];
+    --probe.issued;
+    if (probe.hasChildren || probe.waiting.isEmpty())
+        return;
+    const QString next = probe.waiting.takeFirst();
+    ++probe.issued;
+    m_probeNodes.insert(next, typeDefinition);
+    browseVariable(next);
 }
 
 /*!
@@ -989,6 +1064,7 @@ void CloneBrowser::settleVariable(CloneNode &node, const ResolvedDataType &type)
     } else if (probe.answered >= m_options.leafProbeCount) {
         m_pendingBrowseDepth.remove(node.nodeId);
         ++m_completion.leafVariablesNotBrowsed;
+        node.browseOutcome = BrowseOutcome::LeafHeuristic;
     } else if (probe.issued < m_options.leafProbeCount) {
         ++probe.issued;
         m_probeNodes.insert(node.nodeId, node.typeDefinitionId);
@@ -1066,8 +1142,10 @@ void CloneBrowser::recordProbe(const QString &nodeId, bool hasChildren)
             << probe.answered << "scalar variables of TypeDefinition" << typeDefinition
             << "had no children; further ones are not browsed";
         for (const QString &waitingId : std::exchange(probe.waiting, {})) {
-            if (m_pendingBrowseDepth.remove(waitingId))
+            if (m_pendingBrowseDepth.remove(waitingId)) {
                 ++m_completion.leafVariablesNotBrowsed;
+                setBrowseOutcome(waitingId, BrowseOutcome::LeafHeuristic);
+            }
         }
     }
 }
@@ -1210,6 +1288,11 @@ void CloneBrowser::expandJob(const ExpansionJob &job)
         if (!m_index.contains(elementId))
             continue;
         m_expandedElements.insert(elementId, job.depth);
+        {
+            CloneNode &element = m_nodes[m_index.value(elementId)];
+            element.browseOutcome = BrowseOutcome::Template;
+            element.templateNodeId = job.templateId;
+        }
         // Template node id -> its copy for this element; parents come first.
         QHash<QString, QString> copied{{job.templateId, elementId}};
         for (const qsizetype index : std::as_const(subtree)) {
@@ -1238,6 +1321,8 @@ void CloneBrowser::expandJob(const ExpansionJob &job)
             copy.isVariable = source.isVariable;
             copy.isFolder = source.isFolder;
             copy.synthesized = true;
+            copy.browseOutcome = BrowseOutcome::Template;
+            copy.templateNodeId = source.nodeId;
             copy.expansionElementId = elementId;
             const bool sourceHasMetadata =
                 source.metadataFromTemplate
@@ -1630,6 +1715,11 @@ void CloneBrowser::finish(CloneCompletion::State state)
 
     m_completion.state = state;
     m_completion.nodeCount = int(m_nodes.size());
+    if (state == CloneCompletion::State::Complete || state == CloneCompletion::State::Truncated) {
+        m_completion.undecidedBrowses = int(std::count_if(
+            m_nodes.cbegin(), m_nodes.cend(),
+            [](const CloneNode &node) { return node.browseOutcome == BrowseOutcome::Pending; }));
+    }
     m_completion.pendingRequests = pendingCount();
     // Containers without a DataType (a CODESYS structure holding a function
     // block) are complete through their members and are not failed reads.

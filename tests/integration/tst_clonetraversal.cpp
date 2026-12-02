@@ -77,6 +77,33 @@ constexpr UA_UInt32 kButtonTypeId = 6000;
  */
 constexpr quint16 kRuntimePort = 48442;
 
+/*!
+ * \internal
+ * \brief Returns whether \a nodeId names a node whose Browse the test server denies.
+ *
+ * Denied: Faults.Denied.
+ */
+bool isBrowseDenied(const UA_NodeId *nodeId)
+{
+    if (nodeId->identifierType != UA_NODEIDTYPE_STRING)
+        return false;
+    const std::string id(reinterpret_cast<const char *>(nodeId->identifier.string.data),
+                         nodeId->identifier.string.length);
+    return id == "Faults.Denied";
+}
+
+/*!
+ * \internal
+ * \brief Access-control hook of the test server: denies the Browse of the nodes of isBrowseDenied().
+ *
+ * open62541 then answers such a Browse with BadUserAccessDenied.
+ */
+UA_Boolean allowBrowseNode(UA_Server *, UA_AccessControl *, const UA_NodeId *, void *,
+                           const UA_NodeId *nodeId, void *)
+{
+    return !isBrowseDenied(nodeId);
+}
+
 } // namespace
 
 /*!
@@ -112,6 +139,7 @@ public:
             return false;
         // Structure variables carry no value of their own, like on CODESYS.
         config.allowEmptyVariables = UA_RULEHANDLING_ACCEPT;
+        config.accessControl.allowBrowseNode = allowBrowseNode;
         m_server = UA_Server_newWithConfig(&config);
         if (!m_server)
             return false;
@@ -259,7 +287,7 @@ private:
                     nullptr)
                     == UA_STATUSCODE_GOOD;
 
-        ok = ok && buildStructures() && buildTables();
+        ok = ok && buildStructures() && buildTables() && buildFaults();
 
         for (int i = 0; ok && i < kBulkCount; ++i) {
             const QByteArray name = QByteArrayLiteral("Bulk.V") + QByteArray::number(i);
@@ -423,6 +451,33 @@ private:
      * server. Odd[1..3] has element NodeIds outside the "<array>[i]" pattern, and
      * Fbs[1..3] elements contain an Object.
      */
+    /*!
+     * \brief Adds the Faults folder with the object Faults.Denied and its child
+     *        Faults.Denied.Child.
+     *
+     * The Browse of Faults.Denied is denied by allowBrowseNode().
+     */
+    bool buildFaults()
+    {
+        const UA_NodeId objects = UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER);
+        const UA_NodeId faults = UA_NODEID_STRING(m_ns, const_cast<char *>("Faults"));
+        const UA_NodeId denied = UA_NODEID_STRING(m_ns, const_cast<char *>("Faults.Denied"));
+        const UA_NodeId hasComponent = UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT);
+        const UA_Byte readWrite = UA_ACCESSLEVELMASK_READ | UA_ACCESSLEVELMASK_WRITE;
+        if (!addFolder("Faults", objects))
+            return false;
+        UA_ObjectAttributes attr = UA_ObjectAttributes_default;
+        attr.displayName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("Faults.Denied"));
+        bool ok = UA_Server_addObjectNode(
+                      m_server, denied, faults, hasComponent,
+                      UA_QUALIFIEDNAME(m_ns, const_cast<char *>("Faults.Denied")),
+                      UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE), attr, nullptr, nullptr)
+                  == UA_STATUSCODE_GOOD;
+        ok = ok && addInt32("Faults.Denied.Child", denied, 1, readWrite, hasComponent);
+        return ok;
+    }
+
     bool buildTables()
     {
         const UA_NodeId objects = UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER);
@@ -556,6 +611,21 @@ private slots:
 
     /*! The completion carries the endpoint and the server's BuildInfo. */
     void readsServerIdentity();
+
+    /*!
+        Characterizes a Qt OPC UA limitation: the server denies the Browse of
+        Faults.Denied (BadUserAccessDenied), but the open62541 backend reports a
+        result without references as Good, so the node looks browsed without
+        children. If this test fails, Qt reports the status now and the browse
+        outcome should become Failed.
+    */
+    void deniedBrowseLooksEmptyThroughQt();
+
+    /*! Every captured node ends with a browse outcome other than Pending. */
+    void everyNodeHasABrowseOutcome();
+
+    /*! Nodes built from a template element name the node they were copied from. */
+    void templateNodesNameTheirTemplate();
 
     /*! On a slow server, structures still get no Value read and members do. */
     void skipsStructureValuesOnSlowServer();
@@ -1346,6 +1416,49 @@ void CloneTraversalTest::snapshotControllerGuards()
     QVERIFY(!controller.inProgress());
     QVERIFY(!QFile::exists(path));
     QVERIFY(notificationSpy.last().at(1).toString().contains(QLatin1String("cancelled")));
+}
+
+void CloneTraversalTest::deniedBrowseLooksEmptyThroughQt()
+{
+    const Result result = run(m_server.nodeId("Faults"));
+    QVERIFY(result.finished);
+    const CloneNode denied = find(result.nodes, m_server.nodeId("Faults.Denied"));
+    QCOMPARE(denied.nodeId, m_server.nodeId("Faults.Denied"));
+    // The server answered BadUserAccessDenied; Qt OPC UA 6.11 reports Good.
+    QCOMPARE(denied.browseOutcome, BrowseOutcome::Browsed);
+    QCOMPARE(denied.browseStatus, quint32(0));
+    QCOMPARE(result.completion.failedBrowses, 0);
+    QVERIFY(find(result.nodes, m_server.nodeId("Faults.Denied.Child")).nodeId.isEmpty());
+}
+
+void CloneTraversalTest::everyNodeHasABrowseOutcome()
+{
+    const Result result = run(m_server.nodeId("Bulk"));
+    QVERIFY(result.finished);
+    int browsed = 0;
+    int skipped = 0;
+    for (const CloneNode &node : result.nodes) {
+        QVERIFY2(node.browseOutcome != BrowseOutcome::Pending, qPrintable(node.nodeId));
+        browsed += node.browseOutcome == BrowseOutcome::Browsed;
+        skipped += node.browseOutcome == BrowseOutcome::LeafHeuristic;
+    }
+    QCOMPARE(browsed + skipped, kBulkCount);
+    QCOMPARE(skipped, result.completion.leafVariablesNotBrowsed);
+}
+
+void CloneTraversalTest::templateNodesNameTheirTemplate()
+{
+    const Result result = run(m_server.nodeId("Tables"));
+    QVERIFY(result.finished);
+    int synthesized = 0;
+    for (const CloneNode &node : result.nodes) {
+        if (!node.synthesized)
+            continue;
+        ++synthesized;
+        QCOMPARE(node.browseOutcome, BrowseOutcome::Template);
+        QVERIFY2(!node.templateNodeId.isEmpty(), qPrintable(node.nodeId));
+    }
+    QVERIFY(synthesized > 0);
 }
 
 void CloneTraversalTest::cleanupTestCase()

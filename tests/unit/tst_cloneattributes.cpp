@@ -49,6 +49,9 @@ private slots:
 
     /*! A Good answer of 0 is a real value, not a missing one. */
     void goodZeroAndEmptyAreReal();
+
+    /*! Only transient statuses make a failed Browse eligible for its one retry. */
+    void transientBrowseStatuses();
 };
 
 void CloneAttributesTest::goodAnswerFillsMemberAndOutcome()
@@ -132,6 +135,17 @@ void CloneAttributesTest::goodZeroAndEmptyAreReal()
                                  QVariant(QString()), {}, {});
     QVERIFY(node.valueRead);
     QVERIFY(CloneAttributes::answeredGood(node, Attribute::Value));
+}
+
+void CloneAttributesTest::transientBrowseStatuses()
+{
+    using Status = QOpcUa::UaStatusCode;
+    for (const Status status : {Status::BadTimeout, Status::BadRequestTimeout,
+                                Status::BadTooManyOperations, Status::BadResourceUnavailable,
+                                Status::BadCommunicationError})
+        QVERIFY(CloneBrowser::isTransientBrowseStatus(status));
+    for (const Status status : {Status::Good, Status::BadUserAccessDenied, Status::BadNodeIdUnknown})
+        QVERIFY(!CloneBrowser::isTransientBrowseStatus(status));
 }
 
 QTEST_GUILESS_MAIN(CloneAttributesTest)

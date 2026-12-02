@@ -34,6 +34,22 @@ struct AttributeOutcome
     quint32 status = 0;
 };
 
+/** What became of the Browse of a captured node. */
+enum class BrowseOutcome {
+    /** Not decided yet (or the traversal ended before the Browse ran). */
+    Pending,
+    /** Browsed; its children are the server's answer. */
+    Browsed,
+    /** The Browse failed; CloneNode::browseStatus holds its StatusCode. */
+    Failed,
+    /** Not browsed: a scalar of a simple type skipped by the leaf-probe heuristic. */
+    LeafHeuristic,
+    /** Not browsed: the node lies at the depth limit. */
+    DepthLimit,
+    /** Not browsed: built from (or expanded by) a template array element. */
+    Template
+};
+
 /**
  * One browsed node captured for an address-space clone.
  *
@@ -134,6 +150,15 @@ struct CloneNode
 
     /** Outcome of every requested attribute read, in request order; see CloneAttributes. */
     QList<AttributeOutcome> attributeOutcomes;
+
+    /** What became of the Browse of this node. */
+    BrowseOutcome browseOutcome = BrowseOutcome::Pending;
+
+    /** StatusCode of a failed Browse; 0 otherwise. */
+    quint32 browseStatus = 0;
+
+    /** For a node built or expanded from a template: the template node it follows. */
+    QString templateNodeId;
 
     /** Browse failure of this node ("Status" text); empty when browsed or not browsed. */
     QString browseError;
@@ -300,6 +325,8 @@ struct CloneCompletion
     int failedReads = 0;
     /** Scalar variables of simple types that were not browsed for children. */
     int leafVariablesNotBrowsed = 0;
+    /** Captured nodes whose Browse was never decided although the traversal finished normally. */
+    int undecidedBrowses = 0;
     /** Arrays whose elements were cut at CloneOptions::maxArrayElements. */
     int limitedArrays = 0;
     /** Array elements not captured because of CloneOptions::maxArrayElements. */
@@ -357,6 +384,9 @@ public:
     /** Starts the traversal; finished() reports the result. */
     void start();
 
+    /** Returns whether a Browse that failed with \a status is retried once. */
+    static bool isTransientBrowseStatus(QOpcUa::UaStatusCode status);
+
     /** Stops the traversal; finished() reports the nodes captured so far as Cancelled. */
     void cancel();
 
@@ -383,8 +413,9 @@ private:
     /** One node waiting to be browsed. */
     struct BrowseItem
     {
-        QString nodeId; //!< Node to browse.
-        int depth = 0;  //!< Depth below the root (root = 0).
+        QString nodeId;       //!< Node to browse.
+        int depth = 0;        //!< Depth below the root (root = 0).
+        bool retried = false; //!< Whether this Browse is the retry of a transient failure.
     };
 
     /** One attribute read request in flight. */
@@ -429,7 +460,9 @@ private:
     void handleBrowse(const BrowseItem &item, QOpcUaNode *node,
                       const QList<QOpcUaReferenceDescription> &references,
                       QOpcUa::UaStatusCode status);
-    void markBrowseError(const QString &nodeId, const QString &reason);
+    void markBrowseError(const QString &nodeId, quint32 status, const QString &reason);
+    void releaseProbe(const QString &nodeId);
+    void setBrowseOutcome(const QString &nodeId, BrowseOutcome outcome);
     void startRead(const QStringList &metadataIds, const QStringList &valueIds,
                    const QStringList &checkIds);
     void routeVariable(const QString &nodeId);
