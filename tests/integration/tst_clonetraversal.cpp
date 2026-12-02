@@ -137,6 +137,13 @@ UA_StatusCode (*gDefaultActivateSession)(UA_Server *, UA_AccessControl *,
 /*!
  * \internal
  * \brief Access-control hook: activates the session and remembers a kDropUser session.
+ * \param server The server.
+ * \param ac Its access control.
+ * \param endpoint Endpoint of the session.
+ * \param certificate Remote certificate of the SecureChannel.
+ * \param sessionId The session being activated.
+ * \param token User identity token of the session.
+ * \param sessionContext Receives the context of the session.
  */
 UA_StatusCode activateSessionRecording(UA_Server *server, UA_AccessControl *ac,
                                        const UA_EndpointDescription *endpoint,
@@ -161,10 +168,57 @@ UA_StatusCode activateSessionRecording(UA_Server *server, UA_AccessControl *ac,
 
 /*!
  * \internal
+ * \brief MaxNodesPerBrowse the server loop applies next; -1 when nothing is pending.
+ */
+std::atomic<int> gPendingBrowseLimit{-1};
+
+/*!
+ * \internal
+ * \brief MaxNodesPerBrowse last applied by the server loop.
+ */
+std::atomic<int> gAppliedBrowseLimit{-1};
+
+/*!
+ * \internal
+ * \brief Whether reading MaxNodesPerBrowse is denied, so a client cannot learn the limit.
+ */
+std::atomic<bool> gHideBrowseLimit{false};
+
+/*!
+ * \internal
+ * \brief The default getUserAccessLevel() of the server's access control.
+ */
+UA_Byte (*gDefaultUserAccessLevel)(UA_Server *, UA_AccessControl *, const UA_NodeId *, void *,
+                                   const UA_NodeId *, void *) = nullptr;
+
+/*!
+ * \internal
+ * \brief Access-control hook: hides MaxNodesPerBrowse while gHideBrowseLimit is set.
+ * \param server The server.
+ * \param ac Its access control.
+ * \param sessionId Session asking.
+ * \param sessionContext Context of that session.
+ * \param nodeId Node whose access level is asked for.
+ * \param nodeContext Context of that node.
+ */
+UA_Byte userAccessLevel(UA_Server *server, UA_AccessControl *ac, const UA_NodeId *sessionId,
+                        void *sessionContext, const UA_NodeId *nodeId, void *nodeContext)
+{
+    const UA_NodeId limit = UA_NODEID_NUMERIC(
+        0, UA_NS0ID_SERVER_SERVERCAPABILITIES_OPERATIONLIMITS_MAXNODESPERBROWSE);
+    if (gHideBrowseLimit.load() && UA_NodeId_equal(nodeId, &limit))
+        return 0;
+    return gDefaultUserAccessLevel(server, ac, sessionId, sessionContext, nodeId, nodeContext);
+}
+
+/*!
+ * \internal
  * \brief Access-control hook of the test server: denies the Browse of the nodes of isBrowseDenied().
  *
  * open62541 then answers such a Browse with BadUserAccessDenied. Also counts the
  * Browses of the kDropUser session and requests its closing (dropSessionAfter()).
+ * \param sessionId Session asking to browse.
+ * \param nodeId Node to browse.
  */
 UA_Boolean allowBrowseNode(UA_Server *, UA_AccessControl *, const UA_NodeId *sessionId, void *,
                            const UA_NodeId *nodeId, void *)
@@ -223,6 +277,8 @@ public:
         config.accessControl.allowBrowseNode = allowBrowseNode;
         gDefaultActivateSession = config.accessControl.activateSession;
         config.accessControl.activateSession = activateSessionRecording;
+        gDefaultUserAccessLevel = config.accessControl.getUserAccessLevel;
+        config.accessControl.getUserAccessLevel = userAccessLevel;
         // The Bulk folder (5201 children) needs continuation points; a Browse
         // request carries at most 100 nodes, like on the PLC.
         config.maxReferencesPerNode = 1000;
@@ -241,6 +297,10 @@ public:
                 UA_Server_run_iterate(m_server, true);
                 if (gDropRequested.exchange(false))
                     UA_Server_closeSession(m_server, &gDropSession);
+                if (const int limit = gPendingBrowseLimit.exchange(-1); limit >= 0) {
+                    UA_Server_getConfig(m_server)->maxNodesPerBrowse = UA_UInt32(limit);
+                    gAppliedBrowseLimit = limit;
+                }
                 // An artificial delay after each iteration makes every request
                 // wait, like a busy embedded PLC.
                 if (const int delay = m_delayMs.load())
@@ -271,6 +331,23 @@ public:
      * its Browse checks; 0 turns it off.
      */
     void dropSessionAfter(int browses) { gDropAfterBrowses = browses; }
+
+    /*!
+     * \brief Sets the enforced MaxNodesPerBrowse to \a limit and, with \a hidden,
+     * denies reading it; returns once the server loop applied it.
+     * \param limit Nodes per Browse request the server accepts; 0 is no limit.
+     * \param hidden Whether reading MaxNodesPerBrowse is denied.
+     */
+    bool setBrowseLimit(int limit, bool hidden)
+    {
+        gHideBrowseLimit = hidden;
+        gPendingBrowseLimit = limit;
+        QElapsedTimer timer;
+        timer.start();
+        while (gAppliedBrowseLimit.load() != limit && timer.elapsed() < 5000)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return gAppliedBrowseLimit.load() == limit;
+    }
 
     /*!
      * \brief Delays every server iteration by \a delayMs milliseconds; 0 turns it off.
@@ -836,6 +913,15 @@ private slots:
 
     /*! The password of a direct user name session appears neither in the log nor in the snapshot. */
     void directPasswordNotInSnapshotOrLog();
+
+    /*! A multi-node Browse the server refuses as a whole is split, not failed. */
+    void directSplitsRequestsOnServiceFault();
+
+    /*! Every answered Browse service request keeps a long direct call from timing out. */
+    void directLongCallKeepsTraversalAlive();
+
+    /*! Deleting a cancelled traversal does not wait for a slow direct request. */
+    void directCancelDoesNotBlockOnSlowServer();
 
 
     /*! On a slow server, structures still get no Value read and members do. */
@@ -1864,6 +1950,7 @@ namespace {
 /*!
  * \internal
  * \brief Returns the captured tree of \a nodes as comparable lines.
+ * \param nodes Captured nodes.
  *
  * One line per node: node id, parent, browse name, reference type, type
  * definition and node class.
@@ -2057,6 +2144,9 @@ QMutex gCapturedMutex; // Messages arrive from the worker threads, too.
 /*!
  * \internal
  * \brief Message handler that records every log message in gCapturedMessages.
+ * \param type Message type (unused).
+ * \param context Message context (unused).
+ * \param message The message text.
  */
 void captureMessage(QtMsgType, const QMessageLogContext &, const QString &message)
 {
@@ -2089,6 +2179,68 @@ void CloneTraversalTest::directPasswordNotInSnapshotOrLog()
     const QByteArray json =
         QJsonDocument(AddressSpaceSnapshot::toJson(input)).toJson(QJsonDocument::Compact);
     QVERIFY(!json.contains(password.toUtf8()));
+}
+
+void CloneTraversalTest::directSplitsRequestsOnServiceFault()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    const Result qt = run(m_server.nodeId("Tables"), options);
+    QVERIFY(qt.finished);
+
+    // The client cannot read the limit and starts with 50 nodes per request;
+    // the server refuses anything above 20 with BadTooManyOperations.
+    QVERIFY(m_server.setBrowseLimit(20, true));
+    const Result direct = runDirect(m_server.nodeId("Tables"), options, directConnection());
+    QVERIFY(m_server.setBrowseLimit(100, false));
+    QVERIFY(direct.finished);
+    QCOMPARE(direct.completion.browseProvider, QStringLiteral("open62541"));
+    QCOMPARE(direct.completion.failedBrowses, 0);
+    QCOMPARE(direct.completion.state, qt.completion.state);
+    QCOMPARE(treeLines(direct.nodes), treeLines(qt.nodes));
+}
+
+void CloneTraversalTest::directLongCallKeepsTraversalAlive()
+{
+    // The first call browses the Bulk folder: one Browse and five BrowseNext
+    // requests, each slower than half the idle timeout.
+    CloneOptions options;
+    options.idleTimeoutMs = 1500;
+    options.maxNodes = 50;
+    m_server.setDelayMs(350);
+    const Result result = runDirect(m_server.nodeId("Bulk"), options, directConnection());
+    m_server.setDelayMs(0);
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.browseProvider, QStringLiteral("open62541"));
+    QVERIFY2(result.completion.state != State::TimedOut,
+             qPrintable(QString::number(int(result.completion.state))));
+}
+
+void CloneTraversalTest::directCancelDoesNotBlockOnSlowServer()
+{
+    CloneOptions options;
+    options.profile = TraversalProfile::Strict;
+    auto *browser = new CloneBrowser(m_client, m_server.nodeId("Bulk"), 1, options);
+    browser->setDirectBrowse(directConnection());
+    QSignalSpy progressSpy(browser, &CloneBrowser::progress);
+    QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
+    browser->start();
+    bool browsing = false;
+    while (!browsing && progressSpy.wait(5000))
+        browsing = progressSpy.last().at(1).value<CloneProgress>().browsing > 0;
+    QVERIFY(browsing);
+
+    // From now on every request waits about three seconds for the server.
+    m_server.setDelayMs(3000);
+    QTest::qWait(200);
+    QElapsedTimer timer;
+    timer.start();
+    browser->cancel();
+    QVERIFY(!finishedSpy.isEmpty() || finishedSpy.wait(2000));
+    delete browser;
+    const qint64 elapsed = timer.elapsed();
+    m_server.setDelayMs(0);
+    QVERIFY2(elapsed < 1000, qPrintable(QString::number(elapsed)));
 }
 
 void CloneTraversalTest::cleanupTestCase()

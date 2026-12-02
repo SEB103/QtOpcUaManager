@@ -26,6 +26,8 @@ const QString kBasic256Sha256 =
 /*!
  * \internal
  * \brief Returns a user token policy of \a type with the security policy \a policy.
+ * \param type Token type.
+ * \param policy Security policy URI of the token; empty means the endpoint's policy.
  */
 QOpcUaUserTokenPolicy tokenPolicy(QOpcUaUserTokenPolicy::TokenType type, const QString &policy)
 {
@@ -39,6 +41,8 @@ QOpcUaUserTokenPolicy tokenPolicy(QOpcUaUserTokenPolicy::TokenType type, const Q
  * \internal
  * \brief Returns an endpoint with security \a mode offering anonymous login and
  * a user name token whose security policy is \a userTokenPolicy.
+ * \param mode Message security mode of the endpoint.
+ * \param userTokenPolicy Security policy URI of the user name token.
  */
 QOpcUaEndpointDescription endpoint(QOpcUaEndpointDescription::MessageSecurityMode mode,
                                    const QString &userTokenPolicy)
@@ -73,6 +77,7 @@ UA_NodeId guidNodeId()
 /*!
  * \internal
  * \brief Returns \c true when fromQtNodeId(toQtNodeId(\a id)) equals \a id.
+ * \param id NodeId to convert both ways.
  */
 bool roundTrips(const UA_NodeId &id)
 {

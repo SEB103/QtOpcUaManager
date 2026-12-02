@@ -410,8 +410,12 @@ void CloneBrowser::useQtBrowseProvider()
 void CloneBrowser::connectBrowseProvider()
 {
     connect(m_browseProvider, &BrowseProvider::browsed, this, &CloneBrowser::handleBrowsed);
-    connect(m_browseProvider, &BrowseProvider::serviceRequestSent, this,
-            [this]() { ++m_completion.browseServiceRequests; });
+    // Each answered service request shows the server is working: one direct
+    // call can carry many Browse and BrowseNext requests.
+    connect(m_browseProvider, &BrowseProvider::serviceRequestSent, this, [this]() {
+        ++m_completion.browseServiceRequests;
+        touch();
+    });
     connect(m_browseProvider, &BrowseProvider::lost, this,
             &CloneBrowser::handleBrowseProviderLost);
 }
@@ -446,9 +450,10 @@ void CloneBrowser::start()
     m_idleTimer = new QTimer(this);
     m_idleTimer->setSingleShot(true);
     connect(m_idleTimer, &QTimer::timeout, this, [this]() {
-        // A DataType lookup round has its own timeout; while it runs the
-        // traversal is not idle even if no browse or read is in flight.
-        if (m_typeLookup) {
+        // A DataType lookup round has its own timeout, and so has opening the
+        // direct Browse session; while either runs the traversal is not idle
+        // even if no browse or read is in flight.
+        if (m_typeLookup || m_openingProvider) {
             m_idleTimer->start(m_options.idleTimeoutMs);
             return;
         }

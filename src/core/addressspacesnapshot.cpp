@@ -523,6 +523,7 @@ QString profileName(TraversalProfile profile)
 /*!
  * \internal
  * \brief Returns the known limitations of the capture, written into every snapshot.
+ * \param browseProvider The Browse provider that ran (CloneCompletion::browseProvider).
  *
  * The Qt OPC UA open62541 backend reports the result of a single node's
  * Browse that carries no references with the service status, so a node whose

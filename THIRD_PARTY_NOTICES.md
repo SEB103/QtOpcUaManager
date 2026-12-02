@@ -59,10 +59,13 @@ OpcUaManager source code.
 
 ## OpenSSL 3
 
-When OPC UA security features are used, the deployment may include the OpenSSL 3
-runtime libraries (for example `libssl-3-x64.dll` and `libcrypto-3-x64.dll` on
-Windows). On Windows these are copied next to the executable by the optional
-`OPCUAMANAGER_COPY_WINDOWS_RUNTIME` build step.
+The deployment includes the OpenSSL 3 runtime libraries (for example
+`libssl-3-x64.dll` and `libcrypto-3-x64.dll` on Windows). The statically linked
+open62541 is built with OpenSSL encryption support, so the application, the
+command-line client and the server runtime load `libcrypto-3-x64.dll` at start-up;
+OPC UA security features use both libraries. On Windows they are copied next to
+the executable by the `OPCUAMANAGER_COPY_WINDOWS_RUNTIME` build step (on by
+default) and are part of every packaged release.
 
 - **License:** Apache License 2.0 (`LICENSES/Apache-2.0.txt`).
 - **Source:** <https://www.openssl.org>.

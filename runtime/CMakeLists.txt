@@ -8,10 +8,12 @@
 
 find_package(Qt6 6.11 REQUIRED COMPONENTS Core Network)
 
-# Acquire open62541 as the embedded server stack. A separate process means its
-# symbols never clash with the open62541 build inside Qt's OPC UA client
-# backend. Encryption uses the OpenSSL backend, reusing the OpenSSL that ships
-# with the Qt installation (the same one the client backend already deploys).
+# Acquire open62541 as the embedded server stack. OpcUaCore (application and
+# CLI) links the same static library for its own Browse session. Static copies
+# in separate modules never clash with the open62541 build inside Qt's OPC UA
+# client backend plugin. Encryption uses the OpenSSL backend, reusing the
+# OpenSSL that ships with the Qt installation (the same one the client backend
+# already deploys); the executables linking it load libcrypto at start-up.
 include(FetchContent)
 
 if(WIN32 AND NOT DEFINED OPENSSL_ROOT_DIR)
@@ -32,7 +34,7 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 # EXCLUDE_FROM_ALL keeps open62541's own install() rules (headers, static
 # library, CMake package files) out of the canonical deployment produced by
 # cmake --install; the library itself is still built as a dependency of
-# OpcUaServerRuntime.
+# OpcUaServerRuntime and OpcUaCore.
 FetchContent_Declare(open62541
     GIT_REPOSITORY https://github.com/open62541/open62541.git
     GIT_TAG v1.4.14

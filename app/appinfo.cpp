@@ -99,9 +99,11 @@ QString AppInfo::qtVersion() const
 /*!
  * \brief Returns the version of open62541 bundled by the Qt OPC UA backend.
  *
- * open62541 ships inside the Qt OPC UA open62541 backend plugin, so the version
- * is tied to the Qt kit rather than to this build. Update this value when the
- * Qt OPC UA module is updated.
+ * open62541 ships inside the Qt OPC UA open62541 backend plugin, so this
+ * version is tied to the Qt kit. The application, the CLI and the server
+ * runtime also link open62541 statically from runtime/CMakeLists.txt (the
+ * direct Browse session and the server stack); keep that tag and this value
+ * equal when the Qt OPC UA module is updated.
  */
 QString AppInfo::open62541Version() const
 {

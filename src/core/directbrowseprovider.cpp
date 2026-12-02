@@ -67,15 +67,10 @@ constexpr UA_UInt32 kRequestTimeoutMs = 15000;
 
 /*!
  * \internal
- * \brief Time the destructor waits for the worker thread to close the session.
- */
-constexpr unsigned long kShutdownWaitMs = kRequestTimeoutMs + 2000;
-
-/*!
- * \internal
  * \brief Returns whether the service result \a status means the session is gone.
+ * \param status Service result of a Browse or BrowseNext request.
  */
-bool isSessionLost(UA_StatusCode status)
+bool isSessionLostStatus(UA_StatusCode status)
 {
     switch (status) {
     case UA_STATUSCODE_BADCONNECTIONCLOSED:
@@ -84,6 +79,8 @@ bool isSessionLost(UA_StatusCode status)
     case UA_STATUSCODE_BADSESSIONCLOSED:
     case UA_STATUSCODE_BADSERVERNOTCONNECTED:
     case UA_STATUSCODE_BADCOMMUNICATIONERROR:
+    case UA_STATUSCODE_BADNOTCONNECTED:
+    case UA_STATUSCODE_BADDISCONNECT:
         return true;
     default:
         return false;
@@ -93,6 +90,7 @@ bool isSessionLost(UA_StatusCode status)
 /*!
  * \internal
  * \brief Returns the name of \a status, e.g. "BadUserAccessDenied".
+ * \param status An OPC UA StatusCode.
  */
 QString statusName(UA_StatusCode status)
 {
@@ -103,11 +101,20 @@ QString statusName(UA_StatusCode status)
  * \internal
  * \brief open62541 log callback: forwards warnings and errors to the Qt log.
  *
+ * \param context Logger context (unused).
+ * \param level Severity of the message.
+ * \param category open62541 log category (unused).
+ * \param msg printf-style format of the message.
+ * \param args Arguments of \a msg.
+ *
  * open62541's default logger writes to stdout, which the CLI reserves for its
  * JSON result. open62541 never logs the user password.
  */
-void forwardLog(void *, UA_LogLevel level, UA_LogCategory, const char *msg, va_list args)
+void forwardLog(void *context, UA_LogLevel level, UA_LogCategory category, const char *msg,
+                va_list args)
 {
+    Q_UNUSED(context);
+    Q_UNUSED(category);
     if (level < UA_LOGLEVEL_WARNING)
         return;
     char buffer[512];
@@ -130,6 +137,7 @@ class DirectBrowseWorker : public QObject
     Q_OBJECT
 
 public:
+    // Creates the worker for connection; cancelled is shared with the provider.
     DirectBrowseWorker(const DirectBrowseConnection &connection,
                        std::shared_ptr<std::atomic<bool>> cancelled)
         : m_connection(connection)
@@ -156,6 +164,8 @@ signals:
 private:
     bool browseIndexes(const QList<qsizetype> &indexes, const std::vector<UA_NodeId> &ids,
                        QList<BrowseResultItem> &results, QList<qsizetype> *retryAlone);
+    bool sessionUsable();
+    bool checkSession(UA_StatusCode serviceResult, const char *service);
     bool completeContinuation(const UA_ByteString &continuationPoint, BrowseResultItem &item);
     void releaseContinuationPoints(const std::vector<UA_ByteString> &points);
     int readMaxNodesPerBrowse();
@@ -166,6 +176,7 @@ private:
     UA_Logger m_logger{};                            //!< Outlives m_client.
     UA_Client *m_client = nullptr;                   //!< The direct session.
     bool m_lost = false;                             //!< lost() was emitted.
+    int m_requestLimit = kDefaultBatchSize;          //!< Nodes per Browse request that work.
 };
 
 /*!
@@ -217,8 +228,53 @@ void DirectBrowseWorker::open(int timeoutMs)
         emit openFailed(QStringLiteral("connect failed: %1").arg(statusName(status)));
         return;
     }
+    if (cancelled()) {
+        close();
+        emit openFailed(QStringLiteral("cancelled"));
+        return;
+    }
+    // The limit is read with the connect timeout, so opening stays bounded by it.
+    m_requestLimit = readMaxNodesPerBrowse();
     UA_Client_getConfig(m_client)->timeout = (std::max)(kRequestTimeoutMs, UA_UInt32(timeoutMs));
-    emit opened(readMaxNodesPerBrowse());
+    emit opened(m_requestLimit);
+}
+
+/*!
+ * \internal
+ * \brief Returns whether the client still holds an open channel and an active session.
+ *
+ * Checked before every service call: open62541 would otherwise reconnect a
+ * dropped channel inside the call (the noReconnect option only applies to its
+ * background connection handling), and continuation points do not survive that.
+ */
+bool DirectBrowseWorker::sessionUsable()
+{
+    UA_SecureChannelState channel = UA_SECURECHANNELSTATE_CLOSED;
+    UA_SessionState session = UA_SESSIONSTATE_CLOSED;
+    UA_StatusCode connectStatus = UA_STATUSCODE_GOOD;
+    UA_Client_getState(m_client, &channel, &session, &connectStatus);
+    return channel == UA_SECURECHANNELSTATE_OPEN && session == UA_SESSIONSTATE_ACTIVATED
+           && connectStatus == UA_STATUSCODE_GOOD;
+}
+
+/*!
+ * \internal
+ * \brief Emits lost() when the session is gone after a service call.
+ * \param serviceResult Service result of the call.
+ * \param service Name of the service for the reason, e.g. "Browse".
+ *
+ * The session counts as lost when the service result says so or the client
+ * no longer holds an open channel with an active session. Returns false then.
+ */
+bool DirectBrowseWorker::checkSession(UA_StatusCode serviceResult, const char *service)
+{
+    if (m_lost)
+        return false;
+    if (!isSessionLostStatus(serviceResult) && sessionUsable())
+        return true;
+    m_lost = true;
+    emit lost(QStringLiteral("%1: %2").arg(QLatin1String(service), statusName(serviceResult)));
+    return false;
 }
 
 /*!
@@ -272,7 +328,12 @@ void DirectBrowseWorker::browse(const QStringList &nodeIds)
     }
 
     QList<qsizetype> retryAlone;
-    bool ok = indexes.isEmpty() || browseIndexes(indexes, ids, results, &retryAlone);
+    bool ok = true;
+    for (qsizetype start = 0; ok && start < indexes.size();) {
+        const qsizetype count = (std::min)(qsizetype(m_requestLimit), indexes.size() - start);
+        ok = browseIndexes(indexes.mid(start, count), ids, results, &retryAlone);
+        start += count;
+    }
     for (qsizetype i = 0; ok && i < retryAlone.size(); ++i)
         ok = browseIndexes({retryAlone.at(i)}, ids, results, nullptr);
 
@@ -293,7 +354,10 @@ void DirectBrowseWorker::browse(const QStringList &nodeIds)
  *
  * Returns false when the call ended without answers: cancelled, or the
  * session was lost (lost() emitted). A service fault that is not a session
- * loss becomes the status of every node of the request.
+ * loss (e.g. BadTooManyOperations from a server whose MaxNodesPerBrowse is
+ * unknown, BadResponseTooLarge, BadTimeout) splits a multi-node request in
+ * halves and lowers the request size for the rest of the session; only the
+ * fault of a single-node request becomes that node's status.
  */
 bool DirectBrowseWorker::browseIndexes(const QList<qsizetype> &indexes,
                                        const std::vector<UA_NodeId> &ids,
@@ -302,6 +366,8 @@ bool DirectBrowseWorker::browseIndexes(const QList<qsizetype> &indexes,
 {
     if (cancelled())
         return false;
+    if (!sessionUsable())
+        return checkSession(UA_STATUSCODE_BADNOTCONNECTED, "Browse");
 
     UA_BrowseRequest request;
     UA_BrowseRequest_init(&request);
@@ -324,10 +390,8 @@ bool DirectBrowseWorker::browseIndexes(const QList<qsizetype> &indexes,
     emit serviceRequestSent();
 
     const UA_StatusCode serviceResult = response.responseHeader.serviceResult;
-    if (isSessionLost(serviceResult)) {
+    if (serviceResult != UA_STATUSCODE_GOOD && !checkSession(serviceResult, "Browse")) {
         UA_BrowseResponse_clear(&response);
-        m_lost = true;
-        emit lost(QStringLiteral("Browse: %1").arg(statusName(serviceResult)));
         return false;
     }
     if (serviceResult != UA_STATUSCODE_GOOD
@@ -340,10 +404,20 @@ bool DirectBrowseWorker::browseIndexes(const QList<qsizetype> &indexes,
                 points.push_back(response.results[j].continuationPoint);
         }
         releaseContinuationPoints(points);
-        for (const qsizetype index : indexes)
-            results[index].status = status;
         UA_BrowseResponse_clear(&response);
-        return !m_lost && !cancelled();
+        if (m_lost || cancelled())
+            return false;
+        if (indexes.size() > 1) {
+            const qsizetype half = (indexes.size() + 1) / 2;
+            m_requestLimit = (std::max)(1, (std::min)(m_requestLimit, int(half)));
+            qCInfo(lcDirectBrowse).noquote()
+                << "Browse of" << indexes.size() << "nodes failed with" << statusName(status)
+                << "- splitting; request size now" << m_requestLimit;
+            return browseIndexes(indexes.mid(0, half), ids, results, retryAlone)
+                   && browseIndexes(indexes.mid(half), ids, results, retryAlone);
+        }
+        results[indexes.first()].status = status;
+        return true;
     }
 
     bool ok = true;
@@ -395,6 +469,10 @@ bool DirectBrowseWorker::completeContinuation(const UA_ByteString &continuationP
             UA_ByteString_clear(&current);
             return false;
         }
+        if (!sessionUsable()) {
+            UA_ByteString_clear(&current);
+            return checkSession(UA_STATUSCODE_BADNOTCONNECTED, "BrowseNext");
+        }
         UA_BrowseNextRequest request;
         UA_BrowseNextRequest_init(&request);
         request.releaseContinuationPoints = false;
@@ -407,10 +485,8 @@ bool DirectBrowseWorker::completeContinuation(const UA_ByteString &continuationP
         emit serviceRequestSent();
 
         const UA_StatusCode serviceResult = response.responseHeader.serviceResult;
-        if (isSessionLost(serviceResult)) {
+        if (serviceResult != UA_STATUSCODE_GOOD && !checkSession(serviceResult, "BrowseNext")) {
             UA_BrowseNextResponse_clear(&response);
-            m_lost = true;
-            emit lost(QStringLiteral("BrowseNext: %1").arg(statusName(serviceResult)));
             return false;
         }
         if (serviceResult != UA_STATUSCODE_GOOD || response.resultsSize != 1) {
@@ -433,10 +509,11 @@ bool DirectBrowseWorker::completeContinuation(const UA_ByteString &continuationP
 /*!
  * \internal
  * \brief Releases \a points on the server with BrowseNext(releaseContinuationPoints).
+ * \param points Continuation points still held for this session.
  */
 void DirectBrowseWorker::releaseContinuationPoints(const std::vector<UA_ByteString> &points)
 {
-    if (points.empty() || !m_client || m_lost)
+    if (points.empty() || !m_client || m_lost || !sessionUsable())
         return;
     UA_BrowseNextRequest request;
     UA_BrowseNextRequest_init(&request);
@@ -503,11 +580,12 @@ DirectBrowseProvider::DirectBrowseProvider(const DirectBrowseConnection &connect
 }
 
 /*!
- * \brief Cancels the worker, lets it close the session and stops its thread.
+ * \brief Cancels the worker and lets it close the session and end its thread.
  *
- * Waits at most one request timeout for a Browse in flight to return; if the
- * thread is still busy then, it is left to finish on its own and deletes
- * itself.
+ * Never waits: the traversal's thread also serves the live Qt OPC UA session.
+ * A Browse in flight on a slow server returns within the request timeout;
+ * then the worker sees the cancel flag, releases open continuation points,
+ * closes the session, and the thread and the worker delete themselves.
  */
 DirectBrowseProvider::~DirectBrowseProvider()
 {
@@ -515,13 +593,9 @@ DirectBrowseProvider::~DirectBrowseProvider()
     disconnect(m_worker, nullptr, this, nullptr);
     DirectBrowseWorker *worker = m_worker;
     QMetaObject::invokeMethod(worker, [worker]() { worker->close(); }, Qt::QueuedConnection);
-    m_thread->quit();
-    if (m_thread->wait(kShutdownWaitMs)) {
-        delete m_thread;
-        return;
-    }
-    qCWarning(lcDirectBrowse) << "direct browse worker still busy; leaving it to finish";
+    // Connected before quit(): the thread cannot finish before this line.
     connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
+    m_thread->quit();
 }
 
 /*!
