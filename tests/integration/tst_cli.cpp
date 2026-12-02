@@ -87,6 +87,15 @@ private slots:
     /*! An empty --user fails instead of connecting anonymously. */
     void rejectsBlankUser();
 
+    /*! --strategy strict with --max-array-elements fails before connecting. */
+    void strictRejectsArrayLimit();
+
+    /*! A strict snapshot of the runtime is complete and reports no reasons. */
+    void strictSnapshotIsComplete();
+
+    /*! --strategy fast writes a snapshot marked as fast. */
+    void fastSnapshotRuns();
+
     /*! Stops the runtime. */
     void cleanupTestCase();
 
@@ -368,6 +377,50 @@ void CliTest::rejectsBlankUser()
     QCOMPARE(result.exitCode, 2);
     QVERIFY2(result.result.value(QStringLiteral("error")).toString().contains(QStringLiteral("--user")),
              result.out.constData());
+}
+
+void CliTest::strictRejectsArrayLimit()
+{
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"),
+                               QStringLiteral("opc.tcp://127.0.0.1:1"), QStringLiteral("--output"),
+                               m_dir.filePath(QStringLiteral("limited.uasnapshot.json")),
+                               QStringLiteral("--strategy"), QStringLiteral("strict"),
+                               QStringLiteral("--max-array-elements"), QStringLiteral("10")});
+    QCOMPARE(result.exitCode, 2);
+    QVERIFY2(result.result.value(QStringLiteral("error")).toString()
+                 .contains(QStringLiteral("--max-array-elements")),
+             result.out.constData());
+}
+
+void CliTest::strictSnapshotIsComplete()
+{
+    const QString output = m_dir.filePath(QStringLiteral("strict.uasnapshot.json"));
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--output"), output});
+    QVERIFY2(result.exitCode == 0, result.out.constData());
+    QVERIFY(result.result.value(QStringLiteral("complete")).toBool());
+    QVERIFY(result.result.value(QStringLiteral("reasons")).toArray().isEmpty());
+    QVERIFY(result.result.value(QStringLiteral("serverFindings")).isObject());
+
+    QFile file(output);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(document.value(QStringLiteral("scope")).toObject().value(QStringLiteral("strategy")),
+             QJsonValue(QStringLiteral("strict")));
+}
+
+void CliTest::fastSnapshotRuns()
+{
+    const QString output = m_dir.filePath(QStringLiteral("fast.uasnapshot.json"));
+    const CliRun result = run({QStringLiteral("snapshot"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--output"), output, QStringLiteral("--strategy"),
+                               QStringLiteral("fast")});
+    QVERIFY2(result.exitCode == 0, result.out.constData());
+    QFile file(output);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(document.value(QStringLiteral("scope")).toObject().value(QStringLiteral("strategy")),
+             QJsonValue(QStringLiteral("fast")));
 }
 
 void CliTest::cleanupTestCase()

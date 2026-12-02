@@ -1490,12 +1490,12 @@
     </message>
     <message>
         <location line="-108"/>
-        <location line="+479"/>
+        <location line="+494"/>
         <source>All files (*)</source>
         <translation>Все файлы (*)</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-480"/>
         <source>Create New Project</source>
         <translation>Создать проект</translation>
     </message>
@@ -1527,12 +1527,12 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+525"/>
+        <location line="+542"/>
         <source>Browse…</source>
         <translation>Обзор…</translation>
     </message>
     <message>
-        <location line="-519"/>
+        <location line="-536"/>
         <source>Full path:</source>
         <translation>Полный путь:</translation>
     </message>
@@ -1588,59 +1588,59 @@
     </message>
     <message>
         <location line="+7"/>
-        <location line="+212"/>
+        <location line="+225"/>
         <source>Node limit:</source>
         <translation>Лимит узлов:</translation>
     </message>
     <message>
-        <location line="-208"/>
-        <location line="+212"/>
+        <location line="-221"/>
+        <location line="+225"/>
         <source>50 000 nodes</source>
         <translation>50 000 узлов</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>200 000 nodes</source>
         <translation>200 000 узлов</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>1 000 000 nodes</source>
         <translation>1 000 000 узлов</translation>
     </message>
     <message>
-        <location line="-203"/>
+        <location line="-216"/>
         <source>A clone that reaches the limit is reported as incomplete. Large limits take longer and load the server more.</source>
         <translation>Клон, достигший лимита, помечается как неполный. Большие лимиты занимают больше времени и сильнее нагружают сервер.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+204"/>
+        <location line="+217"/>
         <source>Array elements:</source>
         <translation>Элементы массивов:</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+204"/>
+        <location line="-213"/>
+        <location line="+219"/>
         <source>First 10 per array</source>
         <translation>Первые 10 в каждом массиве</translation>
     </message>
     <message>
-        <location line="-204"/>
-        <location line="+204"/>
+        <location line="-219"/>
+        <location line="+219"/>
         <source>First 100 per array</source>
         <translation>Первые 100 в каждом массиве</translation>
     </message>
     <message>
-        <location line="-203"/>
-        <location line="+204"/>
+        <location line="-218"/>
+        <location line="+219"/>
         <source>All elements</source>
         <translation>Все элементы</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-210"/>
         <source>Large arrays, such as a recipe table of 1000 structures, hold most nodes of a PLC. Limited arrays are named in the clone report.</source>
         <translation>Большие массивы, например таблица рецептов из 1000 структур, содержат большую часть узлов ПЛК. Урезанные массивы указываются в отчёте о клонировании.</translation>
     </message>
@@ -1671,12 +1671,12 @@
     </message>
     <message>
         <location line="+44"/>
-        <location line="+89"/>
+        <location line="+104"/>
         <source>Save Server Snapshot</source>
         <translation>Сохранить снапшот сервера</translation>
     </message>
     <message>
-        <location line="-71"/>
+        <location line="-86"/>
         <source>A snapshot is a read-only record of the connected server&apos;s address space: original NodeIds, data types, array shapes, access levels and values, saved as a JSON file.</source>
         <translation>Снапшот — это запись адресного пространства подключённого сервера только для чтения: исходные NodeId, типы данных, формы массивов, права доступа и значения, сохранённые в файле JSON.</translation>
     </message>
@@ -1711,12 +1711,27 @@
         <translation>В дереве адресного пространства не выбран узел.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Traversal:</source>
+        <translation>Обход:</translation>
+    </message>
+    <message>
         <location line="+4"/>
+        <source>Complete (every node browsed, slower)</source>
+        <translation>Полный (просматривается каждый узел, медленнее)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fast (like Clone, may skip nodes)</source>
+        <translation>Быстрый (как при клонировании, может пропускать узлы)</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Include values</source>
         <translation>Включать значения</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <source>A snapshot may contain plant data. It is only written to the local file you choose.</source>
         <translation>Снапшот может содержать данные установки. Он записывается только в выбранный вами локальный файл.</translation>
     </message>
@@ -1726,7 +1741,7 @@
         <translation>Снапшоты сервера (*.uasnapshot.json)</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>Taking snapshot</source>
         <translation>Создание снапшота</translation>
     </message>
@@ -2057,7 +2072,7 @@
 <context>
     <name>ServerSnapshotController</name>
     <message>
-        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+54"/>
+        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+58"/>
         <source>The limit of %1 nodes was reached.</source>
         <translation>Достигнут лимит в %1 узлов.</translation>
     </message>
@@ -2072,12 +2087,32 @@
         <translation>Сервер не ответил вовремя; не прочитано узлов: %1.</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>%1 node(s) could not be read or browsed completely.</source>
-        <translation>Узлов, которые не удалось полностью прочитать или просмотреть: %1.</translation>
+        <location line="+5"/>
+        <source>The children of some nodes are unknown because their browse failed or did not run.</source>
+        <translation>Дочерние узлы некоторых узлов неизвестны: их просмотр завершился ошибкой или не выполнялся.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+4"/>
+        <source>Some requested attributes or values got no answer from the server.</source>
+        <translation>На некоторые запрошенные атрибуты или значения сервер не ответил.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 variable(s) were not browsed by the fast traversal.</source>
+        <translation>Переменных, не просмотренных быстрым обходом: %1.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 node(s) were built from array templates by the fast traversal.</source>
+        <translation>Узлов, построенных быстрым обходом по шаблонам массивов: %1.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 array element(s) were left out by the element limit.</source>
+        <translation>Элементов массивов, исключённых лимитом элементов: %1.</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Writing the snapshot file…</source>
         <translation>Запись файла снапшота…</translation>
     </message>
@@ -2088,22 +2123,22 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Another clone or snapshot of the server is already running.</source>
         <translation>Другое клонирование или снапшот сервера уже выполняется.</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-34"/>
         <source>Choose a file for the snapshot.</source>
         <translation>Выберите файл для снапшота.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+12"/>
         <source>Select a node in the address-space tree first.</source>
         <translation>Сначала выберите узел в дереве адресного пространства.</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Taking a snapshot of the server address space…</source>
         <translation>Создаётся снапшот адресного пространства сервера…</translation>
     </message>
@@ -2118,12 +2153,12 @@
         <translation>Не удалось сделать снапшот: сервер не удалось просмотреть.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+53"/>
         <source>The snapshot could not be written: %1</source>
         <translation>Не удалось записать снапшот: %1</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Snapshot saved: %1 node(s) in %2.</source>
         <translation>Снапшот сохранён: узлов %1 в %2.</translation>
     </message>

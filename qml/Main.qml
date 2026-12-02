@@ -1088,6 +1088,19 @@ ApplicationWindow {
                       ? qsTr("Selected node: %1").arg(cppManagerOpcUa.selectedNodeId)
                       : qsTr("No node is selected in the address-space tree.")
             }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Label { text: qsTr("Traversal:") }
+                ComboBox {
+                    id: snapshotStrategyCombo
+                    Layout.fillWidth: true
+                    model: [qsTr("Complete (every node browsed, slower)"),
+                        qsTr("Fast (like Clone, may skip nodes)")]
+                    currentIndex: 0
+                }
+            }
             CheckBox {
                 id: snapshotValuesCheck
                 text: qsTr("Include values")
@@ -1113,6 +1126,8 @@ ApplicationWindow {
                 ComboBox {
                     id: snapshotArrayCombo
                     Layout.fillWidth: true
+                    // A complete traversal captures every array element.
+                    enabled: snapshotStrategyCombo.currentIndex === 1
                     model: [qsTr("First 10 per array"), qsTr("First 100 per array"),
                         qsTr("All elements")]
                     currentIndex: 2
@@ -1138,9 +1153,11 @@ ApplicationWindow {
         onAccepted: {
             const limits = [50000, 200000, 1000000]
             const arrayLimits = [10, 100, 0]
+            const fast = snapshotStrategyCombo.currentIndex === 1
             cppServerSnapshot.start(snapshotScopeCombo.currentIndex, snapshotValuesCheck.checked,
                                     limits[snapshotNodeLimitCombo.currentIndex], selectedFile,
-                                    arrayLimits[snapshotArrayCombo.currentIndex])
+                                    fast ? arrayLimits[snapshotArrayCombo.currentIndex] : 0,
+                                    fast ? 1 : 0)
         }
     }
 

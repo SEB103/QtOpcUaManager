@@ -1486,12 +1486,12 @@
     </message>
     <message>
         <location line="-108"/>
-        <location line="+479"/>
+        <location line="+494"/>
         <source>All files (*)</source>
         <translation>Tutti i file (*)</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-480"/>
         <source>Create New Project</source>
         <translation>Crea nuovo progetto</translation>
     </message>
@@ -1523,12 +1523,12 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+525"/>
+        <location line="+542"/>
         <source>Browse…</source>
         <translation>Sfoglia…</translation>
     </message>
     <message>
-        <location line="-519"/>
+        <location line="-536"/>
         <source>Full path:</source>
         <translation>Percorso completo:</translation>
     </message>
@@ -1584,59 +1584,59 @@
     </message>
     <message>
         <location line="+7"/>
-        <location line="+212"/>
+        <location line="+225"/>
         <source>Node limit:</source>
         <translation>Limite di nodi:</translation>
     </message>
     <message>
-        <location line="-208"/>
-        <location line="+212"/>
+        <location line="-221"/>
+        <location line="+225"/>
         <source>50 000 nodes</source>
         <translation>50 000 nodi</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>200 000 nodes</source>
         <translation>200 000 nodi</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>1 000 000 nodes</source>
         <translation>1 000 000 nodi</translation>
     </message>
     <message>
-        <location line="-203"/>
+        <location line="-216"/>
         <source>A clone that reaches the limit is reported as incomplete. Large limits take longer and load the server more.</source>
         <translation>Un clone che raggiunge il limite viene segnalato come incompleto. Limiti grandi richiedono più tempo e caricano di più il server.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+204"/>
+        <location line="+217"/>
         <source>Array elements:</source>
         <translation>Elementi degli array:</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+204"/>
+        <location line="-213"/>
+        <location line="+219"/>
         <source>First 10 per array</source>
         <translation>Primi 10 per array</translation>
     </message>
     <message>
-        <location line="-204"/>
-        <location line="+204"/>
+        <location line="-219"/>
+        <location line="+219"/>
         <source>First 100 per array</source>
         <translation>Primi 100 per array</translation>
     </message>
     <message>
-        <location line="-203"/>
-        <location line="+204"/>
+        <location line="-218"/>
+        <location line="+219"/>
         <source>All elements</source>
         <translation>Tutti gli elementi</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-210"/>
         <source>Large arrays, such as a recipe table of 1000 structures, hold most nodes of a PLC. Limited arrays are named in the clone report.</source>
         <translation>Gli array grandi, come una tabella di ricette di 1000 strutture, contengono la maggior parte dei nodi di un PLC. Gli array limitati sono indicati nel rapporto di clonazione.</translation>
     </message>
@@ -1667,12 +1667,12 @@
     </message>
     <message>
         <location line="+44"/>
-        <location line="+89"/>
+        <location line="+104"/>
         <source>Save Server Snapshot</source>
         <translation>Salva snapshot del server</translation>
     </message>
     <message>
-        <location line="-71"/>
+        <location line="-86"/>
         <source>A snapshot is a read-only record of the connected server&apos;s address space: original NodeIds, data types, array shapes, access levels and values, saved as a JSON file.</source>
         <translation>Uno snapshot è una registrazione in sola lettura dello spazio degli indirizzi del server connesso: NodeId originali, tipi di dati, forme degli array, diritti di accesso e valori, salvata in un file JSON.</translation>
     </message>
@@ -1707,12 +1707,27 @@
         <translation>Nessun nodo è selezionato nell’albero dello spazio degli indirizzi.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Traversal:</source>
+        <translation>Esplorazione:</translation>
+    </message>
+    <message>
         <location line="+4"/>
+        <source>Complete (every node browsed, slower)</source>
+        <translation>Completa (ogni nodo esplorato, più lenta)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fast (like Clone, may skip nodes)</source>
+        <translation>Rapida (come la clonazione, può saltare nodi)</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Include values</source>
         <translation>Includi i valori</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <source>A snapshot may contain plant data. It is only written to the local file you choose.</source>
         <translation>Uno snapshot può contenere dati dell’impianto. Viene scritto solo nel file locale che scegli.</translation>
     </message>
@@ -1722,7 +1737,7 @@
         <translation>Snapshot del server (*.uasnapshot.json)</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>Taking snapshot</source>
         <translation>Creazione dello snapshot</translation>
     </message>
@@ -2051,7 +2066,7 @@
 <context>
     <name>ServerSnapshotController</name>
     <message>
-        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+54"/>
+        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+58"/>
         <source>The limit of %1 nodes was reached.</source>
         <translation>È stato raggiunto il limite di %1 nodi.</translation>
     </message>
@@ -2066,12 +2081,32 @@
         <translation>Il server non ha risposto in tempo; %1 nodo/i non sono stati letti.</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>%1 node(s) could not be read or browsed completely.</source>
-        <translation>%1 nodo/i non hanno potuto essere letti o esplorati completamente.</translation>
+        <location line="+5"/>
+        <source>The children of some nodes are unknown because their browse failed or did not run.</source>
+        <translation>I figli di alcuni nodi sono sconosciuti perché la loro esplorazione non è riuscita o non è stata eseguita.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+4"/>
+        <source>Some requested attributes or values got no answer from the server.</source>
+        <translation>Alcuni attributi o valori richiesti non hanno ricevuto risposta dal server.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 variable(s) were not browsed by the fast traversal.</source>
+        <translation>%1 variabile/i non sono state esplorate dall’esplorazione rapida.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 node(s) were built from array templates by the fast traversal.</source>
+        <translation>%1 nodo/i sono stati costruiti da modelli di array dall’esplorazione rapida.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 array element(s) were left out by the element limit.</source>
+        <translation>%1 elemento/i di array sono stati esclusi dal limite di elementi.</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Writing the snapshot file…</source>
         <translation>Scrittura del file di snapshot…</translation>
     </message>
@@ -2082,22 +2117,22 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Another clone or snapshot of the server is already running.</source>
         <translation>Un altro clone o snapshot del server è già in corso.</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-34"/>
         <source>Choose a file for the snapshot.</source>
         <translation>Scegli un file per lo snapshot.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+12"/>
         <source>Select a node in the address-space tree first.</source>
         <translation>Seleziona prima un nodo nell’albero dello spazio degli indirizzi.</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Taking a snapshot of the server address space…</source>
         <translation>Creazione di uno snapshot dello spazio degli indirizzi del server…</translation>
     </message>
@@ -2112,12 +2147,12 @@
         <translation>Impossibile creare lo snapshot: il server non può essere esplorato.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+53"/>
         <source>The snapshot could not be written: %1</source>
         <translation>Impossibile scrivere lo snapshot: %1</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Snapshot saved: %1 node(s) in %2.</source>
         <translation>Snapshot salvato: %1 nodo/i in %2.</translation>
     </message>

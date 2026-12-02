@@ -48,27 +48,48 @@ QString localPath(const QString &filePath)
  * \internal
  * \brief Returns the sentences that explain why the browse of \a completion is incomplete.
  */
-QString incompleteDetails(const CloneCompletion &completion)
+QString incompleteDetails(const CloneCompletion &completion, const CompletenessReport &report)
 {
     QStringList sentences;
-    if (completion.nodeLimitReached) {
+    const auto has = [&report](const char *reason) {
+        return report.reasons.contains(QLatin1String(reason));
+    };
+    if (has("nodeLimit")) {
         sentences.append(ServerSnapshotController::tr("The limit of %1 nodes was reached.")
                              .arg(completion.options.maxNodes));
     }
-    if (completion.depthLimitedNodes > 0) {
+    if (has("depthLimit")) {
         sentences.append(ServerSnapshotController::tr("%1 node(s) at the depth limit of %2 were not browsed.")
                              .arg(completion.depthLimitedNodes)
                              .arg(completion.options.maxDepth));
     }
-    if (completion.state == CloneCompletion::State::TimedOut) {
+    if (has("timeout")) {
         sentences.append(ServerSnapshotController::tr("The server did not answer in time; %1 "
                                                       "node(s) were left unread.")
                              .arg(completion.pendingRequests));
     }
-    const int failed = completion.failedReads + completion.failedBrowses;
-    if (failed > 0) {
-        sentences.append(
-            ServerSnapshotController::tr("%1 node(s) could not be read or browsed completely.").arg(failed));
+    if (has("browseErrors") || has("undecidedBrowses")) {
+        sentences.append(ServerSnapshotController::tr(
+            "The children of some nodes are unknown because their browse failed or did not run."));
+    }
+    if (has("unansweredAttributes") || has("pendingRequests") || has("typeLookupTimeouts")) {
+        sentences.append(ServerSnapshotController::tr(
+            "Some requested attributes or values got no answer from the server."));
+    }
+    if (has("leafNotBrowsed")) {
+        sentences.append(ServerSnapshotController::tr(
+            "%1 variable(s) were not browsed by the fast traversal.")
+                             .arg(completion.leafVariablesNotBrowsed));
+    }
+    if (has("templateBuilt")) {
+        sentences.append(ServerSnapshotController::tr(
+            "%1 node(s) were built from array templates by the fast traversal.")
+                             .arg(completion.synthesizedNodes));
+    }
+    if (has("arrayLimit")) {
+        sentences.append(ServerSnapshotController::tr("%1 array element(s) were left out by the "
+                                                      "element limit.")
+                             .arg(completion.arrayElementsSkipped));
     }
     return sentences.join(QLatin1Char(' '));
 }
@@ -140,7 +161,7 @@ QString ServerSnapshotController::progressText() const
  * \return Whether the browse was started; otherwise a notification says why.
  */
 bool ServerSnapshotController::start(int scope, bool includeValues, int maxNodes,
-                                     const QString &filePath, int maxArrayElements)
+                                     const QString &filePath, int maxArrayElements, int strategy)
 {
     if (!m_manager) {
         notify(Diagnostics::Error, [] { return tr("No OPC UA client is available."); });
@@ -179,7 +200,9 @@ bool ServerSnapshotController::start(int scope, bool includeValues, int maxNodes
         break;
     }
     const SnapshotRequest request =
-        makeSnapshotRequest(kind, rootNodeId, includeValues, maxNodes, maxArrayElements);
+        makeSnapshotRequest(kind, rootNodeId, includeValues, maxNodes, maxArrayElements,
+                            strategy == FastStrategy ? SnapshotStrategy::Fast
+                                                     : SnapshotStrategy::Strict);
     const SnapshotScope &snapshotScope = request.scope;
     const CloneOptions &options = request.options;
 
@@ -304,14 +327,16 @@ void ServerSnapshotController::writeInBackground(const SnapshotInput &input)
 {
     setState(State::Writing);
     auto result = std::make_shared<AddressSpaceSnapshot::WriteResult>();
-    m_writer = QThread::create([input, path = m_filePath, result]() {
+    auto report = std::make_shared<CompletenessReport>();
+    m_writer = QThread::create([input, path = m_filePath, result, report]() {
+        *report = assessCompleteness(input.completion, input.nodes);
         *result = AddressSpaceSnapshot::write(path, input);
     });
     connect(m_writer, &QThread::finished, this,
-            [this, result, completion = input.completion]() {
+            [this, result, report, completion = input.completion]() {
                 m_writer->deleteLater();
                 m_writer = nullptr;
-                handleWritten(*result, completion);
+                handleWritten(*result, completion, *report);
             });
     m_writer->start();
 }
@@ -321,7 +346,8 @@ void ServerSnapshotController::writeInBackground(const SnapshotInput &input)
  * \brief Reports the write \a result of a snapshot whose browse ended with \a completion.
  */
 void ServerSnapshotController::handleWritten(const AddressSpaceSnapshot::WriteResult &result,
-                                             const CloneCompletion &completion)
+                                             const CloneCompletion &completion,
+                                             const CompletenessReport &completeness)
 {
     setState(State::Idle);
     if (!result.ok) {
@@ -331,13 +357,14 @@ void ServerSnapshotController::handleWritten(const AddressSpaceSnapshot::WriteRe
         return;
     }
 
-    const bool exact = completion.isComplete() && completion.failedReads == 0
-                       && completion.failedBrowses == 0;
-    const auto report = [exact, completion, path = m_filePath, n = completion.nodeCount] {
+    // The single completeness rule: findings of the server do not make it incomplete.
+    const bool exact = completeness.complete;
+    const auto report = [exact, completion, completeness, path = m_filePath,
+                         n = completion.nodeCount] {
         if (exact)
             return tr("Snapshot saved: %1 node(s) in %2.").arg(n).arg(path);
         return tr("Snapshot saved, but incomplete: %1 node(s) in %2.").arg(n).arg(path)
-               + QLatin1Char(' ') + incompleteDetails(completion);
+               + QLatin1Char(' ') + incompleteDetails(completion, completeness);
     };
     notify(exact ? Diagnostics::Info : Diagnostics::Warning, report);
     if (!exact)

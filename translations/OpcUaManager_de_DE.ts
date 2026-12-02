@@ -1486,12 +1486,12 @@
     </message>
     <message>
         <location line="-108"/>
-        <location line="+479"/>
+        <location line="+494"/>
         <source>All files (*)</source>
         <translation>Alle Dateien (*)</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-480"/>
         <source>Create New Project</source>
         <translation>Neues Projekt erstellen</translation>
     </message>
@@ -1523,12 +1523,12 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+525"/>
+        <location line="+542"/>
         <source>Browse…</source>
         <translation>Durchsuchen…</translation>
     </message>
     <message>
-        <location line="-519"/>
+        <location line="-536"/>
         <source>Full path:</source>
         <translation>Vollständiger Pfad:</translation>
     </message>
@@ -1584,59 +1584,59 @@
     </message>
     <message>
         <location line="+7"/>
-        <location line="+212"/>
+        <location line="+225"/>
         <source>Node limit:</source>
         <translation>Knotenlimit:</translation>
     </message>
     <message>
-        <location line="-208"/>
-        <location line="+212"/>
+        <location line="-221"/>
+        <location line="+225"/>
         <source>50 000 nodes</source>
         <translation>50 000 Knoten</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>200 000 nodes</source>
         <translation>200 000 Knoten</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>1 000 000 nodes</source>
         <translation>1 000 000 Knoten</translation>
     </message>
     <message>
-        <location line="-203"/>
+        <location line="-216"/>
         <source>A clone that reaches the limit is reported as incomplete. Large limits take longer and load the server more.</source>
         <translation>Ein Klon, der das Limit erreicht, wird als unvollständig gemeldet. Große Limits dauern länger und belasten den Server stärker.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+204"/>
+        <location line="+217"/>
         <source>Array elements:</source>
         <translation>Array-Elemente:</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+204"/>
+        <location line="-213"/>
+        <location line="+219"/>
         <source>First 10 per array</source>
         <translation>Erste 10 je Array</translation>
     </message>
     <message>
-        <location line="-204"/>
-        <location line="+204"/>
+        <location line="-219"/>
+        <location line="+219"/>
         <source>First 100 per array</source>
         <translation>Erste 100 je Array</translation>
     </message>
     <message>
-        <location line="-203"/>
-        <location line="+204"/>
+        <location line="-218"/>
+        <location line="+219"/>
         <source>All elements</source>
         <translation>Alle Elemente</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-210"/>
         <source>Large arrays, such as a recipe table of 1000 structures, hold most nodes of a PLC. Limited arrays are named in the clone report.</source>
         <translation>Große Arrays, etwa eine Rezepttabelle aus 1000 Strukturen, enthalten die meisten Knoten einer SPS. Begrenzte Arrays werden im Klonbericht genannt.</translation>
     </message>
@@ -1667,12 +1667,12 @@
     </message>
     <message>
         <location line="+44"/>
-        <location line="+89"/>
+        <location line="+104"/>
         <source>Save Server Snapshot</source>
         <translation>Server-Snapshot speichern</translation>
     </message>
     <message>
-        <location line="-71"/>
+        <location line="-86"/>
         <source>A snapshot is a read-only record of the connected server&apos;s address space: original NodeIds, data types, array shapes, access levels and values, saved as a JSON file.</source>
         <translation>Ein Snapshot ist eine schreibgeschützte Aufzeichnung des Adressraums des verbundenen Servers: ursprüngliche NodeIds, Datentypen, Array-Formen, Zugriffsrechte und Werte, gespeichert als JSON-Datei.</translation>
     </message>
@@ -1707,12 +1707,27 @@
         <translation>Im Adressraum-Baum ist kein Knoten ausgewählt.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Traversal:</source>
+        <translation>Durchlauf:</translation>
+    </message>
+    <message>
         <location line="+4"/>
+        <source>Complete (every node browsed, slower)</source>
+        <translation>Vollständig (jeder Knoten wird durchsucht, langsamer)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fast (like Clone, may skip nodes)</source>
+        <translation>Schnell (wie Klonen, kann Knoten auslassen)</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Include values</source>
         <translation>Werte einschließen</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <source>A snapshot may contain plant data. It is only written to the local file you choose.</source>
         <translation>Ein Snapshot kann Anlagendaten enthalten. Er wird nur in die von Ihnen gewählte lokale Datei geschrieben.</translation>
     </message>
@@ -1722,7 +1737,7 @@
         <translation>Server-Snapshots (*.uasnapshot.json)</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>Taking snapshot</source>
         <translation>Snapshot wird erstellt</translation>
     </message>
@@ -2051,7 +2066,7 @@
 <context>
     <name>ServerSnapshotController</name>
     <message>
-        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+54"/>
+        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+58"/>
         <source>The limit of %1 nodes was reached.</source>
         <translation>Das Limit von %1 Knoten wurde erreicht.</translation>
     </message>
@@ -2066,12 +2081,32 @@
         <translation>Der Server hat nicht rechtzeitig geantwortet; %1 Knoten blieben ungelesen.</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>%1 node(s) could not be read or browsed completely.</source>
-        <translation>%1 Knoten konnten nicht vollständig gelesen oder durchsucht werden.</translation>
+        <location line="+5"/>
+        <source>The children of some nodes are unknown because their browse failed or did not run.</source>
+        <translation>Die Kindknoten einiger Knoten sind unbekannt, weil ihr Durchsuchen fehlgeschlagen ist oder nicht stattfand.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+4"/>
+        <source>Some requested attributes or values got no answer from the server.</source>
+        <translation>Für einige angeforderte Attribute oder Werte kam keine Antwort vom Server.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 variable(s) were not browsed by the fast traversal.</source>
+        <translation>%1 Variable(n) wurde(n) vom schnellen Durchlauf nicht durchsucht.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 node(s) were built from array templates by the fast traversal.</source>
+        <translation>%1 Knoten wurde(n) vom schnellen Durchlauf aus Array-Vorlagen erzeugt.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 array element(s) were left out by the element limit.</source>
+        <translation>%1 Array-Element(e) wurde(n) durch das Elementlimit ausgelassen.</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Writing the snapshot file…</source>
         <translation>Snapshot-Datei wird geschrieben…</translation>
     </message>
@@ -2082,22 +2117,22 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Another clone or snapshot of the server is already running.</source>
         <translation>Ein anderer Klon oder Snapshot des Servers läuft bereits.</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-34"/>
         <source>Choose a file for the snapshot.</source>
         <translation>Wählen Sie eine Datei für den Snapshot.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+12"/>
         <source>Select a node in the address-space tree first.</source>
         <translation>Wählen Sie zuerst einen Knoten im Adressraum-Baum aus.</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Taking a snapshot of the server address space…</source>
         <translation>Snapshot des Server-Adressraums wird erstellt…</translation>
     </message>
@@ -2112,12 +2147,12 @@
         <translation>Der Snapshot konnte nicht erstellt werden: Der Server konnte nicht durchsucht werden.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+53"/>
         <source>The snapshot could not be written: %1</source>
         <translation>Der Snapshot konnte nicht geschrieben werden: %1</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Snapshot saved: %1 node(s) in %2.</source>
         <translation>Snapshot gespeichert: %1 Knoten in %2.</translation>
     </message>

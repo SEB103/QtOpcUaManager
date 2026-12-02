@@ -9,6 +9,7 @@
 
 #include "core/addressspacesnapshot.h"
 #include "core/opcuaservice.h"
+#include "core/snapshotcompleteness.h"
 
 /*!
     \class SnapshotRunner
@@ -27,10 +28,11 @@
     fails and names the offered endpoints instead of connecting elsewhere.
     The session is closed before finished() is emitted.
 
-    A snapshot is Complete when the browse completed without failed reads or
-    browses, the same rule the GUI uses for its "Snapshot saved" message;
-    otherwise the written file is reported as Incomplete with the reasons of
-    its \c completion member. A cancelled browse writes nothing.
+    A snapshot is Complete when assessCompleteness() finds no gap in the
+    traversal, the same rule the file and the GUI use; otherwise the written
+    file is reported as Incomplete with the reasons of its \c completion
+    member. Bad answers of the server are findings, not gaps. A cancelled
+    browse writes nothing.
 */
 
 namespace {
@@ -311,10 +313,10 @@ void SnapshotRunner::handleSnapshot(quint64 requestId, const QList<CloneNode> &n
     QJsonObject details = AddressSpaceSnapshot::completionJson(input);
     details.insert(QStringLiteral("output"), m_outputPath);
     details.insert(QStringLiteral("bytes"), double(written.bytes));
-    const bool exact = completion.isComplete() && completion.failedReads == 0
-                       && completion.failedBrowses == 0;
-    finish(exact ? RunnerResult::Outcome::Complete : RunnerResult::Outcome::Incomplete, QString(),
-           details);
+    // The single completeness rule decides; findings of the server do not.
+    const bool complete = assessCompleteness(completion, nodes).complete;
+    finish(complete ? RunnerResult::Outcome::Complete : RunnerResult::Outcome::Incomplete,
+           QString(), details);
 }
 
 /*!

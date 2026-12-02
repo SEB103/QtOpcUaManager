@@ -283,10 +283,13 @@ int runRunner(const QString &command, const std::function<void(SnapshotRunner &)
                          loop.quit();
                      });
     QObject::connect(&runner, &SnapshotRunner::progress, &runner, [](const CloneProgress &p) {
-        qInfo().noquote() << QStringLiteral("progress: captured %1, pending %2, reading %3")
+        qInfo().noquote() << QStringLiteral("progress: captured %1, pending %2, reading %3, "
+                                            "browse queued %4, in flight %5")
                                  .arg(p.captured)
                                  .arg(p.pending())
-                                 .arg(p.reading);
+                                 .arg(p.reading)
+                                 .arg(p.browseQueued)
+                                 .arg(p.browsing);
     });
     start(runner);
     loop.exec();
@@ -392,11 +395,16 @@ int runSnapshot(const QStringList &arguments)
                                       QStringLiteral("Node limit (default 1000000)."),
                                       QStringLiteral("count"), QStringLiteral("1000000"));
     const QCommandLineOption maxArray(QStringLiteral("max-array-elements"),
-                                      QStringLiteral("Elements per array; 0 (default) captures all."),
+                                      QStringLiteral("Elements per array with --strategy fast; "
+                                                     "0 (default) captures all."),
                                       QStringLiteral("count"), QStringLiteral("0"));
     const QCommandLineOption force(QStringLiteral("force"),
                                    QStringLiteral("Replace an existing output file."));
-    parser.addOptions({output, scope, node, values, maxNodes, maxArray, force});
+    const QCommandLineOption strategy(
+        QStringLiteral("strategy"),
+        QStringLiteral("strict (default: every node browsed) or fast (clone heuristics)."),
+        QStringLiteral("strategy"), QStringLiteral("strict"));
+    parser.addOptions({output, scope, node, values, maxNodes, maxArray, force, strategy});
     if (const int code = parse(parser, arguments, command); code >= 0)
         return code;
     if (const QString error = openLog(parser, options.log); !error.isEmpty())
@@ -419,6 +427,14 @@ int runSnapshot(const QStringList &arguments)
     if (kind == SnapshotScopeKind::Node && parser.value(node).isEmpty())
         return fail(command, QStringLiteral("--scope node requires --node"));
 
+    const QString strategyName = parser.value(strategy).toLower();
+    if (strategyName != QLatin1String("strict") && strategyName != QLatin1String("fast"))
+        return fail(command, QStringLiteral("--strategy must be strict or fast"));
+    const bool strict = strategyName == QLatin1String("strict");
+    if (strict && parser.isSet(maxArray))
+        return fail(command, QStringLiteral("--max-array-elements needs --strategy fast; "
+                                            "a strict snapshot captures every element"));
+
     int nodeLimit = 1000000;
     int arrayLimit = 0;
     if (!intValue(parser, maxNodes, nodeLimit) || nodeLimit == 0)
@@ -430,8 +446,9 @@ int runSnapshot(const QStringList &arguments)
     if (const QString error = readConnection(parser, options, connection); !error.isEmpty())
         return fail(command, error);
 
-    const SnapshotRequest request = makeSnapshotRequest(kind, parser.value(node), parser.isSet(values),
-                                                        nodeLimit, arrayLimit);
+    const SnapshotRequest request = makeSnapshotRequest(
+        kind, parser.value(node), parser.isSet(values), nodeLimit, arrayLimit,
+        strict ? SnapshotStrategy::Strict : SnapshotStrategy::Fast);
     return runRunner(command, [&](SnapshotRunner &runner) {
         runner.takeSnapshot(connection, request, outputPath);
     });

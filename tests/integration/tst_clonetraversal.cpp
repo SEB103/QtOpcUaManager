@@ -1342,7 +1342,8 @@ void CloneTraversalTest::writesSnapshotThroughController()
     // A name without a .json suffix gets .uasnapshot.json.
     const QString path = dir.filePath(QStringLiteral("plant.uasnapshot.json"));
     QVERIFY(controller.start(ServerSnapshotController::ObjectsScope, true, 0,
-                             QUrl::fromLocalFile(dir.filePath(QStringLiteral("plant"))).toString()));
+                             QUrl::fromLocalFile(dir.filePath(QStringLiteral("plant"))).toString(),
+                             0, ServerSnapshotController::StrictStrategy));
     QVERIFY(controller.inProgress());
     QCOMPARE(requestSpy.size(), 1);
     const QString root = requestSpy.first().at(0).toString();
@@ -1351,6 +1352,7 @@ void CloneTraversalTest::writesSnapshotThroughController()
     QCOMPARE(root, QStringLiteral("ns=0;i=85"));
     QVERIFY(options.readValues);
     QVERIFY(!options.captureRoot);
+    QCOMPARE(options.profile, TraversalProfile::Strict);
 
     // The browse the worker runs for this request, here on the test client.
     const Result result = run(root, options);
@@ -1378,8 +1380,16 @@ void CloneTraversalTest::writesSnapshotThroughController()
     };
     QCOMPARE(valueAt("/Objects/Area/Plant/Label").value(QStringLiteral("data")).toString(),
              QStringLiteral("abc"));
-    QCOMPARE(valueAt("/Objects/Structs/Button").value(QStringLiteral("skipped")).toString(),
-             QStringLiteral("structure"));
+    // One ST_Button instance is its type's value probe; the others keep no value.
+    int probed = 0;
+    for (const char *path : {"/Objects/Structs/Button", "/Objects/Structs/Buttons",
+                             "/Objects/Structs/Buttons/Buttons[1]",
+                             "/Objects/Structs/Buttons/Buttons[2]"}) {
+        const QJsonObject value = valueAt(path);
+        if (value.value(QStringLiteral("skipped")).toString() != QLatin1String("structure"))
+            ++probed;
+    }
+    QCOMPARE(probed, 1);
     QCOMPARE(valueAt("/Objects/Structs/Matrix").value(QStringLiteral("data")).toObject()
                  .value(QStringLiteral("dimensions")).toArray(),
              (QJsonArray{2, 3}));
@@ -1394,8 +1404,14 @@ void CloneTraversalTest::writesSnapshotThroughController()
     }
     QVERIFY(vendorType);
 
-    // Locked cannot be read, so the snapshot is written but reported as incomplete.
-    QCOMPARE(incompleteSpy.size(), 1);
+    // Locked cannot be read: a finding about the server, not a gap of the strict
+    // traversal, so the snapshot is complete and lists the finding.
+    QCOMPARE(incompleteSpy.size(), 0);
+    const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
+    QVERIFY(completion.value(QStringLiteral("complete")).toBool());
+    QVERIFY(completion.value(QStringLiteral("serverFindings")).toObject()
+                .value(QStringLiteral("byStatus")).toObject()
+                .contains(QStringLiteral("Value: BadNotReadable")));
     QVERIFY(notificationSpy.last().at(1).toString().contains(path));
     QVERIFY(!manager.addressSpaceBrowseInProgress());
 }
@@ -1417,7 +1433,8 @@ void CloneTraversalTest::snapshotControllerGuards()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("server.uasnapshot.json"));
-    QVERIFY(controller.start(ServerSnapshotController::WholeServerScope, false, 1000, path, 5));
+    QVERIFY(controller.start(ServerSnapshotController::WholeServerScope, false, 1000, path, 5,
+                             ServerSnapshotController::FastStrategy));
     QCOMPARE(requestSpy.size(), 1);
     QCOMPARE(requestSpy.first().at(0).toString(), QStringLiteral("ns=0;i=84"));
     const quint64 requestId = requestSpy.first().at(1).toULongLong();
@@ -1425,6 +1442,7 @@ void CloneTraversalTest::snapshotControllerGuards()
     QVERIFY(!options.readValues);
     QCOMPARE(options.maxNodes, 1000);
     QCOMPARE(options.maxArrayElements, 5);
+    QCOMPARE(options.profile, TraversalProfile::Clone);
     QVERIFY(controller.suggestedFileUrl().isLocalFile());
     QVERIFY(controller.suggestedFileUrl().toLocalFile().endsWith(QLatin1String(".uasnapshot.json")));
 

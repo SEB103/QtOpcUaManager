@@ -64,6 +64,12 @@ private slots:
     /*! Node and array limits override the defaults only with sensible values. */
     void snapshotRequestLimits();
 
+    /*! The strict strategy browses everything: no heuristics, no array limit, a structure probe. */
+    void snapshotRequestStrict();
+
+    /*! The fast strategy keeps the clone heuristics and adds the structure probe. */
+    void snapshotRequestFast();
+
     /*! read() returns the namespaces, nodes and header of a written snapshot. */
     void readRoundTrip();
 
@@ -465,7 +471,7 @@ void AddressSpaceSnapshotTest::writesFile()
 void AddressSpaceSnapshotTest::snapshotRequestObjects()
 {
     const SnapshotRequest request =
-        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, 0);
+        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, 0, SnapshotStrategy::Fast);
     QCOMPARE(request.scope.kind, QStringLiteral("Objects"));
     QCOMPARE(request.scope.rootNodeId, QStringLiteral("ns=0;i=85"));
     QCOMPARE(request.scope.rootBrowsePath, QStringLiteral("/Objects"));
@@ -478,7 +484,8 @@ void AddressSpaceSnapshotTest::snapshotRequestObjects()
 void AddressSpaceSnapshotTest::snapshotRequestNode()
 {
     const SnapshotRequest request = makeSnapshotRequest(
-        SnapshotScopeKind::Node, QStringLiteral("ns=4;s=|var|A.B"), false, 0, 0);
+        SnapshotScopeKind::Node, QStringLiteral("ns=4;s=|var|A.B"), false, 0, 0,
+        SnapshotStrategy::Fast);
     QCOMPARE(request.scope.kind, QStringLiteral("Node"));
     QCOMPARE(request.scope.rootNodeId, QStringLiteral("ns=4;s=|var|A.B"));
     QVERIFY(request.scope.rootBrowsePath.isEmpty());
@@ -490,22 +497,49 @@ void AddressSpaceSnapshotTest::snapshotRequestNode()
 void AddressSpaceSnapshotTest::snapshotRequestServer()
 {
     const SnapshotRequest request =
-        makeSnapshotRequest(SnapshotScopeKind::Server, QString(), true, 0, 0);
+        makeSnapshotRequest(SnapshotScopeKind::Server, QString(), true, 0, 0, SnapshotStrategy::Fast);
     QCOMPARE(request.scope.kind, QStringLiteral("Server"));
     QCOMPARE(request.scope.rootNodeId, QStringLiteral("ns=0;i=84"));
     QVERIFY(request.scope.rootBrowsePath.isEmpty());
     QVERIFY(!request.options.captureRoot);
 }
 
+void AddressSpaceSnapshotTest::snapshotRequestStrict()
+{
+    const SnapshotRequest request = makeSnapshotRequest(SnapshotScopeKind::Objects, QString(),
+                                                        false, 0, 10, SnapshotStrategy::Strict);
+    QCOMPARE(request.scope.strategy, QStringLiteral("strict"));
+    QCOMPARE(request.options.profile, TraversalProfile::Strict);
+    QVERIFY(request.options.browseScalarLeaves);
+    QVERIFY(!request.options.expandArraysByTemplate);
+    QVERIFY(!request.options.copyTemplateMetadata);
+    QCOMPARE(request.options.maxArrayElements, 0);
+    QVERIFY(request.options.probeStructureValues);
+    QVERIFY(!request.options.readValues);
+}
+
+void AddressSpaceSnapshotTest::snapshotRequestFast()
+{
+    const SnapshotRequest request = makeSnapshotRequest(SnapshotScopeKind::Objects, QString(),
+                                                        true, 0, 10, SnapshotStrategy::Fast);
+    QCOMPARE(request.scope.strategy, QStringLiteral("fast"));
+    QCOMPARE(request.options.profile, TraversalProfile::Clone);
+    QVERIFY(!request.options.browseScalarLeaves);
+    QVERIFY(request.options.expandArraysByTemplate);
+    QVERIFY(!request.options.copyTemplateMetadata);
+    QCOMPARE(request.options.maxArrayElements, 10);
+    QVERIFY(request.options.probeStructureValues);
+}
+
 void AddressSpaceSnapshotTest::snapshotRequestLimits()
 {
     const SnapshotRequest defaults =
-        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, -5);
+        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, -5, SnapshotStrategy::Fast);
     QCOMPARE(defaults.options.maxNodes, CloneOptions().maxNodes);
     QCOMPARE(defaults.options.maxArrayElements, 0);
 
     const SnapshotRequest limited =
-        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 1000000, 10);
+        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 1000000, 10, SnapshotStrategy::Fast);
     QCOMPARE(limited.options.maxNodes, 1000000);
     QCOMPARE(limited.options.maxArrayElements, 10);
 }

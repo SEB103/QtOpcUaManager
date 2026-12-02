@@ -1486,12 +1486,12 @@
     </message>
     <message>
         <location line="-108"/>
-        <location line="+479"/>
+        <location line="+494"/>
         <source>All files (*)</source>
         <translation>Tous les fichiers (*)</translation>
     </message>
     <message>
-        <location line="-465"/>
+        <location line="-480"/>
         <source>Create New Project</source>
         <translation>Créer un projet</translation>
     </message>
@@ -1523,12 +1523,12 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+525"/>
+        <location line="+542"/>
         <source>Browse…</source>
         <translation>Parcourir…</translation>
     </message>
     <message>
-        <location line="-519"/>
+        <location line="-536"/>
         <source>Full path:</source>
         <translation>Chemin complet :</translation>
     </message>
@@ -1584,59 +1584,59 @@
     </message>
     <message>
         <location line="+7"/>
-        <location line="+212"/>
+        <location line="+225"/>
         <source>Node limit:</source>
         <translation>Limite de nœuds :</translation>
     </message>
     <message>
-        <location line="-208"/>
-        <location line="+212"/>
+        <location line="-221"/>
+        <location line="+225"/>
         <source>50 000 nodes</source>
         <translation>50 000 nœuds</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>200 000 nodes</source>
         <translation>200 000 nœuds</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+212"/>
+        <location line="-225"/>
+        <location line="+225"/>
         <source>1 000 000 nodes</source>
         <translation>1 000 000 nœuds</translation>
     </message>
     <message>
-        <location line="-203"/>
+        <location line="-216"/>
         <source>A clone that reaches the limit is reported as incomplete. Large limits take longer and load the server more.</source>
         <translation>Un clone qui atteint la limite est signalé comme incomplet. Les grandes limites prennent plus de temps et sollicitent davantage le serveur.</translation>
     </message>
     <message>
         <location line="+7"/>
-        <location line="+204"/>
+        <location line="+217"/>
         <source>Array elements:</source>
         <translation>Éléments de tableau :</translation>
     </message>
     <message>
-        <location line="-200"/>
-        <location line="+204"/>
+        <location line="-213"/>
+        <location line="+219"/>
         <source>First 10 per array</source>
         <translation>10 premiers par tableau</translation>
     </message>
     <message>
-        <location line="-204"/>
-        <location line="+204"/>
+        <location line="-219"/>
+        <location line="+219"/>
         <source>First 100 per array</source>
         <translation>100 premiers par tableau</translation>
     </message>
     <message>
-        <location line="-203"/>
-        <location line="+204"/>
+        <location line="-218"/>
+        <location line="+219"/>
         <source>All elements</source>
         <translation>Tous les éléments</translation>
     </message>
     <message>
-        <location line="-195"/>
+        <location line="-210"/>
         <source>Large arrays, such as a recipe table of 1000 structures, hold most nodes of a PLC. Limited arrays are named in the clone report.</source>
         <translation>Les grands tableaux, comme une table de recettes de 1000 structures, contiennent la plupart des nœuds d’un automate. Les tableaux limités sont indiqués dans le rapport de clonage.</translation>
     </message>
@@ -1667,12 +1667,12 @@
     </message>
     <message>
         <location line="+44"/>
-        <location line="+89"/>
+        <location line="+104"/>
         <source>Save Server Snapshot</source>
         <translation>Enregistrer un instantané du serveur</translation>
     </message>
     <message>
-        <location line="-71"/>
+        <location line="-86"/>
         <source>A snapshot is a read-only record of the connected server&apos;s address space: original NodeIds, data types, array shapes, access levels and values, saved as a JSON file.</source>
         <translation>Un instantané est un relevé en lecture seule de l’espace d’adressage du serveur connecté : NodeIds d’origine, types de données, formes de tableaux, droits d’accès et valeurs, enregistré dans un fichier JSON.</translation>
     </message>
@@ -1707,12 +1707,27 @@
         <translation>Aucun nœud n’est sélectionné dans l’arborescence de l’espace d’adressage.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Traversal:</source>
+        <translation>Parcours :</translation>
+    </message>
+    <message>
         <location line="+4"/>
+        <source>Complete (every node browsed, slower)</source>
+        <translation>Complet (chaque nœud est parcouru, plus lent)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Fast (like Clone, may skip nodes)</source>
+        <translation>Rapide (comme le clonage, peut omettre des nœuds)</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Include values</source>
         <translation>Inclure les valeurs</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+35"/>
         <source>A snapshot may contain plant data. It is only written to the local file you choose.</source>
         <translation>Un instantané peut contenir des données d’installation. Il est écrit uniquement dans le fichier local que vous choisissez.</translation>
     </message>
@@ -1722,7 +1737,7 @@
         <translation>Instantanés de serveur (*.uasnapshot.json)</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+18"/>
         <source>Taking snapshot</source>
         <translation>Création de l’instantané</translation>
     </message>
@@ -2051,7 +2066,7 @@
 <context>
     <name>ServerSnapshotController</name>
     <message>
-        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+54"/>
+        <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+58"/>
         <source>The limit of %1 nodes was reached.</source>
         <translation>La limite de %1 nœuds a été atteinte.</translation>
     </message>
@@ -2066,12 +2081,32 @@
         <translation>Le serveur n’a pas répondu à temps ; %1 nœud(s) n’ont pas été lus.</translation>
     </message>
     <message>
-        <location line="+7"/>
-        <source>%1 node(s) could not be read or browsed completely.</source>
-        <translation>%1 nœud(s) n’ont pas pu être lus ou parcourus entièrement.</translation>
+        <location line="+5"/>
+        <source>The children of some nodes are unknown because their browse failed or did not run.</source>
+        <translation>Les enfants de certains nœuds sont inconnus, car leur parcours a échoué ou n’a pas eu lieu.</translation>
     </message>
     <message>
-        <location line="+55"/>
+        <location line="+4"/>
+        <source>Some requested attributes or values got no answer from the server.</source>
+        <translation>Certains attributs ou valeurs demandés n’ont reçu aucune réponse du serveur.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>%1 variable(s) were not browsed by the fast traversal.</source>
+        <translation>%1 variable(s) n’ont pas été parcourues par le parcours rapide.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 node(s) were built from array templates by the fast traversal.</source>
+        <translation>%1 nœud(s) ont été construits à partir de modèles de tableau par le parcours rapide.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 array element(s) were left out by the element limit.</source>
+        <translation>%1 élément(s) de tableau ont été omis par la limite d’éléments.</translation>
+    </message>
+    <message>
+        <location line="+57"/>
         <source>Writing the snapshot file…</source>
         <translation>Écriture du fichier d’instantané…</translation>
     </message>
@@ -2082,22 +2117,22 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+46"/>
+        <location line="+41"/>
         <source>Another clone or snapshot of the server is already running.</source>
         <translation>Un autre clone ou instantané du serveur est déjà en cours.</translation>
     </message>
     <message>
-        <location line="-39"/>
+        <location line="-34"/>
         <source>Choose a file for the snapshot.</source>
         <translation>Choisissez un fichier pour l’instantané.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+12"/>
         <source>Select a node in the address-space tree first.</source>
         <translation>Sélectionnez d’abord un nœud dans l’arborescence de l’espace d’adressage.</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+33"/>
         <source>Taking a snapshot of the server address space…</source>
         <translation>Création d’un instantané de l’espace d’adressage du serveur…</translation>
     </message>
@@ -2112,12 +2147,12 @@
         <translation>L’instantané n’a pas pu être créé : le serveur n’a pas pu être parcouru.</translation>
     </message>
     <message>
-        <location line="+50"/>
+        <location line="+53"/>
         <source>The snapshot could not be written: %1</source>
         <translation>L’instantané n’a pas pu être écrit : %1</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+10"/>
         <source>Snapshot saved: %1 node(s) in %2.</source>
         <translation>Instantané enregistré : %1 nœud(s) dans %2.</translation>
     </message>

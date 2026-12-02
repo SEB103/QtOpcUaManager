@@ -160,7 +160,7 @@ void SnapshotRunnerTest::takesObjectsSnapshot()
     SnapshotRunner runner;
     QSignalSpy finished(&runner, &SnapshotRunner::finished);
     runner.takeSnapshot(runtimeConnection(),
-                        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, 0),
+                        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), true, 0, 0, SnapshotStrategy::Strict),
                         output);
     const RunnerResult result = waitForResult(finished);
     QVERIFY2(result.outcome == RunnerResult::Outcome::Complete, qPrintable(result.error));
@@ -189,7 +189,7 @@ void SnapshotRunnerTest::rejectsMissingSecurityMode()
     SnapshotRunner runner;
     QSignalSpy finished(&runner, &SnapshotRunner::finished);
     runner.takeSnapshot(connection,
-                        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), false, 0, 0),
+                        makeSnapshotRequest(SnapshotScopeKind::Objects, QString(), false, 0, 0, SnapshotStrategy::Strict),
                         m_dir.filePath(QStringLiteral("never.uasnapshot.json")));
     const RunnerResult result = waitForResult(finished);
     QVERIFY(result.outcome == RunnerResult::Outcome::Error);
@@ -220,7 +220,7 @@ void SnapshotRunnerTest::cancelWritesNoFile()
     QSignalSpy finished(&runner, &SnapshotRunner::finished);
     connect(&runner, &SnapshotRunner::browseStarted, &runner, [&runner] { runner.cancel(); });
     runner.takeSnapshot(runtimeConnection(),
-                        makeSnapshotRequest(SnapshotScopeKind::Server, QString(), true, 0, 0),
+                        makeSnapshotRequest(SnapshotScopeKind::Server, QString(), true, 0, 0, SnapshotStrategy::Strict),
                         output);
     const RunnerResult result = waitForResult(finished);
     QVERIFY2(result.outcome == RunnerResult::Outcome::Cancelled, qPrintable(result.error));

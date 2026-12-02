@@ -9,6 +9,7 @@
 
 #include "core/addressspacesnapshot.h"
 #include "core/clonebrowser.h"
+#include "core/snapshotcompleteness.h"
 #include "core/diagnosticslevel.h"
 #include "core/retranslatablestatus.h"
 
@@ -45,6 +46,15 @@ public:
     };
     Q_ENUM(Scope)
 
+    /** How thoroughly a snapshot explores its scope. */
+    enum Strategy {
+        /** Every node browsed, no heuristics, no array limit. */
+        StrictStrategy = 0,
+        /** The clone heuristics; may skip nodes, which the file reports. */
+        FastStrategy = 1
+    };
+    Q_ENUM(Strategy)
+
     /** Creates the controller owned by \a parent. */
     explicit ServerSnapshotController(QObject *parent = nullptr);
     /** Waits for a running file write before the controller goes away. */
@@ -63,11 +73,11 @@ public:
      * Starts a snapshot of \a scope into \a filePath (a local path or file URL).
      * \a includeValues reads variable values; \a maxNodes limits the browse
      * (0: default); \a maxArrayElements, when positive, keeps only that many
-     * elements per array. Returns false when it cannot start; a notification
-     * says why.
+     * elements per array with the Fast \a strategy. Returns false when it
+     * cannot start; a notification says why.
      */
     Q_INVOKABLE bool start(int scope, bool includeValues, int maxNodes, const QString &filePath,
-                           int maxArrayElements = 0);
+                           int maxArrayElements = 0, int strategy = StrictStrategy);
 
     /** Cancels the browse of the snapshot in flight; nothing is written. */
     Q_INVOKABLE void cancel();
@@ -103,7 +113,7 @@ private:
                             const QStringList &namespaceUris, const CloneCompletion &completion);
     void writeInBackground(const SnapshotInput &input);
     void handleWritten(const AddressSpaceSnapshot::WriteResult &result,
-                       const CloneCompletion &completion);
+                       const CloneCompletion &completion, const CompletenessReport &report);
     void setState(State state);
     void notify(Diagnostics::Level level, std::function<QString()> render);
 
