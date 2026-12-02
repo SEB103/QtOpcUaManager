@@ -431,6 +431,20 @@ target_link_libraries(tst_snapshotcompleteness
 
 add_test(NAME SnapshotCompleteness.Unit COMMAND tst_snapshotcompleteness)
 
+qt_add_executable(tst_open62541convert
+    unit/tst_open62541convert.cpp
+)
+
+target_link_libraries(tst_open62541convert
+    PRIVATE
+        OpcUaCore
+        Qt6::OpcUa
+        Qt6::Test
+        open62541::open62541
+)
+
+add_test(NAME Open62541Convert.Unit COMMAND tst_open62541convert)
+
 qt_add_executable(tst_cancelregistry
     unit/tst_cancelregistry.cpp
 )

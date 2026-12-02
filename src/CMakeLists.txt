@@ -14,12 +14,16 @@ target_sources(OpcUaCore
         core/datatyperesolver.cpp
         core/datatyperesolver.h
         core/diagnosticslevel.h
+        core/directbrowseconnection.cpp
+        core/directbrowseconnection.h
         core/iprange.cpp
         core/iprange.h
         core/networkscanner.cpp
         core/networkscanner.h
         core/networkscanresult.h
         core/opcuaaccesslevel.h
+        core/open62541convert.cpp
+        core/open62541convert.h
         core/opcuaendpointaddress.cpp
         core/opcuaendpointaddress.h
         core/opcuanodedata.h
@@ -85,6 +89,11 @@ target_link_libraries(OpcUaCore
         Qt6::Network
         Qt6::OpcUa
         Qt6::Sql
+    PRIVATE
+        # The traversal's own Browse session (Browse/BrowseNext only). The
+        # target is defined in runtime/; separate modules keep this static copy
+        # apart from the one inside the Qt OPC UA backend plugin.
+        open62541::open62541
 )
 
 # Server Studio domain model shared by the GUI editor and the headless runtime.
