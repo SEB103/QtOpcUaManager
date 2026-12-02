@@ -32,7 +32,9 @@
 #include <string>
 #include <thread>
 
+#include "core/cloneattributes.h"
 #include "core/clonebrowser.h"
+#include "core/snapshotcompleteness.h"
 #include "qmlapi/opcuamanager.h"
 #include "qmlapi/serversnapshotcontroller.h"
 #include "qmlapi/serverstudio.h"
@@ -287,7 +289,7 @@ private:
                     nullptr)
                     == UA_STATUSCODE_GOOD;
 
-        ok = ok && buildStructures() && buildTables() && buildFaults();
+        ok = ok && buildStructures() && buildTables() && buildFaults() && buildLeaks();
 
         for (int i = 0; ok && i < kBulkCount; ++i) {
             const QByteArray name = QByteArrayLiteral("Bulk.V") + QByteArray::number(i);
@@ -451,14 +453,6 @@ private:
     }
 
     /*!
-     * \brief Adds the Tables folder with arrays of structures named like CODESYS publishes them.
-     *
-     * Rows[1..50] (ST_Button) each have Count (= index) and Cells[1..3] with Flag
-     * (= index); Rows[7] has no Count, so a copy of the template differs from the
-     * server. Odd[1..3] has element NodeIds outside the "<array>[i]" pattern, and
-     * Fbs[1..3] elements contain an Object.
-     */
-    /*!
      * \brief Adds the Faults folder with the object Faults.Denied and its child
      *        Faults.Denied.Child.
      *
@@ -485,6 +479,43 @@ private:
         return ok;
     }
 
+    /*!
+     * \brief Adds the Leaks folder: the array Leaks.Ints (Int32[3], elements
+     *        Leaks.Ints[1..3]) and, three folders deeper, the scalars Leaks.S0 .. Leaks.S9.
+     *
+     * The array elements are scalars that settle before the deep scalars, so
+     * with a small leaf probe count they would take every probe slot.
+     */
+    bool buildLeaks()
+    {
+        const UA_NodeId objects = UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER);
+        const UA_NodeId hasComponent = UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT);
+        const UA_Byte readWrite = UA_ACCESSLEVELMASK_READ | UA_ACCESSLEVELMASK_WRITE;
+        const auto id = [this](const char *name) {
+            return UA_NODEID_STRING(m_ns, const_cast<char *>(name));
+        };
+        bool ok = addFolder("Leaks", objects) && addFolder("Leaks.A", id("Leaks"))
+                  && addFolder("Leaks.B", id("Leaks.A")) && addFolder("Leaks.C", id("Leaks.B"));
+        ok = ok && addEmptyVariable("Leaks.Ints", id("Leaks"), UA_TYPES[UA_TYPES_INT32].typeId, 1, 3);
+        for (int i = 1; ok && i <= 3; ++i) {
+            const QByteArray name = QByteArrayLiteral("Leaks.Ints[") + QByteArray::number(i) + "]";
+            ok = addInt32(name.constData(), id("Leaks.Ints"), i, readWrite, hasComponent);
+        }
+        for (int i = 0; ok && i < 10; ++i) {
+            const QByteArray name = QByteArrayLiteral("Leaks.S") + QByteArray::number(i);
+            ok = addInt32(name.constData(), id("Leaks.C"), i, readWrite, hasComponent);
+        }
+        return ok;
+    }
+
+    /*!
+     * \brief Adds the Tables folder with arrays of structures named like CODESYS publishes them.
+     *
+     * Rows[1..50] (ST_Button) each have Count (= index) and Cells[1..3] with Flag
+     * (= index); Rows[7] has no Count, so a copy of the template differs from the
+     * server. Odd[1..3] has element NodeIds outside the "<array>[i]" pattern, and
+     * Fbs[1..3] elements contain an Object.
+     */
     bool buildTables()
     {
         const UA_NodeId objects = UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER);
@@ -648,6 +679,10 @@ private slots:
 
     /*! One structure Value per DataType is read as its probe, even without values. */
     void probesOneStructureValuePerType();
+
+    /*! Template-deferred array elements never take a leaf probe slot, so nothing stays undecided. */
+    void deferredElementsDoNotLeakProbes();
+
 
     /*! On a slow server, structures still get no Value read and members do. */
     void skipsStructureValuesOnSlowServer();
@@ -1582,6 +1617,18 @@ void CloneTraversalTest::probesOneStructureValuePerType()
     QCOMPARE(probes, 1);
     QVERIFY(skipped >= 1);
     QCOMPARE(result.completion.structureProbes, 1);
+}
+
+void CloneTraversalTest::deferredElementsDoNotLeakProbes()
+{
+    CloneOptions options;
+    options.leafProbeCount = 2;
+    const Result result = run(m_server.nodeId("Leaks"), options);
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.undecidedBrowses, 0);
+    for (const CloneNode &node : result.nodes)
+        QVERIFY2(node.browseOutcome != BrowseOutcome::Pending, qPrintable(node.nodeId));
+    QVERIFY(result.completion.leafVariablesNotBrowsed > 0);
 }
 
 void CloneTraversalTest::cleanupTestCase()

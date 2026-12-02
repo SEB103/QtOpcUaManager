@@ -170,6 +170,8 @@ QString CloneAttributes::applyResult(CloneNode &node, QOpcUa::NodeAttribute attr
 
 /*!
     \brief Returns the outcome of \a attribute of \a node, or nullptr when it was not requested.
+    \param node Captured node.
+    \param attribute Requested attribute.
 */
 const AttributeOutcome *CloneAttributes::outcome(const CloneNode &node,
                                                  QOpcUa::NodeAttribute attribute)
@@ -183,6 +185,8 @@ const AttributeOutcome *CloneAttributes::outcome(const CloneNode &node,
 
 /*!
     \brief Returns whether \a attribute of \a node was answered with a Good status.
+    \param node Captured node.
+    \param attribute Requested attribute.
 */
 bool CloneAttributes::answeredGood(const CloneNode &node, QOpcUa::NodeAttribute attribute)
 {
@@ -192,6 +196,7 @@ bool CloneAttributes::answeredGood(const CloneNode &node, QOpcUa::NodeAttribute 
 
 /*!
     \brief Returns the name of \a attribute used in error texts and snapshots.
+    \param attribute Node attribute, e.g. QOpcUa::NodeAttribute::ValueRank.
 */
 QString CloneAttributes::attributeName(QOpcUa::NodeAttribute attribute)
 {

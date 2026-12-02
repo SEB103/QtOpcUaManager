@@ -29,13 +29,29 @@
         \c generator say when and by which application it was written.
     \li \c server holds the endpoint, security and BuildInfo of the source server.
     \li \c namespaces lists the NamespaceArray with each index.
-    \li \c scope, \c limits and \c completion describe what was browsed, with
-        which limits, and whether the result is complete, with the reasons.
+    \li \c scope, \c limits and \c completion describe what was browsed
+        (\c scope.strategy: \c strict or \c fast), with which limits and
+        traversal profile, and whether the result is complete:
+        \c completion.complete and \c completion.reasons follow the single
+        completeness rule (see assessCompleteness()); Bad or Uncertain answers
+        of the server are counted in \c completion.serverFindings instead.
+    \li \c knownLimitations names what the capture cannot see, such as a failed
+        Browse of a single node, which Qt OPC UA reports as a node without
+        children.
     \li \c dataTypes lists every DataType used by a variable with its name,
-        built-in base type, supertype chain and how it was resolved.
+        built-in base type, supertype chain and how it was resolved; a
+        structure type read as a probe carries \c valueProbe (status, variant
+        type, encoding type id, body size, but never the body).
     \li \c nodes lists the nodes sorted by browse path.
     \li \c diagnostics lists the nodes whose attributes or browse failed.
     \endlist
+
+    Since format version 2, a node carries \c browse when it was not browsed
+    (state \c failed with its status, or \c notBrowsed with the reason),
+    \c capture when it was built from a template element, and \c attributes
+    listing every requested attribute that was not answered Good. A browsed
+    node whose attributes were all answered Good has none of them, and a
+    variable's \c valueRank is written only when it was answered Good.
 
     A variable's \c value object states its read outcome explicitly: a value
     with \c status, \c variantType, \c data and timestamps; only a \c status

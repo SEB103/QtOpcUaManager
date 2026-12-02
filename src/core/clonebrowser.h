@@ -176,7 +176,6 @@ struct CloneNode
 Q_DECLARE_METATYPE(CloneNode)
 Q_DECLARE_METATYPE(QList<CloneNode>)
 
-/** Limits of one clone traversal. */
 /** How thoroughly a traversal explores the address space. */
 enum class TraversalProfile {
     /** Fast, for Server Studio clones: leaf probes and template-built arrays allowed. */
@@ -188,6 +187,7 @@ enum class TraversalProfile {
     Strict
 };
 
+/** Limits of one clone traversal. */
 struct CloneOptions
 {
     /** How thoroughly the address space is explored; Strict overrides the heuristic options. */
@@ -451,6 +451,7 @@ private:
         QStringList checkIds;    //!< Built variables whose DataType is read to confirm them.
         QSet<QString> keySet;    //!< All lists, used to claim the shared result signal.
         qint64 startedMs = 0;    //!< Traversal time when the request was sent.
+        bool probe = false;      //!< Whether this is the single Value read of a structure probe.
     };
 
     /** Probe of whether scalar variables of one TypeDefinition have children. */
@@ -489,7 +490,7 @@ private:
     void releaseProbe(const QString &nodeId);
     void setBrowseOutcome(const QString &nodeId, BrowseOutcome outcome);
     void startRead(const QStringList &metadataIds, const QStringList &valueIds,
-                   const QStringList &checkIds);
+                   const QStringList &checkIds, bool probe = false);
     void routeVariable(const QString &nodeId);
     void settleVariable(CloneNode &node, const ResolvedDataType &type);
     bool isScalarLeaf(const CloneNode &node, const ResolvedDataType &type) const;
@@ -535,6 +536,7 @@ private:
     QSet<QOpcUaNode *> m_browsing;            //!< Browse requests in flight.
     QStringList m_readQueue;                  //!< Variables waiting for the metadata read.
     QStringList m_valueQueue;                 //!< Variables waiting for the Value read.
+    QStringList m_probeQueue;                 //!< Structure probes waiting for their own Value read.
     QStringList m_checkQueue;                 //!< Built variables waiting for the DataType check.
     QHash<QString, ResolvedDataType> m_typeCache;    //!< Resolved DataTypes by normalized id.
     QHash<QString, QStringList> m_waitingForType;    //!< Variables waiting for a type lookup.

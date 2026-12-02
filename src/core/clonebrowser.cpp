@@ -328,6 +328,7 @@ CloneBrowser::~CloneBrowser()
 
 /*!
     \brief Returns whether a Browse that failed with \a status is retried once.
+    \param status Service-level status of the failed Browse.
 
     Transient: BadTimeout, BadRequestTimeout, BadTooManyOperations,
     BadResourceUnavailable and BadCommunicationError. A second failure of the
@@ -491,6 +492,12 @@ void CloneBrowser::pump()
         return batch;
     };
     while (m_reading.size() < m_options.maxConcurrentReads) {
+        // A structure probe gets a request of its own: a large structure value
+        // must neither fail a batch of other reads nor shrink the batch sizes.
+        if (!m_probeQueue.isEmpty()) {
+            startRead({}, {m_probeQueue.takeFirst()}, {}, true);
+            continue;
+        }
         QStringList metadata;
         QStringList values;
         QStringList checks;
@@ -587,7 +594,6 @@ void CloneBrowser::handleBrowse(const BrowseItem &item, QOpcUaNode *node,
             return;
         }
         markBrowseError(item.nodeId, quint32(status), QOpcUa::statusToString(status));
-        releaseProbe(item.nodeId);
         pump();
         return;
     }
@@ -697,6 +703,8 @@ void CloneBrowser::markBrowseError(const QString &nodeId, quint32 status, const 
 {
     ++m_completion.failedBrowses;
     setBrowseOutcome(nodeId, BrowseOutcome::Failed);
+    // Covers Browses that could not even be started, too.
+    releaseProbe(nodeId);
     if (nodeId == m_rootNodeId) {
         m_rootBrowseFailed = true;
         return;
@@ -739,12 +747,17 @@ void CloneBrowser::releaseProbe(const QString &nodeId)
     m_probeNodes.erase(it);
     LeafProbe &probe = m_leafProbes[typeDefinition];
     --probe.issued;
-    if (probe.hasChildren || probe.waiting.isEmpty())
+    if (probe.hasChildren)
         return;
-    const QString next = probe.waiting.takeFirst();
-    ++probe.issued;
-    m_probeNodes.insert(next, typeDefinition);
-    browseVariable(next);
+    while (!probe.waiting.isEmpty()) {
+        const QString next = probe.waiting.takeFirst();
+        if (m_deferredElements.contains(next) || !m_pendingBrowseDepth.contains(next))
+            continue;
+        ++probe.issued;
+        m_probeNodes.insert(next, typeDefinition);
+        browseVariable(next);
+        return;
+    }
 }
 
 /*!
@@ -758,7 +771,7 @@ void CloneBrowser::releaseProbe(const QString &nodeId)
  * variable is in exactly one of the value and check queues.
  */
 void CloneBrowser::startRead(const QStringList &metadataIds, const QStringList &valueIds,
-                             const QStringList &checkIds)
+                             const QStringList &checkIds, bool probe)
 {
     QList<QOpcUaReadItem> items;
     items.reserve(metadataIds.size() * kMetadataAttributes.size() + valueIds.size()
@@ -781,7 +794,7 @@ void CloneBrowser::startRead(const QStringList &metadataIds, const QStringList &
     QSet<QString> keySet(metadataIds.cbegin(), metadataIds.cend());
     keySet.unite(QSet<QString>(valueIds.cbegin(), valueIds.cend()));
     keySet.unite(QSet<QString>(checkIds.cbegin(), checkIds.cend()));
-    m_reading.append({metadataIds, valueIds, checkIds, keySet, m_elapsed.elapsed()});
+    m_reading.append({metadataIds, valueIds, checkIds, keySet, m_elapsed.elapsed(), probe});
     ++m_completion.readRequests;
     if (!m_client->readNodeAttributes(items)) {
         m_reading.removeLast();
@@ -889,6 +902,21 @@ void CloneBrowser::handleReadResults(const QList<QOpcUaReadResult> &results,
         const ReadBatch batch = m_reading.takeFirst();
         ++m_readWindow.count;
         m_readWindow.totalMs += m_elapsed.elapsed() - batch.startedMs;
+        // The server's refusal of a probe (e.g. BadResponseTooLarge) is its answer
+        // about that structure: a finding, never split or retried.
+        if (batch.probe) {
+            for (const QString &nodeId : batch.valueIds) {
+                const auto it = m_index.constFind(nodeId);
+                if (it == m_index.constEnd())
+                    continue;
+                const QString error = CloneAttributes::applyResult(
+                    m_nodes[it.value()], QOpcUa::NodeAttribute::Value, quint32(serviceResult), {},
+                    {}, {});
+                logReadFailure(nodeId, error);
+            }
+            pump();
+            return;
+        }
         const qsizetype size =
             batch.metadataIds.size() + batch.valueIds.size() + batch.checkIds.size();
         // A too large request or response is split like too many operations.
@@ -1062,7 +1090,7 @@ void CloneBrowser::settleVariable(CloneNode &node, const ResolvedDataType &type)
             m_probedStructureTypes.insert(typeId);
             node.structureProbe = true;
             ++m_completion.structureProbes;
-            m_valueQueue.append(node.nodeId);
+            m_probeQueue.append(node.nodeId);
         } else {
             node.valueSkipped = true;
         }
@@ -1077,6 +1105,12 @@ void CloneBrowser::settleVariable(CloneNode &node, const ResolvedDataType &type)
 
     if (!m_pendingBrowseDepth.contains(node.nodeId))
         return;
+    // An array element built from its template is decided by the template,
+    // not by the leaf probes; as a probe it would never be answered.
+    if (m_deferredElements.contains(node.nodeId)) {
+        m_pendingBrowseDepth.remove(node.nodeId);
+        return;
+    }
     LeafProbe &probe = m_leafProbes[node.typeDefinitionId];
     if (probe.hasChildren) {
         browseVariable(node.nodeId);
@@ -1614,7 +1648,7 @@ CloneProgress CloneBrowser::progressSnapshot() const
     snapshot.browseQueued = int(m_browseQueue.size());
     snapshot.browsing = int(m_browsing.size());
     snapshot.metadataQueued = int(m_readQueue.size());
-    snapshot.valuesQueued = int(m_valueQueue.size() + m_checkQueue.size());
+    snapshot.valuesQueued = int(m_valueQueue.size() + m_checkQueue.size() + m_probeQueue.size());
     for (const QStringList &nodeIds : m_waitingForType)
         snapshot.waitingForType += int(nodeIds.size());
     for (const ReadBatch &batch : m_reading)
@@ -1683,6 +1717,7 @@ void CloneBrowser::finishIfIdle()
 {
     if (m_finished || !m_browseQueue.isEmpty() || !m_browsing.isEmpty()
         || !m_readQueue.isEmpty() || !m_valueQueue.isEmpty() || !m_checkQueue.isEmpty()
+        || !m_probeQueue.isEmpty()
         || !m_reading.isEmpty()
         || !m_waitingForType.isEmpty() || m_typeLookup)
         return;
