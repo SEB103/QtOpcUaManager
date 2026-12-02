@@ -6,11 +6,15 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 
+#include <QOpcUaExtensionObject>
+
 #include <QtOpcUa/qopcuatype.h>
 
 #include <algorithm>
 #include <numeric>
 
+#include "cloneattributes.h"
+#include "snapshotcompleteness.h"
 #include "snapshotvaluecodec.h"
 
 /*!
@@ -183,6 +187,99 @@ QJsonObject valueObject(const CloneNode &node)
 
 /*!
  * \internal
+ * \brief Returns the name and numeric form of \a status as JSON members.
+ */
+void insertStatus(QJsonObject &object, quint32 status)
+{
+    object.insert(QStringLiteral("status"),
+                  QOpcUa::statusToString(QOpcUa::UaStatusCode(status)));
+    object.insert(QStringLiteral("statusCode"), double(status));
+}
+
+/*!
+ * \internal
+ * \brief Returns the \c browse member of \a node, or an empty object for a browsed node.
+ */
+QJsonObject browseObject(const CloneNode &node)
+{
+    const auto notBrowsed = [](const char *reason) {
+        return QJsonObject{{QStringLiteral("state"), QStringLiteral("notBrowsed")},
+                           {QStringLiteral("reason"), QLatin1String(reason)}};
+    };
+    switch (node.browseOutcome) {
+    case BrowseOutcome::Browsed:
+        return {};
+    case BrowseOutcome::Failed: {
+        QJsonObject failed{{QStringLiteral("state"), QStringLiteral("failed")}};
+        insertStatus(failed, node.browseStatus);
+        return failed;
+    }
+    case BrowseOutcome::LeafHeuristic:
+        return notBrowsed("leafHeuristic");
+    case BrowseOutcome::DepthLimit:
+        return notBrowsed("depthLimit");
+    case BrowseOutcome::Template: {
+        QJsonObject templated = notBrowsed("template");
+        if (!node.templateNodeId.isEmpty())
+            templated.insert(QStringLiteral("templateNodeId"), node.templateNodeId);
+        return templated;
+    }
+    case BrowseOutcome::Pending:
+        break;
+    }
+    return notBrowsed("undecided");
+}
+
+/*!
+ * \internal
+ * \brief Returns every requested attribute of \a node that was not answered Good.
+ */
+QJsonArray attributeOutcomes(const CloneNode &node)
+{
+    QJsonArray array;
+    for (const AttributeOutcome &outcome : node.attributeOutcomes) {
+        if (outcome.answered && !isBad(outcome.status) && (outcome.status & 0x40000000u) == 0)
+            continue;
+        QJsonObject entry{{QStringLiteral("attribute"),
+                           CloneAttributes::attributeName(outcome.attribute)},
+                          {QStringLiteral("answered"), outcome.answered}};
+        if (outcome.answered || outcome.status != 0)
+            insertStatus(entry, outcome.status);
+        array.append(entry);
+    }
+    return array;
+}
+
+/*!
+ * \internal
+ * \brief Returns the \c valueProbe member of the structure probe \a node.
+ *
+ * Facts only: status, variant type, and for an ExtensionObject its encoding
+ * type id and body size; never the body itself.
+ */
+QJsonObject valueProbeObject(const CloneNode &node)
+{
+    QJsonObject probe{{QStringLiteral("nodeId"), node.nodeId},
+                      {QStringLiteral("answered"), node.valueRead}};
+    if (!node.valueRead)
+        return probe;
+    insertStatus(probe, node.valueStatus);
+    if (isBad(node.valueStatus))
+        return probe;
+    probe.insert(QStringLiteral("variantType"), SnapshotValueCodec::variantTypeName(node.value));
+    QVariant first = node.value;
+    if (first.typeId() == QMetaType::QVariantList && !first.toList().isEmpty())
+        first = first.toList().first();
+    if (first.canConvert<QOpcUaExtensionObject>()) {
+        const auto object = first.value<QOpcUaExtensionObject>();
+        probe.insert(QStringLiteral("encodingTypeId"), object.encodingTypeId());
+        probe.insert(QStringLiteral("bodyBytes"), double(object.encodedBody().size()));
+    }
+    return probe;
+}
+
+/*!
+ * \internal
  * \brief Returns the JSON object of \a node at \a browsePath.
  * \param node Captured node.
  * \param browsePath Browse path of the node.
@@ -209,13 +306,27 @@ QJsonObject nodeObject(const CloneNode &node, const QString &browsePath, bool in
     if (!node.typeDefinitionId.isEmpty())
         object.insert(QStringLiteral("typeDefinition"), node.typeDefinitionId);
 
+    if (node.synthesized) {
+        object.insert(QStringLiteral("capture"),
+                      QJsonObject{{QStringLiteral("method"), QStringLiteral("template")},
+                                  {QStringLiteral("templateNodeId"), node.templateNodeId}});
+    }
+    const QJsonObject browse = browseObject(node);
+    if (!browse.isEmpty())
+        object.insert(QStringLiteral("browse"), browse);
+    const QJsonArray attributes = attributeOutcomes(node);
+    if (!attributes.isEmpty())
+        object.insert(QStringLiteral("attributes"), attributes);
+
     if (node.isVariable) {
         QJsonObject variable{
             {QStringLiteral("dataType"),
              QJsonObject{{QStringLiteral("nodeId"), node.dataTypeId},
                          {QStringLiteral("name"), node.resolvedDataType.typeName}}},
-            {QStringLiteral("valueRank"), node.valueRank},
         };
+        // A ValueRank without a Good answer is unknown, not Scalar.
+        if (CloneAttributes::answeredGood(node, QOpcUa::NodeAttribute::ValueRank))
+            variable.insert(QStringLiteral("valueRank"), node.valueRank);
         if (!node.arrayDimensions.isEmpty()) {
             QJsonArray dimensions;
             for (const quint32 dimension : node.arrayDimensions)
@@ -273,9 +384,12 @@ QStringList browsePaths(const QList<CloneNode> &nodes, const QString &rootBrowse
 QJsonArray dataTypesArray(const QList<CloneNode> &nodes, int &unresolved)
 {
     QHash<QString, ResolvedDataType> types;
+    QHash<QString, QJsonObject> probes;
     for (const CloneNode &node : nodes) {
         if (node.isVariable && !node.dataTypeId.isEmpty() && !types.contains(node.dataTypeId))
             types.insert(node.dataTypeId, node.resolvedDataType);
+        if (node.structureProbe && !node.dataTypeId.isEmpty())
+            probes.insert(node.dataTypeId, valueProbeObject(node));
     }
     QStringList ids = types.keys();
     std::sort(ids.begin(), ids.end());
@@ -293,6 +407,8 @@ QJsonArray dataTypesArray(const QList<CloneNode> &nodes, int &unresolved)
         };
         if (!type.reason.isEmpty())
             object.insert(QStringLiteral("reason"), type.reason);
+        if (probes.contains(id))
+            object.insert(QStringLiteral("valueProbe"), probes.value(id));
         if (isUnresolved(type))
             ++unresolved;
         array.append(object);
@@ -304,29 +420,32 @@ QJsonArray dataTypesArray(const QList<CloneNode> &nodes, int &unresolved)
  * \internal
  * \brief Returns the \c completion object of \a completion with \a unresolvedTypes.
  */
-QJsonObject completionObject(const CloneCompletion &completion, int unresolvedTypes)
+QJsonObject completionObject(const CloneCompletion &completion, int unresolvedTypes,
+                             const CompletenessReport &report)
 {
-    QJsonArray reasons;
-    if (completion.nodeLimitReached)
-        reasons.append(QStringLiteral("nodeLimit"));
-    if (completion.depthLimitedNodes > 0)
-        reasons.append(QStringLiteral("depthLimit"));
-    if (completion.state == CloneCompletion::State::TimedOut)
-        reasons.append(QStringLiteral("timeout"));
-    if (completion.state == CloneCompletion::State::Cancelled)
-        reasons.append(QStringLiteral("cancelled"));
-    if (completion.state == CloneCompletion::State::Failed)
-        reasons.append(QStringLiteral("failed"));
-    if (completion.failedReads > 0)
-        reasons.append(QStringLiteral("readErrors"));
-    if (completion.failedBrowses > 0)
-        reasons.append(QStringLiteral("browseErrors"));
-    if (unresolvedTypes > 0)
-        reasons.append(QStringLiteral("unresolvedTypes"));
+    QJsonObject byStatus;
+    for (auto it = report.findings.cbegin(); it != report.findings.cend(); ++it)
+        byStatus.insert(it.key(), it.value());
 
     return {
         {QStringLiteral("state"), stateName(completion.state)},
-        {QStringLiteral("reasons"), reasons},
+        {QStringLiteral("complete"), report.complete},
+        {QStringLiteral("reasons"), QJsonArray::fromStringList(report.reasons)},
+        {QStringLiteral("serverFindings"),
+         QJsonObject{{QStringLiteral("nodes"), report.findingNodes},
+                     {QStringLiteral("byStatus"), byStatus}}},
+        {QStringLiteral("undecidedBrowses"), completion.undecidedBrowses},
+        {QStringLiteral("typeLookupTimeouts"), completion.typeLookupTimeouts},
+        {QStringLiteral("structureProbes"), completion.structureProbes},
+        {QStringLiteral("leafVariablesNotBrowsed"), completion.leafVariablesNotBrowsed},
+        {QStringLiteral("limitedArrays"), completion.limitedArrays},
+        {QStringLiteral("arrayElementsSkipped"), completion.arrayElementsSkipped},
+        {QStringLiteral("expandedArrays"), completion.expandedArrays},
+        {QStringLiteral("synthesizedNodes"), completion.synthesizedNodes},
+        {QStringLiteral("templateMisses"), completion.templateMisses},
+        {QStringLiteral("templateMetadataNodes"), completion.templateMetadataNodes},
+        {QStringLiteral("browseRequests"), completion.browseRequests},
+        {QStringLiteral("readRequests"), completion.readRequests},
         {QStringLiteral("nodeCount"), completion.nodeCount},
         {QStringLiteral("pendingRequests"), completion.pendingRequests},
         {QStringLiteral("failedReads"), completion.failedReads},
@@ -360,6 +479,35 @@ QJsonObject serverObject(const ServerIdentity &server)
     if (server.buildDate.isValid())
         object.insert(QStringLiteral("buildDate"), isoUtc(server.buildDate));
     return object;
+}
+
+} // namespace
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Returns the name of the traversal \a profile written in \c limits.
+ */
+QString profileName(TraversalProfile profile)
+{
+    return profile == TraversalProfile::Strict ? QStringLiteral("Strict")
+                                               : QStringLiteral("Clone");
+}
+
+/*!
+ * \internal
+ * \brief Returns the known limitations of the capture, written into every snapshot.
+ *
+ * The Qt OPC UA open62541 backend reports the result of a single node's
+ * Browse that carries no references with the service status, so a node whose
+ * Browse the server refused is indistinguishable from a node without children.
+ */
+QJsonArray knownLimitations()
+{
+    return {QStringLiteral(
+        "Qt OPC UA reports a failed Browse of a single node as Good without references; "
+        "such a node appears browsed without children.")};
 }
 
 } // namespace
@@ -413,6 +561,13 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
     int unresolvedTypes = 0;
     const QJsonArray dataTypes = dataTypesArray(input.nodes, unresolvedTypes);
     const CloneOptions &limits = input.completion.options;
+    const CompletenessReport report = assessCompleteness(input.completion, input.nodes);
+    QJsonObject scope{{QStringLiteral("kind"), input.scope.kind},
+                      {QStringLiteral("rootNodeId"), input.scope.rootNodeId},
+                      {QStringLiteral("rootBrowsePath"), input.scope.rootBrowsePath},
+                      {QStringLiteral("includeValues"), input.scope.includeValues}};
+    if (!input.scope.strategy.isEmpty())
+        scope.insert(QStringLiteral("strategy"), input.scope.strategy);
 
     return {
         {QStringLiteral("format"), formatName()},
@@ -423,18 +578,23 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
                      {QStringLiteral("version"), input.applicationVersion}}},
         {QStringLiteral("server"), serverObject(input.completion.server)},
         {QStringLiteral("namespaces"), namespaces},
-        {QStringLiteral("scope"),
-         QJsonObject{{QStringLiteral("kind"), input.scope.kind},
-                     {QStringLiteral("rootNodeId"), input.scope.rootNodeId},
-                     {QStringLiteral("rootBrowsePath"), input.scope.rootBrowsePath},
-                     {QStringLiteral("includeValues"), input.scope.includeValues}}},
+        {QStringLiteral("scope"), scope},
         {QStringLiteral("limits"),
          QJsonObject{{QStringLiteral("maxNodes"), limits.maxNodes},
                      {QStringLiteral("maxDepth"), limits.maxDepth},
                      {QStringLiteral("overallTimeoutMs"), limits.overallTimeoutMs},
                      {QStringLiteral("idleTimeoutMs"), limits.idleTimeoutMs},
-                     {QStringLiteral("typeLookupTimeoutMs"), limits.typeLookupTimeoutMs}}},
-        {QStringLiteral("completion"), completionObject(input.completion, unresolvedTypes)},
+                     {QStringLiteral("typeLookupTimeoutMs"), limits.typeLookupTimeoutMs},
+                     {QStringLiteral("profile"), profileName(limits.profile)},
+                     {QStringLiteral("maxArrayElements"), limits.maxArrayElements},
+                     {QStringLiteral("browseScalarLeaves"), limits.browseScalarLeaves},
+                     {QStringLiteral("expandArraysByTemplate"), limits.expandArraysByTemplate},
+                     {QStringLiteral("leafProbeCount"), limits.leafProbeCount},
+                     {QStringLiteral("probeStructureValues"), limits.probeStructureValues},
+                     {QStringLiteral("maxConcurrentBrowses"), limits.maxConcurrentBrowses},
+                     {QStringLiteral("maxConcurrentReads"), limits.maxConcurrentReads}}},
+        {QStringLiteral("completion"), completionObject(input.completion, unresolvedTypes, report)},
+        {QStringLiteral("knownLimitations"), knownLimitations()},
         {QStringLiteral("dataTypes"), dataTypes},
         {QStringLiteral("nodes"), nodes},
         {QStringLiteral("diagnostics"), diagnostics},
@@ -485,7 +645,8 @@ QJsonObject AddressSpaceSnapshot::completionJson(const SnapshotInput &input)
 {
     int unresolvedTypes = 0;
     dataTypesArray(input.nodes, unresolvedTypes);
-    return completionObject(input.completion, unresolvedTypes);
+    return completionObject(input.completion, unresolvedTypes,
+                            assessCompleteness(input.completion, input.nodes));
 }
 
 /*!

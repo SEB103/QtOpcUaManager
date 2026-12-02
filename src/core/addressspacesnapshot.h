@@ -20,6 +20,8 @@ struct SnapshotScope
     QString rootBrowsePath;
     /** Whether variable values were read. */
     bool includeValues = true;
+    /** Traversal strategy of the snapshot: "strict", "fast", or empty when not set. */
+    QString strategy;
 };
 
 /** Everything one snapshot file is built from. */
@@ -53,7 +55,7 @@ struct SnapshotInput
 namespace AddressSpaceSnapshot {
 
 /** Version of the snapshot file format written by toJson(). */
-inline constexpr int kFormatVersion = 1;
+inline constexpr int kFormatVersion = 2;
 
 /** Returns the format identifier stored in every snapshot. */
 QString formatName();

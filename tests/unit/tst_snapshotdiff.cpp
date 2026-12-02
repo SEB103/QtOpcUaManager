@@ -37,6 +37,9 @@ private slots:
     /*! The document lists at most the requested entries and says it was truncated. */
     void jsonTruncatesEntries();
 
+    /*! Browse and attribute outcomes are compared only between two version 2 files. */
+    void diffComparesOutcomesOnlyWhenBothHaveThem();
+
 private:
     /*! Returns a snapshot with \a uris whose nodes are \a nodes. */
     static LoadedSnapshot snapshot(const QStringList &uris, const QList<QJsonObject> &nodes);
@@ -212,6 +215,29 @@ void SnapshotDiffTest::jsonTruncatesEntries()
     const QJsonObject full = snapshotDiffToJson(diff, 0);
     QCOMPARE(full.value(QStringLiteral("changed")).toArray().size(), 3);
     QVERIFY(!full.value(QStringLiteral("truncated")).toBool());
+}
+
+void SnapshotDiffTest::diffComparesOutcomesOnlyWhenBothHaveThem()
+{
+    const QStringList uris{QStringLiteral("http://opcfoundation.org/UA/"), QStringLiteral("urn:a")};
+    const QJsonObject good =
+        variable(QStringLiteral("ns=1;s=X"), QStringLiteral("X"), QStringLiteral("i=6"));
+    QJsonObject failed = good;
+    failed.insert(QStringLiteral("browse"),
+                  QJsonObject{{QStringLiteral("state"), QStringLiteral("failed")},
+                              {QStringLiteral("status"), QStringLiteral("BadTimeout")}});
+
+    LoadedSnapshot v2Good = snapshot(uris, {good});
+    v2Good.header.insert(QStringLiteral("formatVersion"), 2);
+    LoadedSnapshot v2Failed = snapshot(uris, {failed});
+    v2Failed.header.insert(QStringLiteral("formatVersion"), 2);
+    const SnapshotDiffResult both = diffSnapshots(v2Good, v2Failed);
+    QCOMPARE(both.changed.size(), 1);
+    QCOMPARE(both.changed.first().fields.first().field, QStringLiteral("browse"));
+
+    LoadedSnapshot v1Good = snapshot(uris, {good});
+    v1Good.header.insert(QStringLiteral("formatVersion"), 1);
+    QVERIFY(diffSnapshots(v1Good, v2Failed).changed.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(SnapshotDiffTest)

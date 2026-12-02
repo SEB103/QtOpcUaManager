@@ -132,9 +132,18 @@ QHash<QString, qsizetype> indexByKey(const QList<QJsonObject> &nodes, const QStr
  * \brief Returns the members of \a left and \a right that differ.
  */
 QList<SnapshotFieldDiff> differences(const QJsonObject &left, const QStringList &leftUris,
-                                     const QJsonObject &right, const QStringList &rightUris)
+                                     const QJsonObject &right, const QStringList &rightUris,
+                                     bool compareOutcomes)
 {
     QList<SnapshotFieldDiff> result;
+    // Outcome members exist from format version 2 on; a missing member there means Good.
+    if (compareOutcomes) {
+        for (const char *name : {"browse", "attributes"}) {
+            const QString field = QLatin1String(name);
+            if (left.value(field) != right.value(field))
+                result.append({field, left.value(field), right.value(field)});
+        }
+    }
     for (const auto &[name, read] : comparedFields()) {
         const QJsonValue a = read(left, leftUris);
         const QJsonValue b = read(right, rightUris);
@@ -244,6 +253,10 @@ SnapshotDiffResult diffSnapshots(const AddressSpaceSnapshot::LoadedSnapshot &lef
     result.leftNodes = int(left.nodes.size());
     result.rightNodes = int(right.nodes.size());
     const QHash<QString, qsizetype> rightIndex = indexByKey(right.nodes, right.namespaceUris);
+    const auto version = [](const AddressSpaceSnapshot::LoadedSnapshot &snapshot) {
+        return snapshot.header.value(QStringLiteral("formatVersion")).toInt();
+    };
+    const bool compareOutcomes = version(left) >= 2 && version(right) >= 2;
     QSet<QString> matched;
 
     for (const QJsonObject &node : left.nodes) {
@@ -259,7 +272,8 @@ SnapshotDiffResult diffSnapshots(const AddressSpaceSnapshot::LoadedSnapshot &lef
         matched.insert(entry.key);
         const QJsonObject &rightNode = right.nodes.at(other.value());
         entry.rightNodeId = rightNode.value(QStringLiteral("nodeId")).toString();
-        entry.fields = differences(node, left.namespaceUris, rightNode, right.namespaceUris);
+        entry.fields = differences(node, left.namespaceUris, rightNode, right.namespaceUris,
+                                   compareOutcomes);
         if (!entry.fields.isEmpty())
             result.changed.append(entry);
     }

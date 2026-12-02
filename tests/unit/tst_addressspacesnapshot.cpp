@@ -79,6 +79,27 @@ private slots:
     /*! read() rejects a namespace list whose indices do not match their positions. */
     void readRejectsShuffledNamespaces();
 
+    /*! Version 2 writes completeness, findings, the traversal profile and the strategy. */
+    void writesVersion2Members();
+
+    /*! A ValueRank without a Good answer is not written; its outcome is listed instead. */
+    void omitsUnreadValueRank();
+
+    /*! A browsed node whose attributes were all answered Good carries no outcome members. */
+    void goodNodeHasNoOutcomeMembers();
+
+    /*! Failed and skipped Browses are written with their state and status or reason. */
+    void writesBrowseOutcome();
+
+    /*! Without values the structure probe records its facts but no value body. */
+    void writesProbeWithoutBodyWhenValuesOff();
+
+    /*! With values the probed structure's value is written too. */
+    void writesProbeValueWhenValuesOn();
+
+    /*! A version 1 file is still read. */
+    void readsVersion1File();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -114,6 +135,12 @@ CloneNode AddressSpaceSnapshotTest::variable(const QString &name, const QString 
     node.accessLevel = 3;
     node.userAccessLevel = 1;
     node.attributesRead = true;
+    node.browseOutcome = BrowseOutcome::Browsed;
+    for (const QOpcUa::NodeAttribute attribute :
+         {QOpcUa::NodeAttribute::DataType, QOpcUa::NodeAttribute::ValueRank,
+          QOpcUa::NodeAttribute::ArrayDimensions, QOpcUa::NodeAttribute::AccessLevel,
+          QOpcUa::NodeAttribute::UserAccessLevel})
+        node.attributeOutcomes.append({attribute, true, 0});
     return node;
 }
 
@@ -177,6 +204,8 @@ SnapshotInput AddressSpaceSnapshotTest::sampleInput()
     locked.valueRead = true;
     locked.valueStatus = quint32(QOpcUa::UaStatusCode::BadNotReadable);
     locked.attributeErrors = {QStringLiteral("Value: BadNotReadable")};
+    locked.attributeOutcomes.append(
+        {QOpcUa::NodeAttribute::Value, true, quint32(QOpcUa::UaStatusCode::BadNotReadable)});
     input.nodes.append(locked);
 
     CloneNode pending = variable(QStringLiteral("Pending"), plant.nodeId,
@@ -306,7 +335,7 @@ void AddressSpaceSnapshotTest::buildsDocument()
 
     QCOMPARE(document.value(QStringLiteral("format")).toString(),
              QStringLiteral("opcuamanager.addressspace-snapshot"));
-    QCOMPARE(document.value(QStringLiteral("formatVersion")).toInt(), 1);
+    QCOMPARE(document.value(QStringLiteral("formatVersion")).toInt(), 2);
     QCOMPARE(document.value(QStringLiteral("created")).toString(),
              QStringLiteral("2026-11-26T10:00:00.000Z"));
     QCOMPARE(document.value(QStringLiteral("generator")).toObject().value(QStringLiteral("version")),
@@ -326,9 +355,15 @@ void AddressSpaceSnapshotTest::buildsDocument()
 
     const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
     QCOMPARE(completion.value(QStringLiteral("state")).toString(), QStringLiteral("Truncated"));
+    // Gaps of the traversal are reasons; Bad answers and unresolved types are findings.
     const QJsonArray reasons = completion.value(QStringLiteral("reasons")).toArray();
-    for (const char *reason : {"nodeLimit", "readErrors", "browseErrors", "unresolvedTypes"})
+    for (const char *reason : {"nodeLimit", "browseErrors"})
         QVERIFY2(reasons.contains(QLatin1String(reason)), reason);
+    QVERIFY(!reasons.contains(QLatin1String("readErrors")));
+    QVERIFY(!completion.value(QStringLiteral("complete")).toBool());
+    const QJsonObject findings = completion.value(QStringLiteral("serverFindings")).toObject();
+    QCOMPARE(findings.value(QStringLiteral("byStatus")).toObject()
+                 .value(QStringLiteral("Value: BadNotReadable")).toInt(), 1);
     QCOMPARE(completion.value(QStringLiteral("unresolvedTypes")).toInt(), 1);
 
     // DataTypes: every used type once, sorted by id, with base and supertypes.
@@ -565,6 +600,205 @@ void AddressSpaceSnapshotTest::readRejectsShuffledNamespaces()
     const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
     QVERIFY(!result.ok);
     QVERIFY(result.errorString.contains(QStringLiteral("namespace")));
+}
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Returns a snapshot input with only \a nodes below /Objects.
+ */
+SnapshotInput inputWith(const QList<CloneNode> &nodes, bool includeValues = true)
+{
+    SnapshotInput input;
+    input.scope.kind = QStringLiteral("Objects");
+    input.scope.rootNodeId = QStringLiteral("ns=0;i=85");
+    input.scope.rootBrowsePath = QStringLiteral("/Objects");
+    input.scope.includeValues = includeValues;
+    input.scope.strategy = QStringLiteral("strict");
+    input.namespaceUris = {QStringLiteral("http://opcfoundation.org/UA/"),
+                           QStringLiteral("urn:test:server")};
+    input.nodes = nodes;
+    input.completion.state = CloneCompletion::State::Complete;
+    input.completion.nodeCount = int(nodes.size());
+    input.completion.options.profile = TraversalProfile::Strict;
+    return input;
+}
+
+/*!
+ * \internal
+ * \brief Returns the structure probe node of ST_Button with an ExtensionObject value.
+ */
+CloneNode probeNode()
+{
+    CloneNode node;
+    node.nodeId = QStringLiteral("ns=1;s=Button");
+    node.browseName = QStringLiteral("Button");
+    node.nodeClass = 2;
+    node.isVariable = true;
+    node.browseOutcome = BrowseOutcome::Browsed;
+    node.dataTypeId = QStringLiteral("ns=1;i=6000");
+    node.resolvedDataType.typeId = node.dataTypeId;
+    node.resolvedDataType.typeName = QStringLiteral("ST_Button");
+    node.resolvedDataType.builtInBase = QStringLiteral("Structure");
+    node.resolvedDataType.resolution = ResolvedDataType::Resolution::Hierarchy;
+    node.structureProbe = true;
+    node.valueRead = true;
+    node.valueStatus = 0;
+    QOpcUaExtensionObject body;
+    body.setEncodingTypeId(QStringLiteral("ns=1;i=7001"));
+    body.setEncoding(QOpcUaExtensionObject::Encoding::ByteString);
+    body.setEncodedBody(QByteArray("\x01\x02\x03\x04", 4));
+    node.value = QVariant::fromValue(body);
+    for (const QOpcUa::NodeAttribute attribute :
+         {QOpcUa::NodeAttribute::DataType, QOpcUa::NodeAttribute::ValueRank,
+          QOpcUa::NodeAttribute::Value})
+        node.attributeOutcomes.append({attribute, true, 0});
+    return node;
+}
+
+/*!
+ * \internal
+ * \brief Returns the entry of DataType \a typeId in \a document.
+ */
+QJsonObject dataTypeEntry(const QJsonObject &document, const QString &typeId)
+{
+    for (const QJsonValue &type : document.value(QStringLiteral("dataTypes")).toArray()) {
+        if (type.toObject().value(QStringLiteral("nodeId")).toString() == typeId)
+            return type.toObject();
+    }
+    return {};
+}
+
+} // namespace
+
+void AddressSpaceSnapshotTest::writesVersion2Members()
+{
+    const QJsonObject document = AddressSpaceSnapshot::toJson(inputWith({probeNode()}));
+    QCOMPARE(document.value(QStringLiteral("formatVersion")).toInt(), 2);
+    QCOMPARE(document.value(QStringLiteral("scope")).toObject().value(QStringLiteral("strategy")),
+             QJsonValue(QStringLiteral("strict")));
+    QCOMPARE(document.value(QStringLiteral("limits")).toObject().value(QStringLiteral("profile")),
+             QJsonValue(QStringLiteral("Strict")));
+    const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
+    QVERIFY(completion.value(QStringLiteral("complete")).toBool());
+    QVERIFY(completion.value(QStringLiteral("reasons")).toArray().isEmpty());
+    QVERIFY(completion.value(QStringLiteral("serverFindings")).isObject());
+    QCOMPARE(completion.value(QStringLiteral("structureProbes")).toInt(), 0);
+    QVERIFY(!document.value(QStringLiteral("knownLimitations")).toArray().isEmpty());
+}
+
+void AddressSpaceSnapshotTest::omitsUnreadValueRank()
+{
+    CloneNode node = variable(QStringLiteral("Rank"), QString(), QStringLiteral("ns=0;i=6"),
+                              QStringLiteral("Int32"), QStringLiteral("Int32"),
+                              Resolution::BuiltIn);
+    for (AttributeOutcome &outcome : node.attributeOutcomes) {
+        if (outcome.attribute == QOpcUa::NodeAttribute::ValueRank)
+            outcome.status = quint32(QOpcUa::UaStatusCode::BadAttributeIdInvalid);
+    }
+    const QJsonObject written = findNode(
+        AddressSpaceSnapshot::toJson(inputWith({node})).value(QStringLiteral("nodes")).toArray(),
+        node.nodeId);
+    QVERIFY(!written.value(QStringLiteral("variable")).toObject().contains(QStringLiteral("valueRank")));
+    const QJsonArray attributes = written.value(QStringLiteral("attributes")).toArray();
+    QCOMPARE(attributes.size(), 1);
+    const QJsonObject outcome = attributes.first().toObject();
+    QCOMPARE(outcome.value(QStringLiteral("attribute")).toString(), QStringLiteral("ValueRank"));
+    QVERIFY(outcome.value(QStringLiteral("answered")).toBool());
+    QCOMPARE(outcome.value(QStringLiteral("status")).toString(),
+             QStringLiteral("BadAttributeIdInvalid"));
+    QCOMPARE(outcome.value(QStringLiteral("statusCode")).toDouble(),
+             double(quint32(QOpcUa::UaStatusCode::BadAttributeIdInvalid)));
+}
+
+void AddressSpaceSnapshotTest::goodNodeHasNoOutcomeMembers()
+{
+    const CloneNode node = variable(QStringLiteral("Good"), QString(), QStringLiteral("ns=0;i=6"),
+                                    QStringLiteral("Int32"), QStringLiteral("Int32"),
+                                    Resolution::BuiltIn);
+    const QJsonObject written = findNode(
+        AddressSpaceSnapshot::toJson(inputWith({node})).value(QStringLiteral("nodes")).toArray(),
+        node.nodeId);
+    QVERIFY(!written.isEmpty());
+    QVERIFY(!written.contains(QStringLiteral("attributes")));
+    QVERIFY(!written.contains(QStringLiteral("browse")));
+    QVERIFY(!written.contains(QStringLiteral("capture")));
+    QCOMPARE(written.value(QStringLiteral("variable")).toObject().value(QStringLiteral("valueRank")),
+             QJsonValue(-1));
+}
+
+void AddressSpaceSnapshotTest::writesBrowseOutcome()
+{
+    CloneNode failed = variable(QStringLiteral("Failed"), QString(), QStringLiteral("ns=0;i=6"),
+                                QStringLiteral("Int32"), QStringLiteral("Int32"),
+                                Resolution::BuiltIn);
+    failed.browseOutcome = BrowseOutcome::Failed;
+    failed.browseStatus = quint32(QOpcUa::UaStatusCode::BadTimeout);
+    CloneNode leaf = variable(QStringLiteral("Leaf"), QString(), QStringLiteral("ns=0;i=6"),
+                              QStringLiteral("Int32"), QStringLiteral("Int32"), Resolution::BuiltIn);
+    leaf.browseOutcome = BrowseOutcome::LeafHeuristic;
+    CloneNode copy = variable(QStringLiteral("Copy"), QString(), QStringLiteral("ns=0;i=6"),
+                              QStringLiteral("Int32"), QStringLiteral("Int32"), Resolution::BuiltIn);
+    copy.synthesized = true;
+    copy.browseOutcome = BrowseOutcome::Template;
+    copy.templateNodeId = QStringLiteral("ns=2;s=Original");
+
+    const QJsonArray nodes = AddressSpaceSnapshot::toJson(inputWith({failed, leaf, copy}))
+                                 .value(QStringLiteral("nodes"))
+                                 .toArray();
+    const QJsonObject failedBrowse =
+        findNode(nodes, failed.nodeId).value(QStringLiteral("browse")).toObject();
+    QCOMPARE(failedBrowse.value(QStringLiteral("state")).toString(), QStringLiteral("failed"));
+    QCOMPARE(failedBrowse.value(QStringLiteral("status")).toString(), QStringLiteral("BadTimeout"));
+    const QJsonObject leafBrowse =
+        findNode(nodes, leaf.nodeId).value(QStringLiteral("browse")).toObject();
+    QCOMPARE(leafBrowse.value(QStringLiteral("state")).toString(), QStringLiteral("notBrowsed"));
+    QCOMPARE(leafBrowse.value(QStringLiteral("reason")).toString(), QStringLiteral("leafHeuristic"));
+    const QJsonObject capture = findNode(nodes, copy.nodeId).value(QStringLiteral("capture")).toObject();
+    QCOMPARE(capture.value(QStringLiteral("method")).toString(), QStringLiteral("template"));
+    QCOMPARE(capture.value(QStringLiteral("templateNodeId")).toString(),
+             QStringLiteral("ns=2;s=Original"));
+}
+
+void AddressSpaceSnapshotTest::writesProbeWithoutBodyWhenValuesOff()
+{
+    const QJsonObject document =
+        AddressSpaceSnapshot::toJson(inputWith({probeNode()}, /*includeValues=*/false));
+    const QJsonObject probe =
+        dataTypeEntry(document, QStringLiteral("ns=1;i=6000")).value(QStringLiteral("valueProbe")).toObject();
+    QCOMPARE(probe.value(QStringLiteral("nodeId")).toString(), QStringLiteral("ns=1;s=Button"));
+    QVERIFY(probe.value(QStringLiteral("answered")).toBool());
+    QCOMPARE(probe.value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+    QCOMPARE(probe.value(QStringLiteral("variantType")).toString(), QStringLiteral("ExtensionObject"));
+    QCOMPARE(probe.value(QStringLiteral("encodingTypeId")).toString(), QStringLiteral("ns=1;i=7001"));
+    QCOMPARE(probe.value(QStringLiteral("bodyBytes")).toInt(), 4);
+    const QJsonObject node =
+        findNode(document.value(QStringLiteral("nodes")).toArray(), QStringLiteral("ns=1;s=Button"));
+    QVERIFY(!node.value(QStringLiteral("variable")).toObject().contains(QStringLiteral("value")));
+}
+
+void AddressSpaceSnapshotTest::writesProbeValueWhenValuesOn()
+{
+    const QJsonObject document = AddressSpaceSnapshot::toJson(inputWith({probeNode()}, true));
+    const QJsonObject node =
+        findNode(document.value(QStringLiteral("nodes")).toArray(), QStringLiteral("ns=1;s=Button"));
+    const QJsonObject value =
+        node.value(QStringLiteral("variable")).toObject().value(QStringLiteral("value")).toObject();
+    QCOMPARE(value.value(QStringLiteral("variantType")).toString(), QStringLiteral("ExtensionObject"));
+    QVERIFY(value.contains(QStringLiteral("data")));
+}
+
+void AddressSpaceSnapshotTest::readsVersion1File()
+{
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("v1.uasnapshot.json"));
+    QJsonObject document = AddressSpaceSnapshot::toJson(sampleInput());
+    document.insert(QStringLiteral("formatVersion"), 1);
+    QVERIFY(writeJson(path, document));
+    const AddressSpaceSnapshot::ReadResult result = AddressSpaceSnapshot::read(path);
+    QVERIFY2(result.ok, qPrintable(result.errorString));
+    QCOMPARE(result.snapshot.nodes.size(), sampleInput().nodes.size());
 }
 
 QTEST_GUILESS_MAIN(AddressSpaceSnapshotTest)
