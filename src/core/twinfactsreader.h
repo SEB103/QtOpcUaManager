@@ -59,6 +59,7 @@ private:
     void startLimitsRead();
     void browseParentOf(const QString &nodeId);
     void readRootTypeDefinition();
+    void dropAncestors(const QString &reason);
     void finishAncestors();
     void settle();
 

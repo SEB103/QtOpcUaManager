@@ -1,5 +1,6 @@
 #include "twinfactsreader.h"
 
+#include <QLoggingCategory>
 #include <QOpcUaBrowseRequest>
 #include <QOpcUaClient>
 #include <QOpcUaLocalizedText>
@@ -13,6 +14,8 @@
 #include <QtOpcUa/qopcuatype.h>
 
 #include <algorithm>
+
+Q_LOGGING_CATEGORY(lcTwinFacts, "opcua.clone.facts", QtInfoMsg)
 
 /*!
     \class TwinFactsReader
@@ -117,7 +120,7 @@ void TwinFactsReader::start()
     QTimer::singleShot(kTimeoutMs, this, [this]() {
         // An unfinished search gives no ancestors rather than a broken chain.
         if (m_ancestorsPending)
-            m_ancestors.clear();
+            dropAncestors(QStringLiteral("timed out after %1 step(s)").arg(m_steps));
         m_limitsPending = false;
         m_ancestorsPending = false;
         settle();
@@ -227,20 +230,22 @@ void TwinFactsReader::browseParentOf(const QString &nodeId)
 {
     QOpcUaNode *node = ++m_steps <= kMaxSteps ? m_client->node(nodeId) : nullptr;
     if (!node) {
-        m_ancestors.clear();
-        finishAncestors();
+        dropAncestors(m_steps > kMaxSteps
+                          ? QStringLiteral("Objects not reached in %1 steps").arg(kMaxSteps)
+                          : QStringLiteral("no protocol node for %1").arg(nodeId));
         return;
     }
     node->setParent(this);
     connect(node, &QOpcUaNode::browseFinished, this,
-            [this, node](const QList<QOpcUaReferenceDescription> &references,
-                         QOpcUa::UaStatusCode status) {
+            [this, node, nodeId](const QList<QOpcUaReferenceDescription> &references,
+                                 QOpcUa::UaStatusCode status) {
                 node->deleteLater();
                 if (!m_ancestorsPending)
                     return;
                 if (status != QOpcUa::UaStatusCode::Good || references.isEmpty()) {
-                    m_ancestors.clear();
-                    finishAncestors();
+                    dropAncestors(QStringLiteral("inverse Browse of %1: %2, %3 reference(s)")
+                                      .arg(nodeId, QOpcUa::statusToString(status))
+                                      .arg(references.size()));
                     return;
                 }
                 const QOpcUaReferenceDescription &reference = references.first();
@@ -268,9 +273,24 @@ void TwinFactsReader::browseParentOf(const QString &nodeId)
     request.setNodeClassMask(QOpcUa::NodeClass::Object | QOpcUa::NodeClass::Variable);
     if (!node->browse(request)) {
         node->deleteLater();
-        m_ancestors.clear();
-        finishAncestors();
+        dropAncestors(QStringLiteral("inverse Browse of %1 could not be started").arg(nodeId));
     }
+}
+
+/*!
+ * \internal
+ * \brief Ends the ancestor search without ancestors and logs why.
+ * \param reason What stopped the search.
+ *
+ * A partial chain would place the root wrongly, so none is kept.
+ */
+void TwinFactsReader::dropAncestors(const QString &reason)
+{
+    if (!m_ancestorsPending)
+        return;
+    qCWarning(lcTwinFacts).noquote() << "no ancestors captured for" << m_rootNodeId << "-" << reason;
+    m_ancestors.clear();
+    finishAncestors();
 }
 
 /*!
