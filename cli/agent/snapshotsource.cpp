@@ -10,6 +10,54 @@
 
 namespace Agent {
 
+namespace {
+
+/*!
+ * \internal
+ * \brief Adds the scope root to \a model when the snapshot did not capture it.
+ * \param model A loaded snapshot.
+ *
+ * A snapshot of the Objects scope records the nodes below the Objects folder
+ * but not the folder itself, and its top-level nodes may carry no parent.
+ * Every query starts at the root, so the root is taken from the recorded
+ * ancestors or, when they lack it, added as an Object named by the last
+ * segment of the root's browse path; parentless nodes become its children.
+ */
+void addMissingRoot(Twin::TwinModel *model)
+{
+    if (model->rootNodeId.isEmpty() || model->indexOf(model->rootNodeId) >= 0)
+        return;
+    Twin::TwinNode root;
+    bool found = false;
+    for (const Twin::TwinNode &ancestor : std::as_const(model->ancestors)) {
+        if (ancestor.nodeId == model->rootNodeId) {
+            root = ancestor;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        root.nodeId = model->rootNodeId;
+        const QString name = model->rootBrowsePath.section(QLatin1Char('/'), -1, -1, QString::SectionSkipEmpty);
+        root.browseName = name.isEmpty() ? model->rootNodeId : name;
+        root.displayName = root.browseName;
+        root.nodeClass = 1; // Object
+    }
+    // The root is browsed by definition: its captured children are all it has.
+    root.parentNodeId.clear();
+    root.browseComplete = true;
+    // Top-level nodes of such a snapshot may carry no parent; they are the root's children.
+    for (Twin::TwinNode &node : model->nodes) {
+        if (node.parentNodeId.isEmpty())
+            node.parentNodeId = root.nodeId;
+    }
+    Twin::TwinModel piece;
+    piece.nodes.append(root);
+    mergeModel(model, piece);
+}
+
+} // namespace
+
 /*!
     \class Agent::SnapshotSource
     \inmodule OpcUaManager
@@ -47,8 +95,10 @@ void SnapshotSource::open(const QString &path, const QString &name,
     QThread *worker = QThread::create([path, loaded]() {
         QElapsedTimer timer;
         timer.start();
-        if (Twin::loadModel(path, &loaded->model, &loaded->error))
+        if (Twin::loadModel(path, &loaded->model, &loaded->error)) {
+            addMissingRoot(&loaded->model);
             loaded->layouts = Twin::deriveLayouts(loaded->model);
+        }
         loaded->elapsedMs = timer.elapsed();
     });
     // The receiver lives on the calling thread, so the result arrives there.

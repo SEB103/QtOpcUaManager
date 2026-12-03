@@ -28,6 +28,9 @@ using namespace ServerProject;
 
 namespace {
 constexpr quint16 kPort = 48452;
+//! The fixture's variable and folder in the namespace-URI form (the runtime assigns the index).
+const QString kAnswer = QStringLiteral("nsu=urn:opcuamanager:clifixture;s=Demo.Answer");
+const QString kDemo = QStringLiteral("nsu=urn:opcuamanager:clifixture;s=Demo");
 
 /*!
  * \internal
@@ -107,6 +110,21 @@ private slots:
 
     /*! twin refuses a snapshot it cannot read. */
     void twinRejectsMissingSnapshot();
+
+    /*! find over a live endpoint prints the matching node and exits 0. */
+    void findPrintsMatch();
+    /*! read prints the current value. */
+    void readPrintsValue();
+    /*! describe prints the node with its access levels. */
+    void describePrintsAccess();
+    /*! find works on a snapshot file without a server. */
+    void findOnSnapshotFile();
+    /*! export writes a snapshot of the subtree to --output. */
+    void exportWritesFile();
+    /*! The password of a one-shot command never appears in its output. */
+    void oneShotPasswordNotInOutput();
+    /*! The endpoints result keeps its members. */
+    void existingCommandsUnchanged();
 
     /*! Stops the runtime. */
     void cleanupTestCase();
@@ -492,6 +510,88 @@ void CliTest::twinRejectsMissingSnapshot()
     QVERIFY2(result.result.value(QStringLiteral("error")).toString()
                  .contains(QStringLiteral("missing.uasnapshot.json")),
              result.out.constData());
+}
+
+void CliTest::findPrintsMatch()
+{
+    const CliRun result = run({QStringLiteral("find"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--pattern"), QStringLiteral("Answer")});
+    QVERIFY2(result.exitCode == 0, result.err.right(2000).constData());
+    QCOMPARE(result.result.value(QStringLiteral("apiVersion")).toInt(), 1);
+    QCOMPARE(result.result.value(QStringLiteral("command")).toString(), QStringLiteral("find"));
+    const QJsonArray matches = result.result.value(QStringLiteral("matches")).toArray();
+    QCOMPARE(matches.size(), 1);
+    QVERIFY(matches.first().toObject().value(QStringLiteral("nodeId")).toString().endsWith(
+        QLatin1String(";s=Demo.Answer")));
+}
+
+void CliTest::readPrintsValue()
+{
+    const CliRun result = run({QStringLiteral("read"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--node"), kAnswer});
+    QVERIFY2(result.exitCode == 0, result.err.right(2000).constData());
+    const QJsonObject entry = result.result.value(QStringLiteral("values")).toArray().first().toObject();
+    QCOMPARE(entry.value(QStringLiteral("value")).toObject().value(QStringLiteral("data")).toInt(), 42);
+    QCOMPARE(entry.value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+}
+
+void CliTest::describePrintsAccess()
+{
+    const CliRun result = run({QStringLiteral("describe"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--node"), kAnswer});
+    QVERIFY2(result.exitCode == 0, result.err.right(2000).constData());
+    QVERIFY(result.result.value(QStringLiteral("nodeId")).toString().endsWith(QLatin1String(";s=Demo.Answer")));
+    QVERIFY2(result.result.value(QStringLiteral("access")).toObject()
+                 .value(QStringLiteral("words")).toArray().contains(QStringLiteral("read")),
+             result.out.constData());
+}
+
+void CliTest::findOnSnapshotFile()
+{
+    const CliRun result = run({QStringLiteral("find"), QStringLiteral("--snapshot"), m_reference,
+                               QStringLiteral("--pattern"), QStringLiteral("Answer")});
+    QVERIFY2(result.exitCode == 0, result.err.right(2000).constData());
+    QVERIFY2(result.result.value(QStringLiteral("matches")).toArray().first().toObject()
+                 .value(QStringLiteral("nodeId")).toString().endsWith(QLatin1String(";s=Demo.Answer")),
+             result.out.constData());
+}
+
+void CliTest::exportWritesFile()
+{
+    const QString output = m_dir.filePath(QStringLiteral("export.uasnapshot.json"));
+    const CliRun result = run({QStringLiteral("export"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--root"), kDemo,
+                               QStringLiteral("--output"), output, QStringLiteral("--values")});
+    QVERIFY2(result.exitCode == 0, (result.out + result.err.right(2000)).constData());
+    QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(result.result.value(QStringLiteral("path")).toString())),
+             QDir::cleanPath(output));
+    QFile file(output);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains("Demo.Answer"));
+}
+
+void CliTest::oneShotPasswordNotInOutput()
+{
+    const QByteArray password("Pw-6b1d0a-never-shown");
+    const CliRun result = run({QStringLiteral("read"), QStringLiteral("--endpoint"), endpoint(),
+                               QStringLiteral("--node"), kAnswer,
+                               QStringLiteral("--user"), QStringLiteral("operator"),
+                               QStringLiteral("--password-stdin")},
+                              password + "\n");
+    QVERIFY(result.exitCode >= 0);
+    QVERIFY(!result.out.isEmpty());
+    QVERIFY(!result.out.contains(password));
+    QVERIFY(!result.err.contains(password));
+}
+
+void CliTest::existingCommandsUnchanged()
+{
+    const CliRun result = run({QStringLiteral("endpoints"), QStringLiteral("--endpoint"), endpoint()});
+    QVERIFY2(result.exitCode == 0, result.err.right(2000).constData());
+    QStringList keys = result.result.keys();
+    keys.sort();
+    QCOMPARE(keys, (QStringList{QStringLiteral("apiVersion"), QStringLiteral("command"),
+                                QStringLiteral("endpoints"), QStringLiteral("outcome")}));
 }
 
 void CliTest::fastSnapshotRuns()

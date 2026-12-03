@@ -34,6 +34,13 @@ struct ServerProfile
     QString root;
     /** Overrides of default limits, by limit name. */
     QJsonObject limits;
+    /**
+     * Password held in memory by the one-shot CLI (read from stdin); takes
+     * precedence over \c passwordEnv. Never read from or written to the profiles file.
+     */
+    QString password;
+    /** Whether advertised endpoint URLs are rewritten to the discovery host; not in the profiles file. */
+    bool rewriteEndpointUrl = true;
 };
 
 /** The contents of servers.json. */

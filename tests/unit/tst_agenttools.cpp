@@ -109,6 +109,8 @@ private slots:
 
     /*! snapshot_open loads a file; find returns the node with the snapshot's coverage. */
     void snapshotOpenThenFind();
+    /*! A snapshot whose scope root was not captured (Objects scope) is still searchable from the root. */
+    void snapshotWithoutRootNodeIsSearchable();
     /*! With one open source the source argument may be omitted. */
     void sourceOptionalWithOneSource();
     /*! With two open sources the source argument is required. */
@@ -246,6 +248,37 @@ void AgentToolsTest::snapshotOpenThenFind()
     const QJsonObject coverage = found.value(QStringLiteral("coverage")).toObject();
     QVERIFY(coverage.value(QStringLiteral("complete")).toBool());
     QCOMPARE(coverage.value(QStringLiteral("searchedNodes")).toInt(), 5);
+}
+
+void AgentToolsTest::snapshotWithoutRootNodeIsSearchable()
+{
+    QJsonObject document = smallDocument();
+    QJsonArray nodes = document.value(QStringLiteral("nodes")).toArray();
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        if (nodes.at(i).toObject().value(QStringLiteral("nodeId")).toString() == kV) {
+            nodes.removeAt(i);
+            break;
+        }
+    }
+    // Like an Objects-scope snapshot: a top-level node may carry no parent at all.
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        QJsonObject node = nodes.at(i).toObject();
+        if (node.value(QStringLiteral("nodeId")).toString() == kCount) {
+            node.remove(QStringLiteral("parentNodeId"));
+            nodes.replace(i, node);
+        }
+    }
+    document.insert(QStringLiteral("nodes"), nodes);
+    const QString path = m_dir.filePath(QStringLiteral("rootless.uasnapshot.json"));
+    QVERIFY(writeDocument(path, document));
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), path}});
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    QCOMPARE(found.value(QStringLiteral("matches")).toArray().size(), 1);
+    QCOMPARE(found.value(QStringLiteral("matches")).toArray().first().toObject()
+                 .value(QStringLiteral("nodeId")).toString(),
+             kCount);
+    const QJsonObject browsed = ok(QStringLiteral("browse"));
+    QCOMPARE(browsed.value(QStringLiteral("children")).toArray().size(), 2);
 }
 
 void AgentToolsTest::sourceOptionalWithOneSource()

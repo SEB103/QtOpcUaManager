@@ -62,6 +62,8 @@ private slots:
     void toConnectionFailsWithoutVariable();
     /*! The JSON of a profile carries no secret. */
     void profileJsonHasNoSecrets();
+    /*! A password held in memory (one-shot CLI) is used instead of the environment and never printed. */
+    void toConnectionUsesInMemoryPassword();
 };
 
 void ServerProfilesTest::parsesValidFile()
@@ -227,6 +229,24 @@ void ServerProfilesTest::profileJsonHasNoSecrets()
     QCOMPARE(json.value(QStringLiteral("auth")).toString(), QStringLiteral("username"));
     const QByteArray text = QJsonDocument(json).toJson();
     QVERIFY(!text.contains("s3cret"));
+}
+
+void ServerProfilesTest::toConnectionUsesInMemoryPassword()
+{
+    ServerProfile profile;
+    profile.name = QStringLiteral("cli");
+    profile.endpoint = QStringLiteral("opc.tcp://127.0.0.1:4840");
+    profile.auth = QStringLiteral("username");
+    profile.user = QStringLiteral("operator");
+    profile.password = QStringLiteral("in-memory-secret");
+    profile.rewriteEndpointUrl = false;
+    RunnerConnection connection;
+    QString error;
+    QVERIFY2(toConnection(profile, &connection, &error), qPrintable(error));
+    QCOMPARE(connection.userName, QStringLiteral("operator"));
+    QCOMPARE(connection.password, QStringLiteral("in-memory-secret"));
+    QVERIFY(!connection.rewriteEndpointUrl);
+    QVERIFY(!QJsonDocument(profileJson(profile)).toJson().contains("in-memory-secret"));
 }
 
 QTEST_GUILESS_MAIN(ServerProfilesTest)

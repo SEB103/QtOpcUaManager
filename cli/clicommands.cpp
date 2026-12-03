@@ -6,14 +6,17 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutex>
 #include <QSaveFile>
 #include <QTextStream>
 
+#include <atomic>
 #include <cstdio>
 #include <functional>
+#include <memory>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -674,6 +677,347 @@ int runMcp(const QStringList &arguments)
 
 /*!
  * \internal
+ * \brief The options that choose the source of a one-shot agent command.
+ *
+ * Exactly one source: a server by its connection options (\c --endpoint),
+ * a server profile (\c --server), or a snapshot file (\c --snapshot).
+ */
+struct SourceOptions
+{
+    ConnectionOptions connection; //!< Connection options of an ad-hoc server.
+    QCommandLineOption server{QStringLiteral("server"),
+                              QStringLiteral("Server profile from the profiles file (instead of --endpoint)."),
+                              QStringLiteral("name")};
+    QCommandLineOption config{QStringLiteral("config"),
+                              QStringLiteral("Server profiles file for --server "
+                                             "(default: servers.json in the configuration directory)."),
+                              QStringLiteral("file")};
+    QCommandLineOption snapshot{QStringLiteral("snapshot"),
+                                QStringLiteral("Answer from this snapshot file instead of a server."),
+                                QStringLiteral("file")};
+
+    /*!
+     * \internal
+     * \brief Adds the options to \a parser.
+     * \param parser The command's parser.
+     */
+    void addTo(QCommandLineParser &parser) const
+    {
+        connection.addTo(parser);
+        parser.addOptions({server, config, snapshot});
+    }
+};
+
+/*!
+ * \internal
+ * \brief One tool call of a one-shot command.
+ */
+struct ToolCall
+{
+    QString tool;         //!< Tool name, as in the MCP server.
+    QJsonObject arguments; //!< Tool arguments without \c source.
+};
+
+/*!
+ * \internal
+ * \brief Runs \a calls through the agent tools on the source chosen in \a parser and prints the last result.
+ * \param command Name of the subcommand.
+ * \param parser The parsed command line.
+ * \param options The source options of the command.
+ * \param calls Tool calls in order; the result of the last one is printed.
+ * \param writeDirs Directories the command may write to besides the data directory.
+ * \return The exit code: 0 complete, 1 incomplete coverage, 2 error, 3 cancelled.
+ *
+ * The command uses the same tools as the MCP server, so its stdout is the
+ * tool's structured result (with \c apiVersion, \c command and \c outcome
+ * added). An ad-hoc server from the connection options becomes an in-memory
+ * profile; its password, read from stdin, stays in memory and never appears
+ * in a result or a log line. A live session is closed before the result is
+ * printed. The outcome is Incomplete when the result reports incomplete
+ * coverage (find, index) or an incomplete export.
+ */
+int runAgentCommand(const QString &command, const QCommandLineParser &parser, const SourceOptions &options,
+                    const QList<ToolCall> &calls, const QStringList &writeDirs = {})
+{
+    if (const QString error = openLog(parser, options.connection.log); !error.isEmpty())
+        return fail(command, error);
+    const int sources = int(parser.isSet(options.snapshot)) + int(parser.isSet(options.server))
+                        + int(parser.isSet(options.connection.endpoint));
+    if (sources != 1)
+        return fail(command, QStringLiteral("choose exactly one source: --endpoint, --server or --snapshot"));
+    AppPaths::instance().initialize();
+
+    Agent::ProfileSet profiles;
+    QString source;
+    ToolCall open;
+    const bool live = !parser.isSet(options.snapshot);
+    if (parser.isSet(options.snapshot)) {
+        source = QStringLiteral("snapshot");
+        open = {QStringLiteral("snapshot_open"),
+                {{QStringLiteral("path"), QFileInfo(parser.value(options.snapshot)).absoluteFilePath()},
+                 {QStringLiteral("name"), source}}};
+    } else if (parser.isSet(options.server)) {
+        const QString path = parser.isSet(options.config) ? parser.value(options.config)
+                                                          : Agent::defaultProfilesPath();
+        if (QString error; !Agent::loadProfiles(path, &profiles, &error))
+            return fail(command, error);
+        source = parser.value(options.server);
+        open = {QStringLiteral("connect"), {{QStringLiteral("server"), source}}};
+    } else {
+        RunnerConnection connection;
+        if (const QString error = readConnection(parser, options.connection, connection); !error.isEmpty())
+            return fail(command, error);
+        Agent::ServerProfile profile;
+        profile.name = QStringLiteral("cli");
+        profile.endpoint = connection.endpointUrl;
+        profile.securityMode = connection.securityMode;
+        profile.securityPolicy = connection.securityPolicy;
+        profile.rewriteEndpointUrl = connection.rewriteEndpointUrl;
+        profile.limits.insert(QStringLiteral("connectTimeoutMs"), connection.connectTimeoutMs);
+        if (!connection.userName.isEmpty()) {
+            profile.auth = QStringLiteral("username");
+            profile.user = connection.userName;
+            profile.password = connection.password;
+        }
+        profiles.profiles.append(profile);
+        source = profile.name;
+        open = {QStringLiteral("connect"), {{QStringLiteral("server"), source}}};
+    }
+    profiles.writeDirs += writeDirs;
+
+    Agent::AgentTools tools(profiles);
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    QEventLoop loop;
+    bool cancelled = false;
+    CancelRegistry::setTarget(&tools, [cancel, &cancelled, &loop]() {
+        cancel->store(true);
+        cancelled = true;
+        loop.quit();
+    });
+    QJsonObject result;
+    QString error;
+    QString detail;
+    const auto call = [&](const ToolCall &toolCall, bool withSource) {
+        QJsonObject arguments = toolCall.arguments;
+        if (withSource)
+            arguments.insert(QStringLiteral("source"), source);
+        bool answered = false;
+        tools.call(toolCall.tool, arguments, cancel,
+                   [](double done, double total, const QString &message) {
+                       qInfo().noquote() << QStringLiteral("progress: %1 of %2 %3").arg(done).arg(total).arg(message);
+                   },
+                   [&](const QJsonObject &reply, const QString &replyError, const QString &replyDetail) {
+                       answered = true;
+                       result = reply;
+                       error = replyError;
+                       detail = replyDetail;
+                       loop.quit();
+                   });
+        if (!answered && !cancelled)
+            loop.exec();
+        return answered && error.isEmpty();
+    };
+    bool ok = call(open, false);
+    for (const ToolCall &toolCall : calls) {
+        if (!ok || cancelled)
+            break;
+        ok = call(toolCall, true);
+    }
+    CancelRegistry::clearTarget();
+    const QJsonObject printed = result;
+    const QString printedError = error;
+    const QString printedDetail = detail;
+    if (live && !cancelled) {
+        // Close the session cleanly; its answer does not change the result.
+        call({QStringLiteral("disconnect"), {}}, true);
+    }
+
+    if (cancelled) {
+        printResult(command, QStringLiteral("Cancelled"), {});
+        return Cli::ExitCancelled;
+    }
+    if (!printedError.isEmpty()) {
+        qWarning().noquote() << "error:" << printedError << printedDetail;
+        printResult(command, QStringLiteral("Error"),
+                    {{QStringLiteral("error"), printedError}, {QStringLiteral("detail"), printedDetail}});
+        return Cli::ExitError;
+    }
+    const QJsonValue coverage = printed.value(QStringLiteral("coverage"));
+    const bool incomplete =
+        (coverage.isObject() && !coverage.toObject().value(QStringLiteral("complete")).toBool(true))
+        || !printed.value(QStringLiteral("complete")).toBool(true);
+    printResult(command, incomplete ? QStringLiteral("Incomplete") : QStringLiteral("Complete"), printed);
+    return incomplete ? Cli::ExitIncomplete : Cli::ExitOk;
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c find subcommand with \a arguments.
+ * \param arguments Program name and the options of the command.
+ */
+int runFind(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("find");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Finds nodes whose name or path matches a glob pattern."));
+    const SourceOptions options;
+    options.addTo(parser);
+    const QCommandLineOption pattern(QStringLiteral("pattern"),
+                                     QStringLiteral("Glob on BrowseName or path ('*', '?'); default *."),
+                                     QStringLiteral("glob"), QStringLiteral("*"));
+    const QCommandLineOption root(QStringLiteral("root"), QStringLiteral("Search below this node or /path."),
+                                  QStringLiteral("ref"));
+    const QCommandLineOption writable(QStringLiteral("writable"),
+                                      QStringLiteral("Only variables the session may write."));
+    const QCommandLineOption limit(QStringLiteral("limit"), QStringLiteral("Most matches (default 200)."),
+                                   QStringLiteral("n"), QStringLiteral("200"));
+    const QCommandLineOption budget(QStringLiteral("budget"),
+                                    QStringLiteral("Most nodes browsed on a live server (default 20000)."),
+                                    QStringLiteral("n"), QStringLiteral("20000"));
+    parser.addOptions({pattern, root, writable, limit, budget});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    int limitValue = 200;
+    int budgetValue = 20000;
+    if (!intValue(parser, limit, limitValue) || !intValue(parser, budget, budgetValue))
+        return fail(command, QStringLiteral("--limit and --budget must be non-negative integers"));
+    QJsonObject toolArguments{{QStringLiteral("pattern"), parser.value(pattern)},
+                              {QStringLiteral("limit"), limitValue},
+                              {QStringLiteral("budget"), budgetValue}};
+    if (parser.isSet(root))
+        toolArguments.insert(QStringLiteral("root"), parser.value(root));
+    if (parser.isSet(writable))
+        toolArguments.insert(QStringLiteral("writable"), true);
+    return runAgentCommand(command, parser, options, {{QStringLiteral("find"), toolArguments}});
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c describe subcommand with \a arguments.
+ * \param arguments Program name and the options of the command.
+ */
+int runDescribe(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("describe");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Describes one node: attributes, members and properties."));
+    const SourceOptions options;
+    options.addTo(parser);
+    const QCommandLineOption node(QStringLiteral("node"), QStringLiteral("NodeId, nsu= form or /path."),
+                                  QStringLiteral("ref"));
+    parser.addOption(node);
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (!parser.isSet(node))
+        return fail(command, QStringLiteral("--node is required"));
+    return runAgentCommand(command, parser, options,
+                           {{QStringLiteral("describe_node"), {{QStringLiteral("node"), parser.value(node)}}}});
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c describe-type subcommand with \a arguments.
+ * \param arguments Program name and the options of the command.
+ *
+ * \c --node names an instance that is described first, so the session
+ * learns the type's layout from it.
+ */
+int runDescribeType(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("describe-type");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Describes a DataType: fields, layout and instances."));
+    const SourceOptions options;
+    options.addTo(parser);
+    const QCommandLineOption type(QStringLiteral("type"), QStringLiteral("DataType NodeId or name."),
+                                  QStringLiteral("ref"));
+    const QCommandLineOption node(QStringLiteral("node"),
+                                  QStringLiteral("An instance to learn the type from first."),
+                                  QStringLiteral("ref"));
+    parser.addOptions({type, node});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (!parser.isSet(type))
+        return fail(command, QStringLiteral("--type is required"));
+    QList<ToolCall> calls;
+    if (parser.isSet(node))
+        calls.append({QStringLiteral("describe_node"), {{QStringLiteral("node"), parser.value(node)}}});
+    calls.append({QStringLiteral("describe_type"), {{QStringLiteral("type"), parser.value(type)}}});
+    return runAgentCommand(command, parser, options, calls);
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c read subcommand with \a arguments.
+ * \param arguments Program name and the options of the command.
+ */
+int runRead(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("read");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Reads current values; structures are decoded."));
+    const SourceOptions options;
+    options.addTo(parser);
+    const QCommandLineOption node(QStringLiteral("node"),
+                                  QStringLiteral("NodeId, nsu= form or /path; repeat for several nodes."),
+                                  QStringLiteral("ref"));
+    const QCommandLineOption raw(QStringLiteral("raw"), QStringLiteral("Do not decode structure values."));
+    parser.addOptions({node, raw});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (!parser.isSet(node))
+        return fail(command, QStringLiteral("--node is required"));
+    return runAgentCommand(command, parser, options,
+                           {{QStringLiteral("read"),
+                             {{QStringLiteral("nodes"), QJsonArray::fromStringList(parser.values(node))},
+                              {QStringLiteral("decode"), !parser.isSet(raw)}}}});
+}
+
+/*!
+ * \internal
+ * \brief Runs the \c export subcommand with \a arguments.
+ * \param arguments Program name and the options of the command.
+ *
+ * Unlike the MCP tool, the output file is the user's own choice: its
+ * directory is allowed for this run. An existing file needs \c --force.
+ */
+int runExport(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("export");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Writes a snapshot of a subtree of a live server."));
+    const SourceOptions options;
+    options.addTo(parser);
+    const QCommandLineOption root(QStringLiteral("root"), QStringLiteral("Subtree NodeId or /path; default the root."),
+                                  QStringLiteral("ref"));
+    const QCommandLineOption output(QStringLiteral("output"), QStringLiteral("Snapshot file to write."),
+                                    QStringLiteral("file"));
+    const QCommandLineOption values(QStringLiteral("values"), QStringLiteral("Capture variable values."));
+    const QCommandLineOption maxNodes(QStringLiteral("max-nodes"),
+                                      QStringLiteral("Most nodes captured (default 200000)."), QStringLiteral("n"),
+                                      QStringLiteral("200000"));
+    const QCommandLineOption force(QStringLiteral("force"), QStringLiteral("Replace an existing output file."));
+    parser.addOptions({root, output, values, maxNodes, force});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (!parser.isSet(output))
+        return fail(command, QStringLiteral("--output is required"));
+    int maxNodesValue = 200000;
+    if (!intValue(parser, maxNodes, maxNodesValue))
+        return fail(command, QStringLiteral("--max-nodes must be a non-negative integer"));
+    const QString path = QFileInfo(parser.value(output)).absoluteFilePath();
+    QJsonObject toolArguments{{QStringLiteral("path"), path},
+                              {QStringLiteral("values"), parser.isSet(values)},
+                              {QStringLiteral("maxNodes"), maxNodesValue},
+                              {QStringLiteral("overwrite"), parser.isSet(force)}};
+    if (parser.isSet(root))
+        toolArguments.insert(QStringLiteral("root"), parser.value(root));
+    return runAgentCommand(command, parser, options, {{QStringLiteral("export"), toolArguments}},
+                           {QFileInfo(path).absolutePath()});
+}
+
+/*!
+ * \internal
  * \brief Returns the usage text of the executable.
  */
 QByteArray usage()
@@ -689,6 +1033,11 @@ QByteArray usage()
         "  diff       Compare two snapshot files by namespace URI.\n"
         "  twin       Write a static twin project that serves a snapshot.\n"
         "  mcp        Run the read-only MCP server for AI agents over stdio.\n"
+        "  find       Find nodes by name or path pattern (server, profile or snapshot).\n"
+        "  describe   Describe one node: attributes, members, properties.\n"
+        "  describe-type  Describe a DataType: fields, layout, instances.\n"
+        "  read       Read current values; structures are decoded.\n"
+        "  export     Write a snapshot of a live subtree.\n"
         "\n"
         "Run 'opcuamanager-cli <command> --help' for the options of a command.\n"
         "stdout carries one JSON result object; log lines go to stderr.\n");
@@ -742,6 +1091,16 @@ int Cli::run(const QStringList &arguments)
         return runTwin(subArguments);
     if (command == QLatin1String("mcp"))
         return runMcp(subArguments);
+    if (command == QLatin1String("find"))
+        return runFind(subArguments);
+    if (command == QLatin1String("describe"))
+        return runDescribe(subArguments);
+    if (command == QLatin1String("describe-type"))
+        return runDescribeType(subArguments);
+    if (command == QLatin1String("read"))
+        return runRead(subArguments);
+    if (command == QLatin1String("export"))
+        return runExport(subArguments);
     std::fwrite(usage().constData(), 1, size_t(usage().size()), stderr);
     return fail(command, QStringLiteral("unknown command '%1'").arg(command));
 }

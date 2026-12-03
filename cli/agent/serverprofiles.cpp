@@ -202,8 +202,9 @@ QJsonObject profileJson(const ServerProfile &profile)
     \param connection Receives the endpoint, security and credentials.
     \param error Receives the reason of a failure; it names the variable, never a value.
 
-    For username authentication the password is read from the environment
-    variable named by \c passwordEnv; an unset or empty variable is an error.
+    For username authentication the password is the one held in memory
+    (one-shot CLI), otherwise the value of the environment variable named by
+    \c passwordEnv; an unset or empty variable is an error.
 */
 bool toConnection(const ServerProfile &profile, RunnerConnection *connection, QString *error)
 {
@@ -211,8 +212,11 @@ bool toConnection(const ServerProfile &profile, RunnerConnection *connection, QS
     result.endpointUrl = profile.endpoint;
     result.securityMode = profile.securityMode;
     result.securityPolicy = profile.securityPolicy;
+    result.rewriteEndpointUrl = profile.rewriteEndpointUrl;
     if (profile.auth == QLatin1String("username")) {
-        const QString password = qEnvironmentVariable(qPrintable(profile.passwordEnv));
+        const QString password = !profile.password.isEmpty()
+                                     ? profile.password
+                                     : qEnvironmentVariable(qPrintable(profile.passwordEnv));
         if (password.isEmpty()) {
             *error = QStringLiteral("server \"%1\": environment variable %2 with the password "
                                     "is not set")
