@@ -4,10 +4,13 @@
 #include "core/opcuaservice.h"
 #include "core/snapshotcompleteness.h"
 #include "core/snapshotrequest.h"
+#include "core/snapshotvaluecodec.h"
+#include "typequeries.h"
 
 #include <QJsonArray>
 #include <QLoggingCategory>
 #include <QOpcUaClient>
+#include <QOpcUaExtensionObject>
 #include <QOpcUaReadItem>
 #include <QOpcUaReadResult>
 #include <QPointer>
@@ -90,6 +93,36 @@ constexpr int kLevelNodes = 200000;
  * \brief Interval of the check for a cancelled call while a traversal runs.
  */
 constexpr int kCancelPollMs = 100;
+
+/*!
+ * \internal
+ * \brief Nodes per Read request when the server publishes no MaxNodesPerRead.
+ */
+constexpr int kReadBatch = 100;
+
+/*!
+ * \internal
+ * \brief NodeClass value of variables.
+ */
+constexpr int kVariableClass = 2;
+
+/*!
+ * \internal
+ * \brief NodeId of the HasProperty reference type.
+ */
+const QString kHasProperty = QStringLiteral("ns=0;i=46");
+
+/*!
+ * \internal
+ * \brief Returns \a timestamp as ISO-8601 UTC with milliseconds, or null when it is not set.
+ * \param timestamp A timestamp of a read result.
+ */
+QJsonValue timestampJson(const QDateTime &timestamp)
+{
+    if (!timestamp.isValid())
+        return QJsonValue::Null;
+    return timestamp.toUTC().toString(Qt::ISODateWithMs);
+}
 
 /*!
  * \internal
@@ -724,11 +757,13 @@ void LiveSource::serverInfo(CancelToken cancel, Reply reply)
     \param progress Receives the captured node count; may be empty.
     \param done Receives the outcome; not called when the call was cancelled
            or the session was lost.
+    \param values Whether variable values are read too.
 
     The traversal is the snapshot's Strict traversal without values: the
     same attributes, DataType facts and completeness rule as a snapshot.
 */
-void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done)
+void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done,
+                          bool values)
 {
     if (jobCancelled()) {
         dropCancelledJob();
@@ -737,12 +772,13 @@ void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progr
     if (!m_service || m_state != State::Connected)
         return;
     SnapshotRequest request =
-        makeSnapshotRequest(SnapshotScopeKind::Node, root, false, maxNodes, 0, SnapshotStrategy::Strict);
+        makeSnapshotRequest(SnapshotScopeKind::Node, root, values, maxNodes, 0, SnapshotStrategy::Strict);
     request.options.maxDepth = maxDepth;
     m_traversalDone = std::move(done);
     m_traversalProgress = std::move(progress);
     m_traversalMaxNodes = maxNodes;
     m_traversalRoot = root;
+    m_traversalValues = values;
     m_cancelSent = false;
     m_traversalClock.start();
     m_cancelPoll.start();
@@ -784,15 +820,17 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
         input.created = QDateTime::currentDateTimeUtc();
         input.scope.kind = QStringLiteral("Node");
         input.scope.rootNodeId = m_traversalRoot;
-        input.scope.includeValues = false;
+        input.scope.includeValues = m_traversalValues;
         input.scope.strategy = QStringLiteral("strict");
         input.nodes = nodes;
         input.namespaceUris = namespaceUris;
         input.completion = completion;
         Twin::TwinModel piece;
         QString error;
-        if (Twin::parseModel(AddressSpaceSnapshot::toJson(input), &piece, &error))
+        if (Twin::parseModel(AddressSpaceSnapshot::toJson(input), &piece, &error)) {
             mergeModel(&m_cache, piece);
+            m_layoutsDirty = true;
+        }
         else
             qCWarning(lcAgent).noquote() << "traversal of" << m_traversalRoot << "not merged:" << error;
         ++m_traversals;
@@ -1199,47 +1237,345 @@ void LiveSource::index(const QString &rootRef, int maxNodes, CancelToken cancel,
 }
 
 /*!
-    \brief Not available yet.
-    \param ref Unused.
-    \param cancel Unused.
-    \param reply Receives the refusal.
+    \brief Returns the structure layouts derived from the cache, recomputed after a merge.
+*/
+const QHash<QString, Twin::Layout> &LiveSource::layouts() const
+{
+    if (m_layoutsDirty) {
+        m_layouts = Twin::deriveLayouts(m_cache);
+        m_layoutsDirty = false;
+    }
+    return m_layouts;
+}
+
+/*!
+    \brief Answers everything the session knows about \a ref.
+    \param ref Node reference.
+    \param cancel Cancellation of the call.
+    \param reply Receives the description.
+
+    A node that is not cached, whose children are unknown, or a variable
+    without a value is browsed one level with values first.
 */
 void LiveSource::describeNode(const QString &ref, CancelToken cancel, Reply reply)
 {
-    Q_UNUSED(ref);
-    Q_UNUSED(cancel);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live describe arrives in Task 11"));
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, ref](Reply done) {
+        locate(ref, {}, [this, done](const QString &nodeId, const QString &error, const QString &detail) {
+            if (!error.isEmpty()) {
+                done({}, error, detail);
+                return;
+            }
+            const auto answer = [this, nodeId, done]() {
+                const qsizetype index = m_cache.indexOf(nodeId);
+                if (index < 0) {
+                    done({}, QStringLiteral("node not found"), QStringLiteral("the server has no node %1").arg(nodeId));
+                    return;
+                }
+                QJsonObject description = Agent::describeNode(m_cache, index);
+                description.insert(QStringLiteral("source"), name());
+                done(description, {}, {});
+            };
+            const qsizetype index = m_cache.indexOf(nodeId);
+            const bool known = index >= 0 && m_cache.nodes.at(index).browseComplete
+                               && (m_cache.nodes.at(index).nodeClass != kVariableClass
+                                   || m_cache.nodes.at(index).hasValue);
+            if (known) {
+                answer();
+                return;
+            }
+            traverse(nodeId, 1, kLevelNodes, {}, [answer, done](const TraversalResult &result) {
+                if (!result.ok) {
+                    done({}, QStringLiteral("node not found"), result.error);
+                    return;
+                }
+                answer();
+            }, true);
+        });
+    });
 }
 
 /*!
-    \brief Not available yet.
-    \param ref Unused.
-    \param cancel Unused.
-    \param reply Receives the refusal.
+    \brief Answers what the session knows about the type \a ref.
+    \param ref NodeId or name of the type.
+    \param cancel Cancellation of the call.
+    \param reply Receives the description.
+
+    Types are known from the nodes browsed so far. The layout of a structure
+    type is derived from the value of one instance: when no verified layout
+    is known yet, the first cached instance is browsed whole (nested
+    structures included) with values and the layout derived again.
 */
 void LiveSource::describeType(const QString &ref, CancelToken cancel, Reply reply)
 {
-    Q_UNUSED(ref);
-    Q_UNUSED(cancel);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live describe arrives in Task 11"));
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, ref](Reply done) {
+        QString error;
+        const QString typeId = resolveType(m_cache, ref, &error);
+        const QString noInstance = QStringLiteral("no instance of %1 seen yet; find one first").arg(ref);
+        if (typeId.isEmpty()) {
+            done({}, QStringLiteral("type not found"), QStringLiteral("%1; %2").arg(error, noInstance));
+            return;
+        }
+        const auto answer = [this, typeId, done]() {
+            QJsonObject description = Agent::describeType(m_cache, layouts(), typeId);
+            description.insert(QStringLiteral("source"), name());
+            done(description, {}, {});
+        };
+        const auto layout = layouts().constFind(typeId);
+        if (layout == layouts().constEnd() || layout->verified) {
+            answer();
+            return;
+        }
+        QString instance;
+        for (const Twin::TwinNode &node : std::as_const(m_cache.nodes)) {
+            if (node.nodeClass == kVariableClass && node.dataTypeId == typeId && node.valueRank < 1) {
+                instance = node.nodeId;
+                break;
+            }
+        }
+        if (instance.isEmpty()) {
+            done({}, QStringLiteral("type not found"), noInstance);
+            return;
+        }
+        traverse(instance, kFullDepth, kLevelNodes, {}, [answer](const TraversalResult &) { answer(); }, true);
+    });
 }
 
 /*!
-    \brief Not available yet.
-    \param refs Unused.
-    \param decode Unused.
-    \param cancel Unused.
-    \param reply Receives the refusal.
+    \brief State of one read call.
+*/
+struct LiveSource::ReadCall
+{
+    QStringList refs;                         //!< References in request order.
+    bool decode = true;                       //!< Whether structure values are decoded.
+    Reply done;                               //!< The call's reply.
+    quint64 serial = 0;                       //!< Serial of the call; stale callbacks are ignored.
+    QStringList nodeIds;                      //!< Resolved NodeId per reference; empty when not resolved.
+    QStringList errors;                       //!< Resolution or read error per reference.
+    QStringList details;                      //!< Detail of the error per reference.
+    QList<int> resolved;                      //!< Indexes of resolved references, in order.
+    QHash<int, QOpcUaReadResult> results;     //!< Read result per reference index.
+    bool learned = false;                     //!< Whether unknown layouts were learned already.
+};
+
+/*!
+    \brief Reads the current values of \a refs.
+    \param refs Node references (at most 100, checked by the tool).
+    \param decode Whether structure values are decoded.
+    \param cancel Cancellation of the call.
+    \param reply Receives one entry per reference.
+
+    The Value attribute is read with status, source and server timestamp, in
+    Read requests of at most the server's MaxNodesPerRead nodes (100 when the
+    server publishes no limit). A reference that does not resolve, or a node
+    the server does not know, is an entry with its error or status; the call
+    itself succeeds.
+
+    A structure value is decoded when a layout for its encoding is known.
+    With \a decode and no known layout, the structure variable is browsed
+    whole with values first so its layout can be derived; when that fails
+    too, the body stays raw and the members' values captured by that browse
+    are added.
 */
 void LiveSource::read(const QStringList &refs, bool decode, CancelToken cancel, Reply reply)
 {
-    Q_UNUSED(refs);
-    Q_UNUSED(decode);
-    Q_UNUSED(cancel);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live read arrives in Task 11"));
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, refs, decode](Reply done) {
+        auto call = std::make_shared<ReadCall>();
+        call->refs = refs;
+        call->decode = decode;
+        call->done = std::move(done);
+        call->serial = m_jobSerial;
+        call->nodeIds.resize(refs.size());
+        call->errors.resize(refs.size());
+        call->details.resize(refs.size());
+        resolveReads(call, 0);
+    });
+}
+
+/*!
+    \brief Resolves the references of \a call from \a next on, then reads them.
+    \param call The read call.
+    \param next Index of the next reference to resolve.
+*/
+void LiveSource::resolveReads(const std::shared_ptr<ReadCall> &call, int next)
+{
+    if (next >= call->refs.size()) {
+        readBatch(call, 0);
+        return;
+    }
+    locate(call->refs.at(next), {}, [this, call, next](const QString &nodeId, const QString &error,
+                                                      const QString &detail) {
+        if (error.isEmpty()) {
+            call->nodeIds[next] = nodeId;
+            call->resolved.append(next);
+        } else {
+            call->errors[next] = error;
+            call->details[next] = detail;
+        }
+        resolveReads(call, next + 1);
+    });
+}
+
+/*!
+    \brief Reads the resolved references of \a call from position \a start on.
+    \param call The read call.
+    \param start Position in \c resolved of the first node of this batch.
+*/
+void LiveSource::readBatch(const std::shared_ptr<ReadCall> &call, int start)
+{
+    if (!m_busy || call->serial != m_jobSerial || m_state != State::Connected)
+        return;
+    if (jobCancelled()) {
+        dropCancelledJob();
+        return;
+    }
+    if (start >= call->resolved.size()) {
+        finishRead(call);
+        return;
+    }
+    QOpcUaClient *client = m_service ? m_service->client() : nullptr;
+    if (!client)
+        return; // The session is going; dropSession() answers the call.
+    const qint64 limit = m_facts.value(QStringLiteral("operationLimits")).toObject()
+                             .value(QStringLiteral("MaxNodesPerRead")).toInteger(0);
+    const int batch = limit > 0 ? int(std::min<qint64>(limit, kReadBatch)) : kReadBatch;
+    const int end = int(std::min<qsizetype>(call->resolved.size(), start + batch));
+    QList<QOpcUaReadItem> items;
+    for (int position = start; position < end; ++position)
+        items.append(QOpcUaReadItem(call->nodeIds.at(call->resolved.at(position)), QOpcUa::NodeAttribute::Value));
+    readItems(client, this, items, [this, call, start, end](bool ok, const QList<QOpcUaReadResult> &results) {
+        for (int position = start; position < end; ++position) {
+            const int index = call->resolved.at(position);
+            if (ok) {
+                call->results.insert(index, results.at(position - start));
+            } else {
+                call->errors[index] = QStringLiteral("read failed");
+                call->details[index] = QStringLiteral("the server did not answer the Read request within %1 s")
+                                           .arg(kReadTimeoutMs / 1000);
+            }
+        }
+        readBatch(call, end);
+    });
+}
+
+/*!
+    \brief Returns the layout whose binary encoding is \a encodingId, or nullptr.
+    \param encodingId Encoding NodeId of an ExtensionObject.
+*/
+const Twin::Layout *LiveSource::layoutForEncoding(const QString &encodingId) const
+{
+    for (const Twin::Layout &layout : layouts()) {
+        if (layout.encodingId == encodingId)
+            return &layout;
+    }
+    return nullptr;
+}
+
+/*!
+    \brief Builds the answer of \a call, learning unknown structure layouts first.
+    \param call The read call.
+*/
+void LiveSource::finishRead(const std::shared_ptr<ReadCall> &call)
+{
+    QJsonArray values;
+    QHash<QString, QString> toLearn; // encoding -> an instance
+    for (int index = 0; index < call->refs.size(); ++index) {
+        const QString &ref = call->refs.at(index);
+        if (!call->errors.at(index).isEmpty()) {
+            QJsonObject entry{{QStringLiteral("ref"), ref},
+                              {QStringLiteral("error"), call->errors.at(index)},
+                              {QStringLiteral("detail"), call->details.at(index)}};
+            if (!call->nodeIds.at(index).isEmpty())
+                entry.insert(QStringLiteral("nodeId"), call->nodeIds.at(index));
+            values.append(entry);
+            continue;
+        }
+        const QString &nodeId = call->nodeIds.at(index);
+        const QOpcUaReadResult result = call->results.value(index);
+        const qsizetype cached = m_cache.indexOf(nodeId);
+        QJsonObject entry{{QStringLiteral("ref"), ref},
+                          {QStringLiteral("nodeId"), nodeId},
+                          {QStringLiteral("nsu"), nsuForm(m_cache, nodeId)},
+                          {QStringLiteral("status"), QOpcUa::statusToString(result.statusCode())},
+                          {QStringLiteral("sourceTimestamp"), timestampJson(result.sourceTimestamp())},
+                          {QStringLiteral("serverTimestamp"), timestampJson(result.serverTimestamp())}};
+        if (cached >= 0)
+            entry.insert(QStringLiteral("path"), pathOf(m_cache, cached));
+        const QVariant value = result.value();
+        if (!value.isValid()) {
+            entry.insert(QStringLiteral("value"), QJsonValue::Null);
+            values.append(entry);
+            continue;
+        }
+        entry.insert(QStringLiteral("value"),
+                     QJsonObject{{QStringLiteral("variantType"), SnapshotValueCodec::variantTypeName(value)},
+                                 {QStringLiteral("data"), SnapshotValueCodec::encode(value)}});
+        if (call->decode && value.metaType() == QMetaType::fromType<QOpcUaExtensionObject>()) {
+            const auto object = value.value<QOpcUaExtensionObject>();
+            const Twin::Layout *layout = layoutForEncoding(object.encodingTypeId());
+            if (layout && layout->encodable) {
+                bool decoded = false;
+                const QJsonObject fields =
+                    decodeStructure(m_cache, layouts(), layout->dataTypeId, object.encodedBody(), &decoded);
+                if (decoded) {
+                    entry.insert(QStringLiteral("decoded"), fields);
+                    entry.insert(QStringLiteral("layoutVerified"), layout->verified);
+                } else {
+                    entry.insert(QStringLiteral("decodeError"),
+                                 QStringLiteral("the body does not match the derived layout"));
+                }
+            } else if (!call->learned) {
+                if (!toLearn.contains(object.encodingTypeId()))
+                    toLearn.insert(object.encodingTypeId(), nodeId);
+            } else {
+                entry.insert(QStringLiteral("decodeError"),
+                             layout && !layout->reason.isEmpty()
+                                 ? layout->reason
+                                 : QStringLiteral("no layout for encoding %1").arg(object.encodingTypeId()));
+                QJsonObject members;
+                if (cached >= 0) {
+                    for (const qsizetype child : m_cache.childrenOf(nodeId)) {
+                        const Twin::TwinNode &member = m_cache.nodes.at(child);
+                        if (member.nodeClass == kVariableClass && member.hasValue
+                            && member.referenceTypeId != kHasProperty)
+                            members.insert(member.browseName,
+                                           QJsonObject{{QStringLiteral("variantType"), member.variantType},
+                                                       {QStringLiteral("data"), valueToJson(member.value)}});
+                    }
+                }
+                if (!members.isEmpty())
+                    entry.insert(QStringLiteral("members"), members);
+            }
+        }
+        values.append(entry);
+    }
+    if (!toLearn.isEmpty()) {
+        call->learned = true;
+        learnLayouts(call, toLearn.values());
+        return;
+    }
+    call->done({{QStringLiteral("source"), name()}, {QStringLiteral("values"), values}}, {}, {});
+}
+
+/*!
+    \brief Browses each of \a instances whole with values, then finishes \a call.
+    \param call The read call.
+    \param instances One structure variable per unknown encoding.
+*/
+void LiveSource::learnLayouts(const std::shared_ptr<ReadCall> &call, QStringList instances)
+{
+    if (instances.isEmpty()) {
+        finishRead(call);
+        return;
+    }
+    const QString instance = instances.takeFirst();
+    traverse(instance, kFullDepth, kLevelNodes, {},
+             [this, call, instances](const TraversalResult &) { learnLayouts(call, instances); }, true);
 }
 
 /*!

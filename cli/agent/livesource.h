@@ -10,6 +10,9 @@
 #include <QTimer>
 
 #include "core/clonebrowser.h"
+#include "serverproject/twinstructure.h"
+
+class QOpcUaReadResult;
 
 #include "agentsource.h"
 #include "serverprofiles.h"
@@ -99,8 +102,9 @@ private:
     bool jobCancelled() const;
     /** Drops the running call unanswered because it was cancelled. */
     void dropCancelledJob();
-    /** Browses below \a root down to \a maxDepth levels and at most \a maxNodes nodes into the cache. */
-    void traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done);
+    /** Browses below \a root down to \a maxDepth levels and at most \a maxNodes nodes into the cache, with \a values. */
+    void traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done,
+                  bool values = false);
     /** Merges a finished traversal into the cache and reports it. */
     void handleCloneReady(quint64 requestId, const QList<CloneNode> &nodes, const QStringList &namespaceUris,
                           const CloneCompletion &completion);
@@ -120,6 +124,21 @@ private:
                     const Reply &done) const;
     /** Answers a browse of \a nodeId from the cache. */
     void answerBrowse(const QString &nodeId, int depth, int limit, const Reply &done) const;
+    /** Returns the structure layouts of the cache, derived again after a merge. */
+    const QHash<QString, Twin::Layout> &layouts() const;
+    /** Returns the layout whose binary encoding is \a encodingId, or nullptr. */
+    const Twin::Layout *layoutForEncoding(const QString &encodingId) const;
+
+    struct ReadCall;
+    /** Resolves the references of \a call from \a next on, then reads them. */
+    void resolveReads(const std::shared_ptr<ReadCall> &call, int next);
+    /** Reads the resolved references of \a call from position \a start on. */
+    void readBatch(const std::shared_ptr<ReadCall> &call, int start);
+    /** Builds the answer of \a call, learning unknown structure layouts first. */
+    void finishRead(const std::shared_ptr<ReadCall> &call);
+    /** Browses each of \a instances whole with values, then finishes \a call. */
+    void learnLayouts(const std::shared_ptr<ReadCall> &call, QStringList instances);
+
     /** Answers an index of \a rootNodeId from the cache. */
     void answerIndex(const QString &rootNodeId, const TraversalResult &result, const QString &basis,
                      int maxNodes, const Reply &done) const;
@@ -173,9 +192,12 @@ private:
     Progress m_traversalProgress;         //!< Progress receiver of the running traversal.
     int m_traversalMaxNodes = 0;          //!< Node limit of the running traversal.
     QString m_traversalRoot;              //!< Root of the running traversal.
+    bool m_traversalValues = false;       //!< Whether the running traversal reads values.
     QElapsedTimer m_traversalClock;       //!< Duration of the running traversal.
     bool m_cancelSent = false;            //!< Whether the running traversal was told to stop.
     QTimer m_cancelPoll;                  //!< Watches the running call's cancellation.
+    mutable QHash<QString, Twin::Layout> m_layouts; //!< Structure layouts derived from the cache.
+    mutable bool m_layoutsDirty = true;   //!< Whether the cache changed since the layouts were derived.
 };
 
 } // namespace Agent

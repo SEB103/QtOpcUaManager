@@ -96,6 +96,21 @@ private slots:
     /*! A call pending on a hanging server ends with "session lost" when the server goes. */
     void sessionLossEndsPendingCall();
 
+    /*! describe of Panel lists its members in browse order. */
+    void describeNodeOfPanel();
+    /*! describe_type learns ST_Panel's layout from an instance and verifies it. */
+    void describeTypeDerivesVerifiedLayout();
+    /*! describe_type of a type with no instance seen yet tells the agent to find one. */
+    void describeTypeWithoutInstanceExplains();
+    /*! read decodes a structure value by its verified layout. */
+    void readDecodesStructure();
+    /*! read returns scalar values with status and timestamps. */
+    void readScalarsAndStatus();
+    /*! read splits more references than MaxNodesPerRead into several requests. */
+    void readBatchesAboveServerLimit();
+    /*! An unknown node is a per-node status, not a failed call. */
+    void readUnknownNodeIsPerNodeError();
+
 private:
     /*!
      * \brief Runs \a tool and waits for its answer.
@@ -417,6 +432,117 @@ void AgentLiveTest::sessionLossEndsPendingCall()
     ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
     QCOMPARE(matchIds(ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}})),
              QStringList{kCount});
+}
+
+/*!
+ * \internal
+ * \brief Returns the entries of a read result by their reference.
+ * \param result Result of read.
+ */
+static QList<QJsonObject> readEntries(const QJsonObject &result)
+{
+    QList<QJsonObject> entries;
+    for (const QJsonValue &entry : result.value(QStringLiteral("values")).toArray())
+        entries.append(entry.toObject());
+    return entries;
+}
+
+void AgentLiveTest::describeNodeOfPanel()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QJsonObject described = ok(QStringLiteral("describe_node"), {{QStringLiteral("node"), QStringLiteral("/Panel")}});
+    QCOMPARE(described.value(QStringLiteral("nodeId")).toString(), kPanel);
+    QStringList members;
+    for (const QJsonValue &member : described.value(QStringLiteral("members")).toArray())
+        members.append(member.toObject().value(QStringLiteral("name")).toString());
+    QCOMPARE(members, (QStringList{QStringLiteral("structType"), QStringLiteral("xOn"), QStringLiteral("eMode"),
+                                   QStringLiteral("stInner"), QStringLiteral("aiValues"), QStringLiteral("strNote")}));
+}
+
+void AgentLiveTest::describeTypeDerivesVerifiedLayout()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Panel")}});
+    const QJsonObject type = ok(QStringLiteral("describe_type"), {{QStringLiteral("type"), QStringLiteral("ST_Panel")}});
+    QCOMPARE(type.value(QStringLiteral("name")).toString(), QStringLiteral("ST_Panel"));
+    const QJsonObject layout = type.value(QStringLiteral("layout")).toObject();
+    QVERIFY2(layout.value(QStringLiteral("verified")).toBool(), QJsonDocument(type).toJson().constData());
+    int width = 0;
+    for (const QJsonValue &field : type.value(QStringLiteral("fields")).toArray()) {
+        if (field.toObject().value(QStringLiteral("name")).toString() == QLatin1String("eMode"))
+            width = field.toObject().value(QStringLiteral("width")).toInt();
+    }
+    QCOMPARE(width, 2);
+}
+
+void AgentLiveTest::describeTypeWithoutInstanceExplains()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const Outcome outcome = run(QStringLiteral("describe_type"), {{QStringLiteral("type"), QStringLiteral("ST_Panel")}});
+    QVERIFY(!outcome.error.isEmpty());
+    QVERIFY2(outcome.detail.contains(QStringLiteral("no instance of ST_Panel seen yet; find one first")),
+             qPrintable(outcome.detail));
+}
+
+void AgentLiveTest::readDecodesStructure()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QList<QJsonObject> entries =
+        readEntries(ok(QStringLiteral("read"), {{QStringLiteral("nodes"), QJsonArray{QStringLiteral("/Panel")}}}));
+    QCOMPARE(entries.size(), 1);
+    const QJsonObject decoded = entries.first().value(QStringLiteral("decoded")).toObject();
+    QVERIFY2(!decoded.isEmpty(), QJsonDocument(entries.first()).toJson().constData());
+    QCOMPARE(decoded.value(QStringLiteral("xOn")).toBool(), true);
+    QCOMPARE(decoded.value(QStringLiteral("eMode")).toInt(), 2);
+    QCOMPARE(decoded.value(QStringLiteral("stInner")).toObject().value(QStringLiteral("iValue")).toInt(), 7);
+    QCOMPARE(entries.first().value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+}
+
+void AgentLiveTest::readScalarsAndStatus()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QList<QJsonObject> entries = readEntries(
+        ok(QStringLiteral("read"), {{QStringLiteral("nodes"), QJsonArray{kCount, QStringLiteral("/Note")}}}));
+    QCOMPARE(entries.size(), 2);
+    QCOMPARE(entries.at(0).value(QStringLiteral("value")).toObject().value(QStringLiteral("data")).toInt(), 5);
+    QCOMPARE(entries.at(0).value(QStringLiteral("value")).toObject().value(QStringLiteral("variantType")).toString(),
+             QStringLiteral("UInt16"));
+    QCOMPARE(entries.at(1).value(QStringLiteral("nodeId")).toString(), kNote);
+    for (const QJsonObject &entry : entries) {
+        QCOMPARE(entry.value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+        QVERIFY2(!entry.value(QStringLiteral("serverTimestamp")).toString().isEmpty(),
+                 QJsonDocument(entry).toJson().constData());
+        QVERIFY(entry.contains(QStringLiteral("sourceTimestamp")));
+    }
+}
+
+void AgentLiveTest::readBatchesAboveServerLimit()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    // read takes at most 100 nodes per call; 100 is above the fixture's MaxNodesPerRead of 77.
+    QJsonArray refs;
+    const QStringList pool{kCount, kXOn, kEMode, kInnerValue, kNote};
+    for (int i = 0; i < 100; ++i)
+        refs.append(pool.at(i % pool.size()));
+    const QList<QJsonObject> entries =
+        readEntries(ok(QStringLiteral("read"), {{QStringLiteral("nodes"), refs}, {QStringLiteral("decode"), false}}));
+    QCOMPARE(entries.size(), 100);
+    for (int i = 0; i < entries.size(); ++i) {
+        QCOMPARE(entries.at(i).value(QStringLiteral("nodeId")).toString(), pool.at(i % pool.size()));
+        QCOMPARE(entries.at(i).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+    }
+}
+
+void AgentLiveTest::readUnknownNodeIsPerNodeError()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QList<QJsonObject> entries = readEntries(ok(
+        QStringLiteral("read"),
+        {{QStringLiteral("nodes"), QJsonArray{kCount, QStringLiteral("ns=3;s=V_HMI.DoesNotExist"), kNote}}}));
+    QCOMPARE(entries.size(), 3);
+    QCOMPARE(entries.at(0).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+    QCOMPARE(entries.at(1).value(QStringLiteral("status")).toString(), QStringLiteral("BadNodeIdUnknown"));
+    QCOMPARE(entries.at(2).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
 }
 
 QTEST_GUILESS_MAIN(AgentLiveTest)
