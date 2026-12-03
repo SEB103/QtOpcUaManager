@@ -617,6 +617,25 @@ add_dependencies(tst_cli OpcUaServerRuntime opcuamanager-cli)
 
 add_test(NAME Cli.Integration COMMAND tst_cli)
 
+# Integration test of the MCP server over stdio (opcuamanager-cli mcp).
+qt_add_executable(tst_mcp
+    integration/tst_mcp.cpp
+)
+
+target_link_libraries(tst_mcp
+    PRIVATE
+        Qt6::Test
+)
+
+target_compile_definitions(tst_mcp
+    PRIVATE
+        OPCUA_CLI_PATH="$<TARGET_FILE:opcuamanager-cli>"
+)
+
+add_dependencies(tst_mcp opcuamanager-cli)
+
+add_test(NAME Mcp.Integration COMMAND tst_mcp)
+
 # Integration test of the static twin: CODESYS-like fixture -> CLI snapshot ->
 # twin project served by OpcUaServerRuntime -> Qt OPC UA client.
 qt_add_executable(tst_twinruntime

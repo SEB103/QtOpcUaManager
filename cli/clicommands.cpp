@@ -19,7 +19,11 @@
 #include <windows.h>
 #endif
 
+#include "agent/mcpserver.h"
+#include "agent/serverprofiles.h"
+#include "agent/stdiotransport.h"
 #include "core/addressspacesnapshot.h"
+#include "core/apppaths.h"
 #include "core/snapshotdiff.h"
 #include "core/snapshotrequest.h"
 #include "serverproject/serverprojectserializer.h"
@@ -599,6 +603,74 @@ int runTwin(const QStringList &arguments)
 
 /*!
  * \internal
+ * \brief Runs the MCP server over stdio until stdin closes.
+ * \param arguments Program name and the options of the command.
+ *
+ * stdout carries only MCP messages. Log lines go to stderr and to the log
+ * file (\c --log, by default \c mcp-<date>.log in the log directory). The
+ * server profiles come from \c --config or servers.json in the configuration
+ * directory; a missing file allows snapshot sources only.
+ */
+int runMcp(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("mcp");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Runs the read-only MCP server for AI agents over stdin/stdout.\n"
+                       "Live servers come only from the server profiles file."));
+    const QCommandLineOption config(
+        QStringLiteral("config"),
+        QStringLiteral("Server profiles file (default: servers.json in the configuration directory)."),
+        QStringLiteral("file"));
+    const QCommandLineOption log(QStringLiteral("log"),
+                                 QStringLiteral("Write the log lines to this file "
+                                                "(default: mcp-<date>.log in the log directory)."),
+                                 QStringLiteral("file"));
+    parser.addOptions({config, log});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (parser.isSet(log)) {
+        if (const QString error = openLog(parser, log); !error.isEmpty())
+            return fail(command, error);
+    } else {
+        AppPaths::instance().initialize();
+        const QString path = QDir(AppPaths::instance().logDir())
+                                 .filePath(QStringLiteral("mcp-%1.log")
+                                               .arg(QDate::currentDate().toString(Qt::ISODate)));
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        auto *file = new QFile(path);
+        if (file->open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+            QMutexLocker locker(&g_logMutex);
+            g_logFile = file;
+        } else {
+            delete file;
+        }
+    }
+
+    const QString profilesPath =
+        parser.isSet(config) ? parser.value(config) : Agent::defaultProfilesPath();
+    Agent::ProfileSet profiles;
+    if (QString error; !Agent::loadProfiles(profilesPath, &profiles, &error))
+        return fail(command, error);
+
+    Agent::McpServer server;
+    Agent::StdioTransport transport;
+    QObject::connect(&transport, &Agent::StdioTransport::lineReceived, &server,
+                     &Agent::McpServer::handleLine);
+    QObject::connect(&server, &Agent::McpServer::messageReady, &transport,
+                     &Agent::StdioTransport::write);
+    QObject::connect(&transport, &Agent::StdioTransport::endOfInput, qApp,
+                     []() { QCoreApplication::exit(Cli::ExitOk); });
+    qInfo().noquote() << "mcp server started; profiles:" << QDir::toNativeSeparators(profilesPath)
+                      << "servers:" << profiles.profiles.size();
+    transport.start();
+    const int code = QCoreApplication::exec();
+    qInfo("mcp server stopped");
+    return code;
+}
+
+/*!
+ * \internal
  * \brief Returns the usage text of the executable.
  */
 QByteArray usage()
@@ -613,6 +685,7 @@ QByteArray usage()
         "  snapshot   Write an address-space snapshot (*.uasnapshot.json).\n"
         "  diff       Compare two snapshot files by namespace URI.\n"
         "  twin       Write a static twin project that serves a snapshot.\n"
+        "  mcp        Run the read-only MCP server for AI agents over stdio.\n"
         "\n"
         "Run 'opcuamanager-cli <command> --help' for the options of a command.\n"
         "stdout carries one JSON result object; log lines go to stderr.\n");
@@ -664,6 +737,8 @@ int Cli::run(const QStringList &arguments)
         return runDiff(subArguments);
     if (command == QLatin1String("twin"))
         return runTwin(subArguments);
+    if (command == QLatin1String("mcp"))
+        return runMcp(subArguments);
     std::fwrite(usage().constData(), 1, size_t(usage().size()), stderr);
     return fail(command, QStringLiteral("unknown command '%1'").arg(command));
 }

@@ -30,6 +30,8 @@ qt_add_library(OpcUaAgentCore STATIC
     agent/mcpserver.h
     agent/serverprofiles.cpp
     agent/serverprofiles.h
+    agent/stdiotransport.cpp
+    agent/stdiotransport.h
 )
 
 target_include_directories(OpcUaAgentCore
