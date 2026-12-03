@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include <QLoggingCategory>
 #include <QMutex>
+#include <QPointer>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -40,6 +41,7 @@
 #include "core/cloneattributes.h"
 #include "core/directbrowseconnection.h"
 #include "core/clonebrowser.h"
+#include "core/qtbrowseprovider.h"
 #include "core/snapshotcompleteness.h"
 #include "qmlapi/opcuamanager.h"
 #include "qmlapi/serversnapshotcontroller.h"
@@ -887,6 +889,83 @@ public:
     void cancel() override {}
 };
 
+/*!
+    \internal
+    \brief Browse provider that forwards to the Qt provider and records the read backlog.
+
+    Samples the traversal's read backlog (variables queued for a read or in
+    one) at every browse() call, so a test can check that Browse waits for reads.
+*/
+class RecordingBrowseProvider : public BrowseProvider
+{
+    Q_OBJECT
+
+public:
+    /*! Creates a provider that browses through \a client. */
+    explicit RecordingBrowseProvider(QOpcUaClient *client)
+        : m_inner(new QtBrowseProvider(client, 4, this))
+    {
+        connect(m_inner, &BrowseProvider::browsed, this, &BrowseProvider::browsed);
+        connect(m_inner, &BrowseProvider::serviceRequestSent, this,
+                &BrowseProvider::serviceRequestSent);
+        connect(m_inner, &BrowseProvider::lost, this, &BrowseProvider::lost);
+    }
+
+    /*! Sets the traversal whose read backlog is sampled to \a browser. */
+    void setBrowser(const CloneBrowser *browser) { m_browser = browser; }
+
+    QString name() const override { return QStringLiteral("recording"); }
+    int maxBatchSize() const override { return m_inner->maxBatchSize(); }
+    int maxInFlight() const override { return m_inner->maxInFlight(); }
+
+    bool browse(const QStringList &nodeIds) override
+    {
+        if (m_browser) {
+            const CloneProgress progress = m_browser->progressSnapshot();
+            backlogs.append(progress.metadataQueued + progress.valuesQueued + progress.reading);
+        }
+        return m_inner->browse(nodeIds);
+    }
+
+    void cancel() override { m_inner->cancel(); }
+
+    QList<int> backlogs; //!< Read backlog at each browse() call.
+
+private:
+    QtBrowseProvider *m_inner = nullptr;   //!< Answers the requests.
+    const CloneBrowser *m_browser = nullptr; //!< Traversal whose backlog is sampled.
+};
+
+/*!
+    \internal
+    \brief Browse provider that never answers.
+
+    Keeps a traversal running with its Browse in flight, so a test can end the
+    read session underneath it.
+*/
+class StallingBrowseProvider : public BrowseProvider
+{
+    Q_OBJECT
+
+public:
+    using BrowseProvider::BrowseProvider;
+
+    QString name() const override { return QStringLiteral("stalling"); }
+    int maxBatchSize() const override { return 8; }
+    int maxInFlight() const override { return 1; }
+
+    bool browse(const QStringList &nodeIds) override
+    {
+        Q_UNUSED(nodeIds);
+        ++calls;
+        return true;
+    }
+
+    void cancel() override {}
+
+    int calls = 0; //!< browse() calls so far.
+};
+
 /*! Verifies completeness reporting and node capture of CloneBrowser. */
 class CloneTraversalTest : public QObject
 {
@@ -993,6 +1072,15 @@ private slots:
 
     /*! A provider that is lost is replaced by the Qt provider without losing nodes. */
     void switchesProviderWhenLost();
+
+    /*!
+        No Browse call starts while CloneOptions::browsePauseReadBacklog
+        variables wait for reads, and the paced traversal still captures everything.
+    */
+    void pausesBrowseWhileReadsBacklog();
+
+    /*! A traversal whose read session is lost ends at once as SessionLost. */
+    void endsWhenReadSessionIsLost();
 
     /*! Every captured node records its position in its parent's Browse result. */
     void recordsBrowseOrder();
@@ -1120,6 +1208,9 @@ private:
     /*! Returns the captured node \a nodeId, or a default node. */
     static CloneNode find(const QList<CloneNode> &nodes, const QString &nodeId);
 
+    /*! Returns a new client connected to the embedded server, or nullptr. */
+    QOpcUaClient *connectClient();
+
     EmbeddedServer m_server;
     QOpcUaProvider m_provider;
     QOpcUaClient *m_client = nullptr;
@@ -1197,20 +1288,34 @@ void CloneTraversalTest::initTestCase()
         QSKIP("The open62541 client backend is not available.");
     QVERIFY2(m_server.start(), "embedded open62541 server failed to start");
 
-    m_client = m_provider.createClient(QStringLiteral("open62541"));
-    QVERIFY(m_client);
-    const QString url = QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kPort);
-    QSignalSpy endpointsSpy(m_client, &QOpcUaClient::endpointsRequestFinished);
-    m_client->requestEndpoints(QUrl(url));
-    QVERIFY2(endpointsSpy.wait(10000), "no endpoints response");
-    const auto endpoints =
-        endpointsSpy.takeFirst().at(0).value<QList<QOpcUaEndpointDescription>>();
-    QVERIFY(!endpoints.isEmpty());
-    QSignalSpy connectedSpy(m_client, &QOpcUaClient::connected);
-    m_client->connectToEndpoint(endpoints.first());
-    QVERIFY2(connectedSpy.wait(10000), "client did not connect");
+    m_client = connectClient();
+    QVERIFY2(m_client, "client did not connect");
     m_client->updateNamespaceArray();
     QTRY_VERIFY(!m_client->namespaceArray().isEmpty());
+}
+
+QOpcUaClient *CloneTraversalTest::connectClient()
+{
+    QOpcUaClient *client = m_provider.createClient(QStringLiteral("open62541"));
+    if (!client)
+        return nullptr;
+    const QString url = QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kPort);
+    QSignalSpy endpointsSpy(client, &QOpcUaClient::endpointsRequestFinished);
+    client->requestEndpoints(QUrl(url));
+    if (!endpointsSpy.wait(10000)) {
+        delete client;
+        return nullptr;
+    }
+    const auto endpoints =
+        endpointsSpy.takeFirst().at(0).value<QList<QOpcUaEndpointDescription>>();
+    QSignalSpy connectedSpy(client, &QOpcUaClient::connected);
+    if (!endpoints.isEmpty())
+        client->connectToEndpoint(endpoints.first());
+    if (endpoints.isEmpty() || !connectedSpy.wait(10000)) {
+        delete client;
+        return nullptr;
+    }
+    return client;
 }
 
 void CloneTraversalTest::capturesLargeAddressSpace()
@@ -2070,6 +2175,62 @@ void CloneTraversalTest::switchesProviderWhenLost()
     QCOMPARE(switched.completion.nodesBrowsedBeforeSwitch, 0);
     QCOMPARE(nodeIds(switched.nodes), nodeIds(plain.nodes));
     QCOMPARE(switched.completion.browseRequests, plain.completion.browseRequests);
+}
+
+void CloneTraversalTest::pausesBrowseWhileReadsBacklog()
+{
+    constexpr int kBacklog = 40;
+    CloneOptions options;
+    options.browsePauseReadBacklog = kBacklog;
+    options.browsePauseReadAgeMs = 0;
+    // The browser deletes itself and its provider after finished().
+    QPointer<RecordingBrowseProvider> provider = new RecordingBrowseProvider(m_client);
+    QPointer<CloneBrowser> browser = new CloneBrowser(m_client, m_server.nodeId("Bulk"), 1, options);
+    provider->setBrowser(browser);
+    browser->setBrowseProvider(provider);
+    QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
+    browser->start();
+    QVERIFY(finishedSpy.wait(120000));
+    const auto completion = finishedSpy.takeFirst().at(3).value<CloneCompletion>();
+    QCOMPARE(completion.state, CloneCompletion::State::Complete);
+    QCOMPARE(completion.nodeCount, kBulkCount);
+
+    // The root and the leaf probes were browsed, each only while few reads waited.
+    QVERIFY(provider);
+    const QList<int> backlogs = provider->backlogs;
+    delete browser.data();
+    QVERIFY2(backlogs.size() > 100, qPrintable(QString::number(backlogs.size())));
+    const int largest = *std::max_element(backlogs.cbegin(), backlogs.cend());
+    QVERIFY2(largest < kBacklog, qPrintable(QString::number(largest)));
+}
+
+void CloneTraversalTest::endsWhenReadSessionIsLost()
+{
+    QOpcUaClient *client = connectClient();
+    QVERIFY2(client, "client did not connect");
+    CloneOptions options;
+    options.idleTimeoutMs = 60000;
+    auto *provider = new StallingBrowseProvider;
+    // The browser deletes itself after finished(); a guard tells whether it still lives.
+    QPointer<CloneBrowser> browser = new CloneBrowser(client, m_server.nodeId("Bulk"), 1, options);
+    browser->setBrowseProvider(provider);
+    QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
+    browser->start();
+    QTRY_VERIFY(provider->calls > 0);
+
+    QSignalSpy disconnectedSpy(client, &QOpcUaClient::disconnected);
+    client->disconnectFromEndpoint();
+    const bool ended = !finishedSpy.isEmpty() || finishedSpy.wait(10000);
+    CloneCompletion completion;
+    if (ended)
+        completion = finishedSpy.takeFirst().at(3).value<CloneCompletion>();
+    // The client is deleted only once its backend has closed the session.
+    if (disconnectedSpy.isEmpty())
+        disconnectedSpy.wait(5000);
+    delete browser.data();
+    delete client;
+    QVERIFY2(ended, "the traversal did not end when its read session was lost");
+    QCOMPARE(completion.state, CloneCompletion::State::SessionLost);
 }
 
 namespace {

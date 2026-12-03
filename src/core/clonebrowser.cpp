@@ -37,7 +37,11 @@ Q_LOGGING_CATEGORY(lcOpcUaClone, "opcua.clone", QtInfoMsg)
  * CloneOptions::maxConcurrentBrowses browse requests and
  * CloneOptions::maxConcurrentReads attribute read requests are in flight at
  * the same time, so an embedded PLC is not flooded with thousands of parallel
- * requests.
+ * requests. Browse also waits for the reads: no Browse call starts while
+ * CloneOptions::browsePauseReadBacklog variables wait for reads or a read has
+ * been in flight for CloneOptions::browsePauseReadAgeMs. A PLC that serves a
+ * fast Browse session first would otherwise starve the read session until
+ * its requests time out.
  *
  * Objects are browsed as soon as they are discovered. Variables are first
  * queued for a batched metadata read of DataType, ValueRank, ArrayDimensions,
@@ -89,8 +93,10 @@ Q_LOGGING_CATEGORY(lcOpcUaClone, "opcua.clone", QtInfoMsg)
  * A node reached through more than one hierarchical reference is captured and
  * browsed once; the additional parents are recorded. Reaching the node or depth
  * limit marks the result Truncated, the idle timeout (or an optional overall
- * timeout) marks it TimedOut, and cancel() marks it Cancelled, so a partial
- * result is never reported as complete. Read failures are logged to the
+ * timeout) marks it TimedOut, cancel() marks it Cancelled, and the loss of the
+ * read session (the client disconnects, or a read fails because its channel or
+ * session closed) marks it SessionLost at once, so a partial result is never
+ * reported as complete. Read failures are logged to the
  * opcua.clone category, the first kMaxLoggedReadFailures of them in detail.
  */
 
@@ -336,6 +342,45 @@ CloneBrowser::~CloneBrowser()
 }
 
 /*!
+    \brief Returns whether a read that failed with service status \a status means
+    the session is gone.
+    \param status Service-level status of the failed read.
+*/
+bool CloneBrowser::isSessionLossStatus(QOpcUa::UaStatusCode status)
+{
+    switch (status) {
+    case QOpcUa::UaStatusCode::BadSecureChannelClosed:
+    case QOpcUa::UaStatusCode::BadSecureChannelIdInvalid:
+    case QOpcUa::UaStatusCode::BadConnectionClosed:
+    case QOpcUa::UaStatusCode::BadNotConnected:
+    case QOpcUa::UaStatusCode::BadServerNotConnected:
+    case QOpcUa::UaStatusCode::BadSessionClosed:
+    case QOpcUa::UaStatusCode::BadSessionIdInvalid:
+    case QOpcUa::UaStatusCode::BadSessionNotActivated:
+    case QOpcUa::UaStatusCode::BadDisconnect:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/*!
+    \brief Returns whether a Browse call may start under the pauses of \a options.
+    \param readBacklog Variables waiting for a read or in one.
+    \param oldestReadAgeMs Age of the oldest read in flight; -1 when none is.
+    \param options Traversal options with the pause thresholds.
+*/
+bool CloneBrowser::mayStartBrowse(qsizetype readBacklog, qint64 oldestReadAgeMs,
+                                  const CloneOptions &options)
+{
+    if (options.browsePauseReadBacklog > 0 && readBacklog >= options.browsePauseReadBacklog)
+        return false;
+    if (options.browsePauseReadAgeMs > 0 && oldestReadAgeMs >= options.browsePauseReadAgeMs)
+        return false;
+    return true;
+}
+
+/*!
     \brief Returns whether a Browse that failed with \a status is retried once.
     \param status Service-level status of the failed Browse.
 
@@ -473,6 +518,15 @@ void CloneBrowser::start()
     });
     m_idleTimer->start(m_options.idleTimeoutMs);
 
+    // Every attribute read runs over this session: once it is gone, waiting
+    // for the rest of the traversal only collects failures.
+    m_clientStateConnection =
+        connect(m_client, &QOpcUaClient::stateChanged, this, [this](QOpcUaClient::ClientState state) {
+            if (state == QOpcUaClient::ClientState::Disconnected
+                || state == QOpcUaClient::ClientState::Closing)
+                endSessionLost(QStringLiteral("client disconnected"));
+        });
+
     m_progressTimer = new QTimer(this);
     connect(m_progressTimer, &QTimer::timeout, this, [this]() {
         if (++m_progressTicks >= kProgressLogTicks) {
@@ -604,8 +658,11 @@ void CloneBrowser::pump()
 
     // Each provider call carries up to maxBatchSize() queued nodes: one node
     // for Qt OPC UA, the server's MaxNodesPerBrowse for the direct session.
+    // Browse waits while the reads lag behind (see mayStartBrowse()); the
+    // reads drain the backlog, and their answers pump again.
     while (m_browseProvider && m_browseCalls < m_browseProvider->maxInFlight()
-           && !m_browseQueue.isEmpty()) {
+           && !m_browseQueue.isEmpty()
+           && mayStartBrowse(readBacklog(), oldestReadAgeMs(), m_options)) {
         const int batchSize = std::max(1, m_browseProvider->maxBatchSize());
         QList<BrowseItem> batch;
         while (batch.size() < batchSize && !m_browseQueue.isEmpty())
@@ -1121,6 +1178,15 @@ void CloneBrowser::handleReadResults(const QList<QOpcUaReadResult> &results,
         const ReadBatch batch = m_reading.takeFirst();
         ++m_readWindow.count;
         m_readWindow.totalMs += m_elapsed.elapsed() - batch.startedMs;
+        // A closed channel or session fails every further read as well.
+        if (isSessionLossStatus(serviceResult)) {
+            const QString status = QOpcUa::statusToString(serviceResult);
+            failRead(batch.metadataIds, QStringLiteral("Read: %1").arg(status), quint32(serviceResult));
+            failRead(batch.valueIds, QStringLiteral("Value: %1").arg(status), quint32(serviceResult));
+            failRead(batch.checkIds, QStringLiteral("DataType: %1").arg(status), quint32(serviceResult));
+            endSessionLost(status);
+            return;
+        }
         // The server's refusal of a probe (e.g. BadResponseTooLarge) is its answer
         // about that structure: a finding, never split or retried.
         if (batch.probe) {
@@ -1858,7 +1924,55 @@ void CloneBrowser::failTypeLookup(const QString &typeId)
 
 /*!
  * \internal
- * \brief Returns the current breakdown of queued and in-flight work.
+ * \brief Returns the number of variables waiting for a read or in one.
+ *
+ * Counts the metadata, Value, structure-probe and DataType-check queues and
+ * the variables of the reads in flight; variables waiting for a DataType
+ * lookup are not read yet and do not count.
+ */
+qsizetype CloneBrowser::readBacklog() const
+{
+    qsizetype backlog =
+        m_readQueue.size() + m_valueQueue.size() + m_checkQueue.size() + m_probeQueue.size();
+    for (const ReadBatch &batch : m_reading)
+        backlog += batch.metadataIds.size() + batch.valueIds.size() + batch.checkIds.size();
+    return backlog;
+}
+
+/*!
+ * \internal
+ * \brief Returns the age in milliseconds of the oldest read in flight, or -1 when none is.
+ */
+qint64 CloneBrowser::oldestReadAgeMs() const
+{
+    if (m_reading.isEmpty())
+        return -1;
+    qint64 oldest = m_reading.first().startedMs;
+    for (const ReadBatch &batch : m_reading)
+        oldest = std::min(oldest, batch.startedMs);
+    return m_elapsed.elapsed() - oldest;
+}
+
+/*!
+ * \internal
+ * \brief Ends the traversal because its read session is gone.
+ * \param reason Status or event that showed the loss, for the log.
+ *
+ * The nodes captured so far are kept; the unanswered work is counted as
+ * pending. No identity or type read follows, as there is no session for it.
+ */
+void CloneBrowser::endSessionLost(const QString &reason)
+{
+    if (m_finished)
+        return;
+    qCWarning(lcOpcUaClone).noquote() << "read session lost:" << reason
+                                      << "- ending the traversal with" << liveNodeCount()
+                                      << "captured node(s)";
+    finish(CloneCompletion::State::SessionLost);
+}
+
+/*!
+ * \brief Returns the current breakdown of the work, as reported by progress().
  */
 CloneProgress CloneBrowser::progressSnapshot() const
 {
@@ -1979,6 +2093,8 @@ void CloneBrowser::finish(CloneCompletion::State state)
         m_progressTimer->stop();
     if (m_readConnection)
         disconnect(m_readConnection);
+    if (m_clientStateConnection)
+        disconnect(m_clientStateConnection);
     if (m_limitsConnection)
         disconnect(m_limitsConnection);
     if (m_rootInfoConnection)
@@ -2039,7 +2155,8 @@ void CloneBrowser::finish(CloneCompletion::State state)
             typeIds.append(node.dataTypeId);
     }
 
-    if (!m_client || state == CloneCompletion::State::Cancelled) {
+    if (!m_client || state == CloneCompletion::State::Cancelled
+        || state == CloneCompletion::State::SessionLost) {
         publishIfReady();
         return;
     }

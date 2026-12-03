@@ -68,6 +68,11 @@ QString incompleteDetails(const CloneCompletion &completion, const CompletenessR
                                                       "node(s) were left unread.")
                              .arg(completion.pendingRequests));
     }
+    if (has("sessionLost")) {
+        sentences.append(ServerSnapshotController::tr("The connection to the server was lost; "
+                                                      "%1 node(s) were left unread.")
+                             .arg(completion.pendingRequests));
+    }
     if (has("browseErrors") || has("undecidedBrowses")) {
         sentences.append(ServerSnapshotController::tr(
             "The children of some nodes are unknown because their browse failed or did not run."));

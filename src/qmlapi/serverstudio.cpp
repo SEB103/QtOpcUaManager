@@ -1322,6 +1322,12 @@ void ServerStudio::applyCloneSnapshot(const QList<CloneNode> &nodes,
                               .arg(n)
                               .arg(completion.pendingRequests);
                    break;
+               case CloneCompletion::State::SessionLost:
+                   text = tr("Cloned %1 node(s); the connection to the server was lost and %2 "
+                             "node(s) were left unread, so the clone is incomplete.")
+                              .arg(n)
+                              .arg(completion.pendingRequests);
+                   break;
                default:
                    text = tr("Cloned %1 node(s) from the server.").arg(n);
                    break;

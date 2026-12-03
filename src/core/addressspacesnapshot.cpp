@@ -170,6 +170,7 @@ QString stateName(CloneCompletion::State state)
     case CloneCompletion::State::Truncated: return QStringLiteral("Truncated");
     case CloneCompletion::State::TimedOut: return QStringLiteral("TimedOut");
     case CloneCompletion::State::Cancelled: return QStringLiteral("Cancelled");
+    case CloneCompletion::State::SessionLost: return QStringLiteral("SessionLost");
     case CloneCompletion::State::Failed: break;
     }
     return QStringLiteral("Failed");
@@ -671,6 +672,8 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
         {QStringLiteral("probeStructureValues"), limits.probeStructureValues},
         {QStringLiteral("maxConcurrentBrowses"), limits.maxConcurrentBrowses},
         {QStringLiteral("maxConcurrentReads"), limits.maxConcurrentReads},
+        {QStringLiteral("browsePauseReadBacklog"), limits.browsePauseReadBacklog},
+        {QStringLiteral("browsePauseReadAgeMs"), limits.browsePauseReadAgeMs},
         {QStringLiteral("browseProvider"), input.completion.browseProvider}};
     if (!input.completion.browseProviderReason.isEmpty())
         limitsObject.insert(QStringLiteral("browseProviderReason"),

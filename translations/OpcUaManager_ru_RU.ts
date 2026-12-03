@@ -2088,6 +2088,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>The connection to the server was lost; %1 node(s) were left unread.</source>
+        <translation>Соединение с сервером потеряно; не прочитано узлов: %1.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>The children of some nodes are unknown because their browse failed or did not run.</source>
         <translation>Дочерние узлы некоторых узлов неизвестны: их просмотр завершился ошибкой или не выполнялся.</translation>
     </message>
@@ -2334,12 +2339,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+705"/>
+        <location line="+711"/>
         <source>No OPC UA client is available.</source>
         <translation>Клиент OPC UA недоступен.</translation>
     </message>
     <message>
-        <location line="-699"/>
+        <location line="-705"/>
         <source>A clone is already in progress.</source>
         <translation>Клонирование уже выполняется.</translation>
     </message>
@@ -2379,6 +2384,11 @@
         <translation>Клонировано узлов: %1; сервер не ответил вовремя, непрочитанных узлов: %2, поэтому клон неполный.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Cloned %1 node(s); the connection to the server was lost and %2 node(s) were left unread, so the clone is incomplete.</source>
+        <translation>Клонировано узлов: %1; соединение с сервером потеряно, непрочитанных узлов: %2, поэтому клон неполный.</translation>
+    </message>
+    <message>
         <location line="+11"/>
         <source>%1 array(s) were built from their first element and checked by reading (%2 node(s)).</source>
         <translation>Массивов, построенных по первому элементу и проверенных чтением: %1 (узлов: %2).</translation>
@@ -2399,12 +2409,12 @@
         <translation>Клонировано узлов с сервера: %1.</translation>
     </message>
     <message>
-        <location line="-233"/>
+        <location line="-239"/>
         <source>Cloned Server</source>
         <translation>Клонированный сервер</translation>
     </message>
     <message>
-        <location line="+258"/>
+        <location line="+264"/>
         <source>%1 variable(s) use a substitute data type (date/time or unsupported type).</source>
         <translation>Переменных с заменённым типом данных: %1 (дата/время или неподдерживаемый тип).</translation>
     </message>

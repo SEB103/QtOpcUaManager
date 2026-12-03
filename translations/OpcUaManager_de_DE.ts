@@ -2082,6 +2082,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>The connection to the server was lost; %1 node(s) were left unread.</source>
+        <translation>Die Verbindung zum Server ging verloren; %1 Knoten blieben ungelesen.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>The children of some nodes are unknown because their browse failed or did not run.</source>
         <translation>Die Kindknoten einiger Knoten sind unbekannt, weil ihr Durchsuchen fehlgeschlagen ist oder nicht stattfand.</translation>
     </message>
@@ -2328,12 +2333,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+705"/>
+        <location line="+711"/>
         <source>No OPC UA client is available.</source>
         <translation>Es ist kein OPC-UA-Client verfügbar.</translation>
     </message>
     <message>
-        <location line="-699"/>
+        <location line="-705"/>
         <source>A clone is already in progress.</source>
         <translation>Ein Klonvorgang läuft bereits.</translation>
     </message>
@@ -2373,6 +2378,11 @@
         <translation>%1 Knoten geklont; der Server hat nicht rechtzeitig geantwortet und %2 Knoten blieben ungelesen, der Klon ist daher unvollständig.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Cloned %1 node(s); the connection to the server was lost and %2 node(s) were left unread, so the clone is incomplete.</source>
+        <translation>%1 Knoten geklont; die Verbindung zum Server ging verloren und %2 Knoten blieben ungelesen, der Klon ist daher unvollständig.</translation>
+    </message>
+    <message>
         <location line="+11"/>
         <source>%1 array(s) were built from their first element and checked by reading (%2 node(s)).</source>
         <translation>%1 Array(s) wurden aus ihrem ersten Element aufgebaut und durch Lesen geprüft (%2 Knoten).</translation>
@@ -2393,12 +2403,12 @@
         <translation>%1 Knoten vom Server geklont.</translation>
     </message>
     <message>
-        <location line="-233"/>
+        <location line="-239"/>
         <source>Cloned Server</source>
         <translation>Geklonter Server</translation>
     </message>
     <message>
-        <location line="+258"/>
+        <location line="+264"/>
         <source>%1 variable(s) use a substitute data type (date/time or unsupported type).</source>
         <translation>%1 Variable(n) verwenden einen Ersatzdatentyp (Datum/Uhrzeit oder nicht unterstützter Typ).</translation>
     </message>

@@ -129,6 +129,7 @@ void SnapshotCompletenessTest::eachGapIsAReason_data()
     QTest::newRow("cancelled") << "cancelled" << "cancelled";
     QTest::newRow("failed") << "failed" << "failed";
     QTest::newRow("timeout") << "timeout" << "timeout";
+    QTest::newRow("sessionLost") << "sessionLost" << "sessionLost";
     QTest::newRow("nodeLimit") << "nodeLimit" << "nodeLimit";
     QTest::newRow("depthLimit") << "depthLimit" << "depthLimit";
     QTest::newRow("pendingRequests") << "pendingRequests" << "pendingRequests";
@@ -151,6 +152,8 @@ void SnapshotCompletenessTest::eachGapIsAReason()
         completion.state = State::Failed;
     else if (field == QLatin1String("timeout"))
         completion.state = State::TimedOut;
+    else if (field == QLatin1String("sessionLost"))
+        completion.state = State::SessionLost;
     else if (field == QLatin1String("nodeLimit"))
         completion.nodeLimitReached = true;
     else if (field == QLatin1String("depthLimit"))

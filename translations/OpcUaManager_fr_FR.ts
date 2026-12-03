@@ -2082,6 +2082,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>The connection to the server was lost; %1 node(s) were left unread.</source>
+        <translation>La connexion au serveur a été perdue ; %1 nœud(s) n’ont pas été lus.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>The children of some nodes are unknown because their browse failed or did not run.</source>
         <translation>Les enfants de certains nœuds sont inconnus, car leur parcours a échoué ou n’a pas eu lieu.</translation>
     </message>
@@ -2328,12 +2333,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+705"/>
+        <location line="+711"/>
         <source>No OPC UA client is available.</source>
         <translation>Aucun client OPC UA n’est disponible.</translation>
     </message>
     <message>
-        <location line="-699"/>
+        <location line="-705"/>
         <source>A clone is already in progress.</source>
         <translation>Un clonage est déjà en cours.</translation>
     </message>
@@ -2373,6 +2378,11 @@
         <translation>%1 nœud(s) cloné(s) ; le serveur n’a pas répondu à temps et %2 nœud(s) n’ont pas été lus, le clone est donc incomplet.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Cloned %1 node(s); the connection to the server was lost and %2 node(s) were left unread, so the clone is incomplete.</source>
+        <translation>%1 nœud(s) cloné(s) ; la connexion au serveur a été perdue et %2 nœud(s) n’ont pas été lus, le clone est donc incomplet.</translation>
+    </message>
+    <message>
         <location line="+11"/>
         <source>%1 array(s) were built from their first element and checked by reading (%2 node(s)).</source>
         <translation>%1 tableau(x) ont été construits à partir de leur premier élément et vérifiés par lecture (%2 nœud(s)).</translation>
@@ -2393,12 +2403,12 @@
         <translation>%1 nœud(s) cloné(s) depuis le serveur.</translation>
     </message>
     <message>
-        <location line="-233"/>
+        <location line="-239"/>
         <source>Cloned Server</source>
         <translation>Serveur cloné</translation>
     </message>
     <message>
-        <location line="+258"/>
+        <location line="+264"/>
         <source>%1 variable(s) use a substitute data type (date/time or unsupported type).</source>
         <translation>%1 variable(s) utilisent un type de données de substitution (date/heure ou type non pris en charge).</translation>
     </message>

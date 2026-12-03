@@ -225,6 +225,16 @@ struct CloneOptions
     int maxConcurrentBrowses = 4;
     /** Attribute read requests in flight at the same time. */
     int maxConcurrentReads = 2;
+    /**
+     * No Browse call starts while at least this many variables wait for a read
+     * or are in one, so Browse does not outrun the reads; 0 never pauses.
+     */
+    int browsePauseReadBacklog = 2000;
+    /**
+     * No Browse call starts while a read has been in flight for at least this
+     * many milliseconds, so a busy server answers the read first; 0 never pauses.
+     */
+    int browsePauseReadAgeMs = 2000;
     /** Variables per metadata read request (5 attributes each, so 16 stay below 100 items). */
     int variablesPerRead = 16;
     /** Variables per Value read request. */
@@ -356,7 +366,9 @@ struct CloneCompletion
         /** The traversal was cancelled. */
         Cancelled,
         /** Nothing could be captured (no client, root not browsable). */
-        Failed
+        Failed,
+        /** The read session closed during the traversal; the nodes captured so far are kept. */
+        SessionLost
     };
 
     /** How the traversal ended. */
@@ -474,6 +486,20 @@ public:
     /** Returns whether a Browse that failed with \a status is retried once. */
     static bool isTransientBrowseStatus(QOpcUa::UaStatusCode status);
 
+    /** Returns whether a read that failed with service status \a status means the session is gone. */
+    static bool isSessionLossStatus(QOpcUa::UaStatusCode status);
+
+    /**
+     * Returns whether a Browse call may start while \a readBacklog variables
+     * wait for or are in reads and the oldest read in flight is
+     * \a oldestReadAgeMs old (-1 when none is), under the pauses of \a options.
+     */
+    static bool mayStartBrowse(qsizetype readBacklog, qint64 oldestReadAgeMs,
+                               const CloneOptions &options);
+
+    /** Returns the current breakdown of the work, as reported by progress(). */
+    CloneProgress progressSnapshot() const;
+
     /** Stops the traversal; finished() reports the nodes captured so far as Cancelled. */
     void cancel();
 
@@ -590,13 +616,15 @@ private:
     void touch();
     void finishIfIdle();
     void finish(CloneCompletion::State state);
+    void endSessionLost(const QString &reason);
+    qsizetype readBacklog() const;
+    qint64 oldestReadAgeMs() const;
     void startIdentityRead();
     void startTypeCatalog();
     void applyIdentity(const QList<QOpcUaReadResult> &results);
     void publishIfReady();
     void publishResult();
     int pendingCount() const;
-    CloneProgress progressSnapshot() const;
     void failTypeLookup(const QString &typeId);
 
     QOpcUaClient *m_client = nullptr;         //!< Client owning the protocol nodes.
@@ -644,6 +672,7 @@ private:
     qsizetype m_missingNodes = 0;             //!< Built nodes marked missing (not live).
     QList<ReadBatch> m_reading;               //!< Read requests in flight.
     QMetaObject::Connection m_readConnection; //!< Connection to the shared read signal.
+    QMetaObject::Connection m_clientStateConnection; //!< Watches the read session for loss.
 
     CloneCompletion m_completion;             //!< Outcome assembled at the end.
     QStringList m_resultNamespaces;           //!< Namespace array captured at the end.

@@ -52,6 +52,12 @@ private slots:
 
     /*! Only transient statuses make a failed Browse eligible for its one retry. */
     void transientBrowseStatuses();
+
+    /*! Only statuses of a closed channel or session end the traversal as SessionLost. */
+    void sessionLossStatuses();
+
+    /*! Browse waits while many variables wait for reads or a read takes long. */
+    void browsePacing();
 };
 
 void CloneAttributesTest::goodAnswerFillsMemberAndOutcome()
@@ -146,6 +152,36 @@ void CloneAttributesTest::transientBrowseStatuses()
         QVERIFY(CloneBrowser::isTransientBrowseStatus(status));
     for (const Status status : {Status::Good, Status::BadUserAccessDenied, Status::BadNodeIdUnknown})
         QVERIFY(!CloneBrowser::isTransientBrowseStatus(status));
+}
+
+void CloneAttributesTest::sessionLossStatuses()
+{
+    using Status = QOpcUa::UaStatusCode;
+    for (const Status status :
+         {Status::BadSecureChannelClosed, Status::BadSecureChannelIdInvalid,
+          Status::BadConnectionClosed, Status::BadNotConnected, Status::BadServerNotConnected,
+          Status::BadSessionClosed, Status::BadSessionIdInvalid, Status::BadSessionNotActivated,
+          Status::BadDisconnect})
+        QVERIFY(CloneBrowser::isSessionLossStatus(status));
+    for (const Status status : {Status::Good, Status::BadTimeout, Status::BadTooManyOperations,
+                                Status::BadNodeIdUnknown, Status::BadUserAccessDenied})
+        QVERIFY(!CloneBrowser::isSessionLossStatus(status));
+}
+
+void CloneAttributesTest::browsePacing()
+{
+    const CloneOptions defaults;
+    QCOMPARE(defaults.browsePauseReadBacklog, 2000);
+    QCOMPARE(defaults.browsePauseReadAgeMs, 2000);
+    QVERIFY(CloneBrowser::mayStartBrowse(0, -1, defaults));
+    QVERIFY(CloneBrowser::mayStartBrowse(1999, 1999, defaults));
+    QVERIFY(!CloneBrowser::mayStartBrowse(2000, 0, defaults));
+    QVERIFY(!CloneBrowser::mayStartBrowse(0, 2000, defaults));
+
+    CloneOptions unpaced;
+    unpaced.browsePauseReadBacklog = 0;
+    unpaced.browsePauseReadAgeMs = 0;
+    QVERIFY(CloneBrowser::mayStartBrowse(1000000, 1000000, unpaced));
 }
 
 QTEST_GUILESS_MAIN(CloneAttributesTest)

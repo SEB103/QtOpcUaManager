@@ -100,6 +100,7 @@ CompletenessReport assessCompleteness(const CloneCompletion &completion,
     add(completion.state == State::Cancelled, "cancelled");
     add(completion.state == State::Failed, "failed");
     add(completion.state == State::TimedOut, "timeout");
+    add(completion.state == State::SessionLost, "sessionLost");
     add(completion.nodeLimitReached, "nodeLimit");
     add(completion.depthLimitedNodes > 0, "depthLimit");
     add(completion.pendingRequests > 0, "pendingRequests");
@@ -107,7 +108,8 @@ CompletenessReport assessCompleteness(const CloneCompletion &completion,
     // Pending nodes after a cancel or timeout are covered by that reason.
     add(completion.undecidedBrowses > 0
             || (undecidedNode && completion.state != State::Cancelled
-                && completion.state != State::TimedOut && completion.state != State::Failed),
+                && completion.state != State::TimedOut && completion.state != State::Failed
+                && completion.state != State::SessionLost),
         "undecidedBrowses");
     add(unanswered, "unansweredAttributes");
     add(completion.typeLookupTimeouts > 0, "typeLookupTimeouts");

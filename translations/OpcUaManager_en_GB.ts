@@ -2082,6 +2082,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>The connection to the server was lost; %1 node(s) were left unread.</source>
+        <translation>The connection to the server was lost; %1 node(s) were left unread.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
         <source>The children of some nodes are unknown because their browse failed or did not run.</source>
         <translation>The children of some nodes are unknown because their browse failed or did not run.</translation>
     </message>
@@ -2328,12 +2333,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+705"/>
+        <location line="+711"/>
         <source>No OPC UA client is available.</source>
         <translation>No OPC UA client is available.</translation>
     </message>
     <message>
-        <location line="-699"/>
+        <location line="-705"/>
         <source>A clone is already in progress.</source>
         <translation>A clone is already in progress.</translation>
     </message>
@@ -2373,6 +2378,11 @@
         <translation>Cloned %1 node(s); the server did not answer in time and %2 node(s) were left unread, so the clone is incomplete.</translation>
     </message>
     <message>
+        <location line="+6"/>
+        <source>Cloned %1 node(s); the connection to the server was lost and %2 node(s) were left unread, so the clone is incomplete.</source>
+        <translation>Cloned %1 node(s); the connection to the server was lost and %2 node(s) were left unread, so the clone is incomplete.</translation>
+    </message>
+    <message>
         <location line="+11"/>
         <source>%1 array(s) were built from their first element and checked by reading (%2 node(s)).</source>
         <translation>%1 array(s) were built from their first element and checked by reading (%2 node(s)).</translation>
@@ -2393,12 +2403,12 @@
         <translation>Cloned %1 node(s) from the server.</translation>
     </message>
     <message>
-        <location line="-233"/>
+        <location line="-239"/>
         <source>Cloned Server</source>
         <translation>Cloned Server</translation>
     </message>
     <message>
-        <location line="+258"/>
+        <location line="+264"/>
         <source>%1 variable(s) use a substitute data type (date/time or unsupported type).</source>
         <translation>%1 variable(s) use a substitute data type (date/time or unsupported type).</translation>
     </message>

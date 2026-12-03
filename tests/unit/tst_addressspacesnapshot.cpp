@@ -370,6 +370,12 @@ void AddressSpaceSnapshotTest::buildsDocument()
              QStringLiteral("urn:test:server"));
     QCOMPARE(document.value(QStringLiteral("limits")).toObject().value(QStringLiteral("maxNodes")),
              QJsonValue(50000));
+    QCOMPARE(document.value(QStringLiteral("limits")).toObject().value(
+                 QStringLiteral("browsePauseReadBacklog")),
+             QJsonValue(2000));
+    QCOMPARE(document.value(QStringLiteral("limits")).toObject().value(
+                 QStringLiteral("browsePauseReadAgeMs")),
+             QJsonValue(2000));
 
     const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
     QCOMPARE(completion.value(QStringLiteral("state")).toString(), QStringLiteral("Truncated"));
