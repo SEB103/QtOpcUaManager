@@ -49,8 +49,12 @@ The same open62541 version 1.4.14 is also linked statically into the OpcUaManage
 executables: into the application (`appOpcUaManager`) and the command-line client
 (`opcuamanager-cli`), which use it for their own Browse session when capturing an
 address space, and into the headless server runtime (`OpcUaServerRuntime`), which
-uses it as its OPC UA server stack. These copies are built from the unmodified
-upstream sources of the release tag `v1.4.14`.
+uses it as its OPC UA server stack. These copies are built from the upstream
+sources of the release tag `v1.4.14` with one local modification, kept as a patch
+file in `runtime/patches/` (`open62541-structure-enum-values.patch`, see
+`runtime/patches/README.md`): the server's value type check accepts structure
+values sent as ExtensionObjects and enumeration values sent as Int32 for DataTypes
+it knows only as nodes. The modified file is `src/server/ua_services_attribute.c`.
 
 MPL-2.0 is a file-level (weak) copyleft license and is compatible with
 GPL-3.0-or-later. Its obligations apply to the open62541 files, whether they are

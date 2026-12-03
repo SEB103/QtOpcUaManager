@@ -35,11 +35,17 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 # library, CMake package files) out of the canonical deployment produced by
 # cmake --install; the library itself is still built as a dependency of
 # OpcUaServerRuntime and OpcUaCore.
+# Local patches (see patches/README.md); applied once per source tree.
+find_package(Git REQUIRED)
+set(_open62541_patch "${CMAKE_CURRENT_SOURCE_DIR}/patches/open62541-structure-enum-values.patch")
 FetchContent_Declare(open62541
     GIT_REPOSITORY https://github.com/open62541/open62541.git
     GIT_TAG v1.4.14
     GIT_SHALLOW TRUE
     EXCLUDE_FROM_ALL
+    PATCH_COMMAND "${CMAKE_COMMAND}" -DGIT_EXECUTABLE=${GIT_EXECUTABLE}
+                  -DPATCH_FILE=${_open62541_patch}
+                  -P "${CMAKE_CURRENT_SOURCE_DIR}/patches/apply-patch.cmake"
 )
 FetchContent_MakeAvailable(open62541)
 

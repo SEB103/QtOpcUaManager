@@ -1,0 +1,26 @@
+diff --git a/src/server/ua_services_attribute.c b/src/server/ua_services_attribute.c
+index c32217f..4a18e4f 100644
+--- a/src/server/ua_services_attribute.c
++++ b/src/server/ua_services_attribute.c
+@@ -792,6 +792,21 @@ compatibleValueDataType(UA_Server *server, const UA_DataType *dataType,
+     if(compatibleDataTypes(server, &dataType->typeId, constraintDataType))
+         return true;
+ 
++    /* Values whose DataType the server knows only as a node, not as a
++     * registered UA_DataType: a structure arrives as an (encoded)
++     * ExtensionObject and an enumeration as an Int32. Accept them for every
++     * DataType derived from Structure respectively Enumeration, as servers
++     * that publish such types without a UA_DataType (e.g. PLC runtimes) do. */
++    if(dataType == &UA_TYPES[UA_TYPES_EXTENSIONOBJECT] ||
++       dataType == &UA_TYPES[UA_TYPES_INT32]) {
++        const UA_NodeId base = UA_NODEID_NUMERIC(0, dataType == &UA_TYPES[UA_TYPES_INT32]
++                                                        ? UA_NS0ID_ENUMERATION
++                                                        : UA_NS0ID_STRUCTURE);
++        if(isNodeInTree_singleRef(server, constraintDataType, &base,
++                                  UA_REFERENCETYPEINDEX_HASSUBTYPE))
++            return true;
++    }
++
+     /* For actual values, the constraint DataType may be a subtype of the
+      * DataType of the value -- subtyping in the wrong direction. E.g. UtcTime
+      * is a subtype of DateTime. But we allow it to be encoded as a DateTime
