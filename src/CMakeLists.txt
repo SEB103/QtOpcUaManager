@@ -122,6 +122,10 @@ target_sources(ServerProjectCore
         serverproject/serverprojectserializer.h
         serverproject/serverprojectvalidator.cpp
         serverproject/serverprojectvalidator.h
+        serverproject/twinmodel.cpp
+        serverproject/twinmodel.h
+        serverproject/twinstructure.cpp
+        serverproject/twinstructure.h
 )
 
 target_include_directories(ServerProjectCore

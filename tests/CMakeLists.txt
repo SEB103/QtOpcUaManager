@@ -445,6 +445,33 @@ target_link_libraries(tst_open62541convert
 
 add_test(NAME Open62541Convert.Unit COMMAND tst_open62541convert)
 
+qt_add_executable(tst_twinmodel
+    unit/tst_twinmodel.cpp
+    unit/twintestdocument.h
+)
+
+target_link_libraries(tst_twinmodel
+    PRIVATE
+        ServerProjectCore
+        Qt6::Test
+)
+
+add_test(NAME TwinModel.Unit COMMAND tst_twinmodel)
+
+qt_add_executable(tst_twinstructure
+    unit/tst_twinstructure.cpp
+    unit/twintestdocument.h
+)
+
+target_link_libraries(tst_twinstructure
+    PRIVATE
+        ServerProjectCore
+        Qt6::Test
+)
+
+add_test(NAME TwinStructure.Unit COMMAND tst_twinstructure)
+
+
 qt_add_executable(tst_cancelregistry
     unit/tst_cancelregistry.cpp
 )
