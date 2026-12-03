@@ -1,6 +1,8 @@
 // Unit tests for the .uaserver project serializer: round-trip fidelity and
 // typed error reporting, mirroring tst_projectserializer for the client format.
 
+#include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -19,6 +21,12 @@ class ServerProjectSerializerTest : public QObject
 private slots:
     /*! A saved project loads back with identical fields. */
     void roundTripPreservesData();
+
+    /*! A twin project stores its snapshot relative to the project file and is version 3. */
+    void writesAndReadsTwinSection();
+
+    /*! A designed project without a twin section is not written as version 3. */
+    void designedProjectStaysVersion2();
 
     /*! Loading a missing file reports FileNotFound. */
     void reportsFileNotFound();
@@ -330,6 +338,42 @@ void ServerProjectSerializerTest::writesVersionOneWhenPossible()
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
     QCOMPARE(root.value(QStringLiteral("formatVersion")).toInt(), 1);
     QVERIFY(!root.contains(QStringLiteral("structTypes")));
+}
+
+void ServerProjectSerializerTest::writesAndReadsTwinSection()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("snapshots")));
+    const QString snapshot = dir.filePath(QStringLiteral("snapshots/plc.uasnapshot.json"));
+    const QString path = dir.filePath(QStringLiteral("twin.uaserver"));
+    ProjectData project;
+    project.displayName = QStringLiteral("Twin");
+    project.twin.snapshotPath = snapshot;
+    QVERIFY(project.isTwin());
+    QVERIFY(Serializer::save(path, project).ok);
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("formatVersion")).toInt(), 3);
+    QCOMPARE(root.value(QStringLiteral("twin")).toObject().value(QStringLiteral("snapshot")).toString(),
+             QStringLiteral("snapshots/plc.uasnapshot.json"));
+
+    const Serializer::LoadResult loaded = Serializer::load(path);
+    QVERIFY2(loaded.ok, qPrintable(loaded.errorString));
+    QVERIFY(loaded.data.isTwin());
+    QCOMPARE(QDir::cleanPath(loaded.data.twin.snapshotPath), QDir::cleanPath(snapshot));
+}
+
+void ServerProjectSerializerTest::designedProjectStaysVersion2()
+{
+    ProjectData project;
+    project.displayName = QStringLiteral("Designed");
+    QVERIFY(!project.isTwin());
+    const QJsonObject root = Serializer::toJson(project);
+    QVERIFY(root.value(QStringLiteral("formatVersion")).toInt() <= 2);
+    QVERIFY(!root.contains(QStringLiteral("twin")));
 }
 
 QTEST_GUILESS_MAIN(ServerProjectSerializerTest)

@@ -10,7 +10,9 @@
 
 #include <QOpcUaClient>
 #include <QOpcUaEndpointDescription>
+#include <QOpcUaAuthenticationInformation>
 #include <QOpcUaProvider>
+#include <QOpcUaUserTokenPolicy>
 
 #include "serverproject/serverprojectdata.h"
 #include "serverproject/serverprojectserializer.h"
@@ -42,6 +44,12 @@ private slots:
      * strict trust-list configuration path.
      */
     void strictTrustModeStartsAndAdvertises();
+
+    /*!
+     * A twin project offers a user name token on SecurityPolicy None (password
+     * sent unencrypted, as on the PLC it copies) and accepts that login.
+     */
+    void twinOffersPlainUserName();
 
     /*! Stops any running runtime after each test. */
     void cleanup();
@@ -100,6 +108,59 @@ bool ServerSecurityTest::launch(const ProjectData &project, quint16 port)
             return false;
     }
     return false;
+}
+
+void ServerSecurityTest::twinOffersPlainUserName()
+{
+    const QString snapshot = m_dir.filePath(QStringLiteral("twin.uasnapshot.json"));
+    QFile file(snapshot);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray(R"({"format":"opcuamanager.addressspace-snapshot","formatVersion":2,
+"namespaces":[{"index":0,"uri":"http://opcfoundation.org/UA/"},{"index":1,"uri":"urn:twin:app"}],
+"scope":{"kind":"Node","rootNodeId":"ns=1;s=Root","includeValues":true},
+"completion":{"complete":true,"reasons":[]},"server":{},"dataTypes":[],
+"nodes":[{"nodeId":"ns=1;s=Root","nodeClass":"Object","browseName":{"namespaceIndex":1,"name":"Root"}}]})"));
+    file.close();
+
+    ProjectData project;
+    project.twin.snapshotPath = snapshot;
+    project.security.allowAnonymous = true;
+    project.security.allowNone = true;
+    project.security.enableSecurity = false;
+    project.security.users.append({QStringLiteral("operator"), QStringLiteral("secret")});
+    const quint16 port = 48414;
+    QVERIFY2(launch(project, port), "runtime did not become ready");
+
+    std::unique_ptr<QOpcUaClient> client(m_provider.createClient(QStringLiteral("open62541")));
+    QVERIFY(client);
+    QSignalSpy endpointsSpy(client.get(), &QOpcUaClient::endpointsRequestFinished);
+    client->requestEndpoints(QUrl(QStringLiteral("opc.tcp://127.0.0.1:%1").arg(port)));
+    QVERIFY2(endpointsSpy.wait(10000), "no endpoints response");
+    const auto endpoints =
+        endpointsSpy.takeFirst().at(0).value<QList<QOpcUaEndpointDescription>>();
+    QOpcUaEndpointDescription none;
+    bool plainUserName = false;
+    for (const QOpcUaEndpointDescription &endpoint : endpoints) {
+        if (endpoint.securityMode() != QOpcUaEndpointDescription::None)
+            continue;
+        none = endpoint;
+        for (const QOpcUaUserTokenPolicy &token : endpoint.userIdentityTokens()) {
+            const QString policy = token.securityPolicy().isEmpty() ? endpoint.securityPolicy()
+                                                                    : token.securityPolicy();
+            if (token.tokenType() == QOpcUaUserTokenPolicy::TokenType::Username
+                && policy.endsWith(QLatin1String("#None")))
+                plainUserName = true;
+        }
+    }
+    QVERIFY2(plainUserName, "no user name token on SecurityPolicy None");
+
+    QOpcUaAuthenticationInformation auth;
+    auth.setUsernameAuthentication(QStringLiteral("operator"), QStringLiteral("secret"));
+    client->setAuthenticationInformation(auth);
+    QSignalSpy connectedSpy(client.get(), &QOpcUaClient::connected);
+    client->connectToEndpoint(none);
+    QVERIFY2(connectedSpy.wait(10000), "user name login on None failed");
+    client->disconnectFromEndpoint();
 }
 
 void ServerSecurityTest::stopRuntime()

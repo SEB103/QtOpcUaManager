@@ -164,8 +164,10 @@ Node nodeFromJson(const QJsonObject &obj)
 QJsonObject Serializer::toJson(const ProjectData &data)
 {
     QJsonObject root;
-    // Version 1 whenever possible, so older builds keep reading the file.
-    root["formatVersion"] = needsVersion2(data) ? 2 : 1;
+    // Version 1 whenever possible, so older builds keep reading the file; a
+    // twin needs version 3, so builds without twins refuse it instead of
+    // showing an empty server.
+    root["formatVersion"] = data.isTwin() ? 3 : needsVersion2(data) ? 2 : 1;
     root["displayName"] = data.displayName;
 
     QJsonObject server;
@@ -252,6 +254,12 @@ QJsonObject Serializer::toJson(const ProjectData &data)
     }
     security["users"] = users;
     root["security"] = security;
+
+    if (data.isTwin()) {
+        QJsonObject twin;
+        twin["snapshot"] = data.twin.snapshotPath;
+        root["twin"] = twin;
+    }
 
     return root;
 }
@@ -344,6 +352,8 @@ bool Serializer::fromJson(const QJsonObject &root, ProjectData &data, QString &e
 
     // The security object is optional; older files fall back to the defaults
     // (anonymous allowed, None endpoint only).
+    data.twin.snapshotPath = root.value("twin").toObject().value("snapshot").toString();
+
     const QJsonObject security = root.value("security").toObject();
     data.security.allowAnonymous = security.value("allowAnonymous").toBool(true);
     data.security.allowNone = security.value("allowNone").toBool(true);
@@ -409,6 +419,11 @@ Serializer::LoadResult Serializer::load(const QString &filePath)
         return result;
     }
 
+    if (data.isTwin() && QDir::isRelativePath(data.twin.snapshotPath)) {
+        data.twin.snapshotPath = QDir::cleanPath(
+            QFileInfo(filePath).absoluteDir().filePath(data.twin.snapshotPath));
+    }
+
     result.ok = true;
     result.data = data;
     return result;
@@ -437,7 +452,15 @@ Serializer::SaveResult Serializer::save(const QString &filePath, const ProjectDa
         return result;
     }
 
-    const QJsonDocument doc(toJson(data));
+    // A twin's snapshot below the project folder is stored relative to it, so
+    // the folder can be moved or copied as a whole.
+    ProjectData stored = data;
+    if (stored.isTwin()) {
+        const QString relative = parentDir.relativeFilePath(stored.twin.snapshotPath);
+        if (!relative.startsWith(QLatin1String("..")) && !QDir::isAbsolutePath(relative))
+            stored.twin.snapshotPath = relative;
+    }
+    const QJsonDocument doc(toJson(stored));
     file.write(doc.toJson(QJsonDocument::Indented));
     if (!file.commit()) {
         result.error = Error::WriteFailed;

@@ -1,5 +1,7 @@
 // Unit tests for the .uaserver project validator.
 
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include "serverproject/serverprojectdata.h"
@@ -56,6 +58,9 @@ private slots:
 
     /*! Array dimensions must match the value rank and a 2-D value its dimensions. */
     void rejectsInconsistentArrayDimensions();
+
+    /*! A twin project needs a readable snapshot; with one it is valid without nodes. */
+    void validatorRequiresTwinSnapshot();
 };
 
 ProjectData ServerProjectValidatorTest::makeValidProject()
@@ -224,6 +229,29 @@ void ServerProjectValidatorTest::rejectsInconsistentArrayDimensions()
     data.nodes[1].initialValue = QVariantList{1, 2, 3};
     result = Validator::validate(data);
     QVERIFY(!result.errors.filter(QStringLiteral("initial value(s)")).isEmpty());
+}
+
+void ServerProjectValidatorTest::validatorRequiresTwinSnapshot()
+{
+    ProjectData twin;
+    twin.twin.snapshotPath = QStringLiteral("does/not/exist.uasnapshot.json");
+    QVERIFY(!Validator::validate(twin).errors.isEmpty());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("plc.uasnapshot.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray(R"({"format":"opcuamanager.addressspace-snapshot","formatVersion":2,
+"namespaces":[{"index":0,"uri":"http://opcfoundation.org/UA/"},{"index":1,"uri":"urn:twin:app"}],
+"scope":{"kind":"Node","rootNodeId":"ns=1;s=Root","includeValues":true},
+"completion":{"complete":true,"reasons":[]},"server":{},"dataTypes":[],
+"nodes":[{"nodeId":"ns=1;s=Root","nodeClass":"Object","browseName":{"namespaceIndex":1,"name":"Root"}}]})"));
+    file.close();
+    twin.twin.snapshotPath = path;
+    const Validator::Result result = Validator::validate(twin);
+    QVERIFY2(result.errors.isEmpty(), qPrintable(result.errors.join(QLatin1Char('\n'))));
+    QVERIFY(result.ok);
 }
 
 QTEST_GUILESS_MAIN(ServerProjectValidatorTest)

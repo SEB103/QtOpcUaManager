@@ -31,7 +31,7 @@ namespace ServerProject {
  * dimensions. A project that uses none of them is still written as version 1,
  * so older builds keep reading it.
  */
-inline constexpr int kServerProjectFormatVersion = 2;
+inline constexpr int kServerProjectFormatVersion = 3;
 
 /** Kind of an address-space node supported in this phase. */
 enum class NodeKind {
@@ -414,6 +414,13 @@ struct Rule
     QList<RuleAction> actions;
 };
 
+/** Snapshot a twin project serves instead of designed nodes. */
+struct TwinSource
+{
+    /** Snapshot file; absolute after loading, stored relative to the project when below it. */
+    QString snapshotPath;
+};
+
 /**
  * Full in-memory representation of one .uaserver project.
  *
@@ -448,6 +455,12 @@ struct ProjectData
 
     /** Security and authentication configuration. */
     SecurityConfiguration security;
+
+    /** Snapshot served by a twin project; empty for a designed project. */
+    TwinSource twin;
+
+    /** Returns whether this is a twin project (its address space comes from a snapshot). */
+    bool isTwin() const { return !twin.snapshotPath.isEmpty(); }
 };
 
 } // namespace ServerProject

@@ -3,6 +3,8 @@
 #include <QHash>
 #include <QSet>
 
+#include "twinmodel.h"
+
 namespace ServerProject {
 
 namespace {
@@ -21,6 +23,19 @@ constexpr int kMaxValueRank = 32;
 Validator::Result Validator::validate(const ProjectData &data)
 {
     Result result;
+    // A twin's address space is the snapshot: it must be readable; the
+    // project itself carries no nodes to check.
+    if (data.isTwin()) {
+        Twin::TwinModel model;
+        QString error;
+        if (!Twin::loadModel(data.twin.snapshotPath, &model, &error))
+            result.errors.append(QStringLiteral("Twin snapshot: %1").arg(error));
+        if (!data.security.allowAnonymous && data.security.users.isEmpty())
+            result.errors.append(
+                QStringLiteral("Security: anonymous access is disabled but no user accounts are defined."));
+        result.ok = result.errors.isEmpty();
+        return result;
+    }
     const QStringList knownTypes = builtinDataTypeNames();
     const int namespaceCount = data.namespaces.size();
 

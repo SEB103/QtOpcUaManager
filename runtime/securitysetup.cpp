@@ -393,6 +393,10 @@ UA_StatusCode apply(UA_ServerConfig *config, const ProjectData &project, quint16
         logins.push_back(login);
     }
 
+    // A twin offers what the PLC it copies offers: a user name token whose
+    // password travels unencrypted on SecurityPolicy None (twin projects only).
+    config->allowNonePolicyPassword = project.isTwin();
+
     const UA_StatusCode acStatus =
         UA_AccessControl_default(config, project.security.allowAnonymous, nullptr,
                                  logins.size(), logins.data());
