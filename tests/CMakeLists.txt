@@ -508,6 +508,19 @@ target_link_libraries(tst_mcpserver
 
 add_test(NAME McpServer.Unit COMMAND tst_mcpserver)
 
+qt_add_executable(tst_nodequeries
+    unit/tst_nodequeries.cpp
+    unit/twintestdocument.h
+)
+
+target_link_libraries(tst_nodequeries
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::Test
+)
+
+add_test(NAME NodeQueries.Unit COMMAND tst_nodequeries)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )

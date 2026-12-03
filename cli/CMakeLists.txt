@@ -28,6 +28,8 @@ target_link_libraries(OpcUaCliCore
 qt_add_library(OpcUaAgentCore STATIC
     agent/mcpserver.cpp
     agent/mcpserver.h
+    agent/nodequeries.cpp
+    agent/nodequeries.h
     agent/serverprofiles.cpp
     agent/serverprofiles.h
     agent/stdiotransport.cpp
