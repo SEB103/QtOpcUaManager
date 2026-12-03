@@ -109,6 +109,9 @@ private slots:
     /*! The Browse provider is written; the Qt limitation only when Qt browsed. */
     void writesBrowseProvider();
 
+    /*! browseIndex and browse.childrenTruncated are written only when known or set. */
+    void writesBrowseOrderAndTruncation();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -772,6 +775,32 @@ void AddressSpaceSnapshotTest::writesBrowseProvider()
     QCOMPARE(switched.value(QStringLiteral("completion")).toObject()
                  .value(QStringLiteral("nodesBrowsedBeforeSwitch")).toInt(), 40);
     QVERIFY(mentionsQt(switched));
+}
+
+void AddressSpaceSnapshotTest::writesBrowseOrderAndTruncation()
+{
+    CloneNode ordered = probeNode();
+    ordered.browseIndex = 3;
+    ordered.childrenTruncated = true;
+    CloneNode unknown = probeNode();
+    unknown.nodeId = QStringLiteral("ns=1;s=Other");
+    unknown.browseName = QStringLiteral("Other");
+    const QJsonObject document = AddressSpaceSnapshot::toJson(inputWith({ordered, unknown}));
+    QJsonObject written;
+    QJsonObject other;
+    for (const QJsonValue &value : document.value(QStringLiteral("nodes")).toArray()) {
+        const QJsonObject node = value.toObject();
+        if (node.value(QStringLiteral("nodeId")).toString() == ordered.nodeId)
+            written = node;
+        else
+            other = node;
+    }
+    QCOMPARE(written.value(QStringLiteral("browseIndex")).toInt(-1), 3);
+    QVERIFY(written.value(QStringLiteral("browse")).toObject()
+                .value(QStringLiteral("childrenTruncated")).toBool());
+    QVERIFY(!other.contains(QStringLiteral("browseIndex")));
+    QVERIFY(!other.value(QStringLiteral("browse")).toObject()
+                 .contains(QStringLiteral("childrenTruncated")));
 }
 
 void AddressSpaceSnapshotTest::omitsUnreadValueRank()

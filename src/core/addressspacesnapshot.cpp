@@ -222,9 +222,10 @@ void insertStatus(QJsonObject &object, quint32 status)
 
 /*!
  * \internal
- * \brief Returns the \c browse member of \a node, or an empty object for a browsed node.
+ * \brief Returns the outcome part of the \c browse member of \a node; empty for a browsed node.
+ * \param node The captured node.
  */
-QJsonObject browseObject(const CloneNode &node)
+QJsonObject browseOutcomeObject(const CloneNode &node)
 {
     const auto notBrowsed = [](const char *reason) {
         return QJsonObject{{QStringLiteral("state"), QStringLiteral("notBrowsed")},
@@ -252,6 +253,20 @@ QJsonObject browseObject(const CloneNode &node)
         break;
     }
     return notBrowsed("undecided");
+}
+
+/*!
+ * \internal
+ * \brief Returns the \c browse member of \a node: its outcome plus
+ * \c childrenTruncated when the node limit dropped children.
+ * \param node The captured node.
+ */
+QJsonObject browseObject(const CloneNode &node)
+{
+    QJsonObject object = browseOutcomeObject(node);
+    if (node.childrenTruncated)
+        object.insert(QStringLiteral("childrenTruncated"), true);
+    return object;
 }
 
 /*!
@@ -338,6 +353,8 @@ QJsonObject nodeObject(const CloneNode &node, const QString &browsePath, bool in
     const QJsonObject browse = browseObject(node);
     if (!browse.isEmpty())
         object.insert(QStringLiteral("browse"), browse);
+    if (node.browseIndex >= 0)
+        object.insert(QStringLiteral("browseIndex"), node.browseIndex);
     const QJsonArray attributes = attributeOutcomes(node);
     if (!attributes.isEmpty())
         object.insert(QStringLiteral("attributes"), attributes);

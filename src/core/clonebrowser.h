@@ -160,6 +160,12 @@ struct CloneNode
     /** StatusCode of a failed Browse; 0 otherwise. */
     quint32 browseStatus = 0;
 
+    /** Position among the references of the parent's Browse, in server order; -1 when unknown. */
+    int browseIndex = -1;
+
+    /** Whether the node limit dropped children of this node. */
+    bool childrenTruncated = false;
+
     /** For a node built or expanded from a template: the template node it follows. */
     QString templateNodeId;
 

@@ -818,7 +818,11 @@ void CloneBrowser::handleBrowse(const BrowseItem &item,
     int elements = 0;
     int skippedElements = 0;
     QList<qsizetype> elementIndices;
+    // The position in the server's answer is the declaration order on CODESYS;
+    // structure layouts are derived from it.
+    int position = -1;
     for (const QOpcUaReferenceDescription &reference : references) {
+        ++position;
         const QString childId = reference.targetNodeId().nodeId();
         if (childId.isEmpty() || childId == m_rootNodeId)
             continue;
@@ -845,10 +849,15 @@ void CloneBrowser::handleBrowse(const BrowseItem &item,
 
         if (liveNodeCount() >= m_options.maxNodes) {
             m_completion.nodeLimitReached = true;
+            // A node with dropped children must not read as one without them.
+            const auto parent = m_index.constFind(item.nodeId);
+            if (parent != m_index.constEnd())
+                m_nodes[parent.value()].childrenTruncated = true;
             break;
         }
 
         CloneNode child;
+        child.browseIndex = position;
         child.nodeId = childId;
         child.parentNodeId = parentId;
         child.browseName = reference.browseName().name();

@@ -461,6 +461,13 @@ private:
 
         ok = ok && buildStructures() && buildTables() && buildFaults() && buildLeaks();
 
+        // Children added in an order that differs from the alphabetical one.
+        const UA_NodeId order = UA_NODEID_STRING(m_ns, const_cast<char *>("Order"));
+        ok = ok && addFolder("Order", objects)
+             && addInt32("Order.Zeta", order, 1, readWrite, hasComponent)
+             && addInt32("Order.Alpha", order, 2, readWrite, hasComponent)
+             && addInt32("Order.Mid", order, 3, readWrite, hasComponent);
+
         for (int i = 0; ok && i < kBulkCount; ++i) {
             const QByteArray name = QByteArrayLiteral("Bulk.V") + QByteArray::number(i);
             ok = addInt32(name.constData(), bulk, i, readWrite, hasComponent);
@@ -884,6 +891,12 @@ private slots:
 
     /*! A provider that is lost is replaced by the Qt provider without losing nodes. */
     void switchesProviderWhenLost();
+
+    /*! Every captured node records its position in its parent's Browse result. */
+    void recordsBrowseOrder();
+
+    /*! A node whose children the node limit dropped is marked. */
+    void marksChildrenCutByNodeLimit();
 
     /*! The direct session reports a refused Browse as Failed with its status. */
     void directBrowseRecordsDeniedBrowse();
@@ -2241,6 +2254,32 @@ void CloneTraversalTest::directCancelDoesNotBlockOnSlowServer()
     const qint64 elapsed = timer.elapsed();
     m_server.setDelayMs(0);
     QVERIFY2(elapsed < 1000, qPrintable(QString::number(elapsed)));
+}
+
+void CloneTraversalTest::recordsBrowseOrder()
+{
+    const Result result = run(m_server.nodeId("Order"));
+    QVERIFY(result.finished);
+    QCOMPARE(find(result.nodes, m_server.nodeId("Order.Zeta")).browseIndex, 0);
+    QCOMPARE(find(result.nodes, m_server.nodeId("Order.Alpha")).browseIndex, 1);
+    QCOMPARE(find(result.nodes, m_server.nodeId("Order.Mid")).browseIndex, 2);
+}
+
+void CloneTraversalTest::marksChildrenCutByNodeLimit()
+{
+    CloneOptions options;
+    options.captureRoot = true;
+    options.maxNodes = 10;
+    const Result result = run(m_server.nodeId("Bulk"), options);
+    QVERIFY(result.finished);
+    QVERIFY(result.completion.nodeLimitReached);
+    const CloneNode bulk = find(result.nodes, m_server.nodeId("Bulk"));
+    QCOMPARE(bulk.nodeId, m_server.nodeId("Bulk"));
+    QVERIFY(bulk.childrenTruncated);
+    int marked = 0;
+    for (const CloneNode &node : result.nodes)
+        marked += node.childrenTruncated ? 1 : 0;
+    QCOMPARE(marked, 1);
 }
 
 void CloneTraversalTest::cleanupTestCase()
