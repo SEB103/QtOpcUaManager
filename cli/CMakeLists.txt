@@ -34,6 +34,8 @@ qt_add_library(OpcUaAgentCore STATIC
     agent/serverprofiles.h
     agent/stdiotransport.cpp
     agent/stdiotransport.h
+    agent/typequeries.cpp
+    agent/typequeries.h
 )
 
 target_include_directories(OpcUaAgentCore

@@ -521,6 +521,19 @@ target_link_libraries(tst_nodequeries
 
 add_test(NAME NodeQueries.Unit COMMAND tst_nodequeries)
 
+qt_add_executable(tst_typequeries
+    unit/tst_typequeries.cpp
+    unit/twintestdocument.h
+)
+
+target_link_libraries(tst_typequeries
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::Test
+)
+
+add_test(NAME TypeQueries.Unit COMMAND tst_typequeries)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )
