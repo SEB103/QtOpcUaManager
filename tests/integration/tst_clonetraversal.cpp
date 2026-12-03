@@ -2510,12 +2510,17 @@ void CloneTraversalTest::directCancelDoesNotBlockOnSlowServer()
     options.profile = TraversalProfile::Strict;
     auto *browser = new CloneBrowser(m_client, m_server.nodeId("Bulk"), 1, options);
     browser->setDirectBrowse(directConnection());
-    QSignalSpy progressSpy(browser, &CloneBrowser::progress);
     QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
     browser->start();
+    // A local Browse call is answered within milliseconds, so the work is
+    // checked after every event rather than at the progress reports.
     bool browsing = false;
-    while (!browsing && progressSpy.wait(5000))
-        browsing = progressSpy.last().at(1).value<CloneProgress>().browsing > 0;
+    QElapsedTimer waited;
+    waited.start();
+    while (!browsing && finishedSpy.isEmpty() && waited.elapsed() < 20000) {
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 10);
+        browsing = browser->progressSnapshot().browsing > 0;
+    }
     QVERIFY(browsing);
 
     // From now on every request waits about three seconds for the server.
