@@ -26,12 +26,17 @@ target_link_libraries(OpcUaCliCore
 # Agent access to OPC UA servers: MCP protocol, server profiles, tools and
 # sources (live sessions and snapshot files). Read-only towards servers.
 qt_add_library(OpcUaAgentCore STATIC
+    agent/agentsource.h
+    agent/agenttools.cpp
+    agent/agenttools.h
     agent/mcpserver.cpp
     agent/mcpserver.h
     agent/nodequeries.cpp
     agent/nodequeries.h
     agent/serverprofiles.cpp
     agent/serverprofiles.h
+    agent/snapshotsource.cpp
+    agent/snapshotsource.h
     agent/stdiotransport.cpp
     agent/stdiotransport.h
     agent/typequeries.cpp

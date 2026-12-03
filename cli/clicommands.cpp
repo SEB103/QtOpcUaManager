@@ -19,6 +19,7 @@
 #include <windows.h>
 #endif
 
+#include "agent/agenttools.h"
 #include "agent/mcpserver.h"
 #include "agent/serverprofiles.h"
 #include "agent/stdiotransport.h"
@@ -654,6 +655,8 @@ int runMcp(const QStringList &arguments)
         return fail(command, error);
 
     Agent::McpServer server;
+    Agent::AgentTools tools(profiles);
+    tools.registerTools(&server);
     Agent::StdioTransport transport;
     QObject::connect(&transport, &Agent::StdioTransport::lineReceived, &server,
                      &Agent::McpServer::handleLine);

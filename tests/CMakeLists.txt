@@ -534,6 +534,19 @@ target_link_libraries(tst_typequeries
 
 add_test(NAME TypeQueries.Unit COMMAND tst_typequeries)
 
+qt_add_executable(tst_agenttools
+    unit/tst_agenttools.cpp
+    unit/twintestdocument.h
+)
+
+target_link_libraries(tst_agenttools
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::Test
+)
+
+add_test(NAME AgentTools.Unit COMMAND tst_agenttools)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )

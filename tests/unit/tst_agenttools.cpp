@@ -1,0 +1,406 @@
+// Unit test for the agent's tool set over snapshot sources, driven through an
+// in-process MCP server: source selection, limits, asynchronous loading and
+// the file policy of writing tools.
+
+#include <QtTest>
+
+#include <QJsonDocument>
+#include <QTemporaryDir>
+
+#include "agent/agenttools.h"
+#include "agent/mcpserver.h"
+#include "core/apppaths.h"
+#include "twintestdocument.h"
+
+using namespace Agent;
+using namespace TwinTest;
+
+namespace {
+
+const QString kV = QStringLiteral("ns=2;s=|var|PLC 1.App.V");
+const QString kCount = QStringLiteral("ns=2;s=|var|PLC 1.App.V.Count");
+const QString kS = QStringLiteral("ns=2;s=|var|PLC 1.App.V.S");
+const QString kSType = QStringLiteral("ns=1;s=|type|PLC 1.Application.ST_S");
+const QString kSEncoding = QStringLiteral("ns=1;i=5001");
+const QString kCreated = QStringLiteral("2026-12-03T10:00:00.000Z");
+
+/*!
+ * \internal
+ * \brief Returns a small CODESYS-like snapshot document.
+ *
+ * V holds Count (Int32 5) and S of structure ST_S {a Boolean, b Int16}
+ * whose captured body verifies the layout.
+ */
+QJsonObject smallDocument()
+{
+    QJsonObject root{{QStringLiteral("nodeId"), kV},
+                     {QStringLiteral("browseName"),
+                      QJsonObject{{QStringLiteral("namespaceIndex"), 2}, {QStringLiteral("name"), QStringLiteral("V")}}},
+                     {QStringLiteral("displayName"), QStringLiteral("V")},
+                     {QStringLiteral("nodeClass"), QStringLiteral("Object")}};
+    QJsonObject document = TwinTest::document(
+        {root,
+         variable(kCount, kV, QStringLiteral("Count"), QStringLiteral("ns=0;i=6"), 0,
+                  value(5, QStringLiteral("Int32"))),
+         variable(kS, kV, QStringLiteral("S"), kSType, 1, body(QByteArray::fromHex("01" "0500"), kSEncoding)),
+         variable(kS + QStringLiteral(".a"), kS, QStringLiteral("a"), QStringLiteral("ns=0;i=1"), 0,
+                  value(true, QStringLiteral("Boolean"))),
+         variable(kS + QStringLiteral(".b"), kS, QStringLiteral("b"), QStringLiteral("ns=0;i=4"), 1,
+                  value(5, QStringLiteral("Int16")))},
+        {dataType(QStringLiteral("ns=0;i=1"), QStringLiteral("Boolean"), QStringLiteral("Boolean")),
+         dataType(QStringLiteral("ns=0;i=4"), QStringLiteral("Int16"), QStringLiteral("Int16")),
+         dataType(QStringLiteral("ns=0;i=6"), QStringLiteral("Int32"), QStringLiteral("Int32")),
+         dataType(kSType, QStringLiteral("ST_S"), QStringLiteral("Structure"), {QStringLiteral("ns=0;i=22")},
+                  kS, kSEncoding)});
+    QJsonObject scope = document.value(QStringLiteral("scope")).toObject();
+    scope.insert(QStringLiteral("rootNodeId"), kV);
+    document.insert(QStringLiteral("scope"), scope);
+    document.insert(QStringLiteral("created"), kCreated);
+    return document;
+}
+
+/*!
+ * \internal
+ * \brief Returns a snapshot document with \a count Int32 variables below V.
+ * \param count Number of variables.
+ */
+QJsonObject largeDocument(int count)
+{
+    QJsonArray nodes{QJsonObject{{QStringLiteral("nodeId"), kV},
+                                 {QStringLiteral("browseName"),
+                                  QJsonObject{{QStringLiteral("namespaceIndex"), 2},
+                                              {QStringLiteral("name"), QStringLiteral("V")}}},
+                                 {QStringLiteral("nodeClass"), QStringLiteral("Object")}}};
+    for (int i = 0; i < count; ++i) {
+        nodes.append(variable(kV + QStringLiteral(".n%1").arg(i), kV, QStringLiteral("n%1").arg(i),
+                              QStringLiteral("ns=0;i=6"), i, value(i, QStringLiteral("Int32"))));
+    }
+    QJsonObject document = TwinTest::document(
+        nodes, {dataType(QStringLiteral("ns=0;i=6"), QStringLiteral("Int32"), QStringLiteral("Int32"))});
+    QJsonObject scope = document.value(QStringLiteral("scope")).toObject();
+    scope.insert(QStringLiteral("rootNodeId"), kV);
+    document.insert(QStringLiteral("scope"), scope);
+    return document;
+}
+
+/*!
+ * \internal
+ * \brief Writes \a document to \a path.
+ * \param path Target file.
+ * \param document Snapshot document.
+ */
+bool writeDocument(const QString &path, const QJsonObject &document)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly)
+           && file.write(QJsonDocument(document).toJson(QJsonDocument::Compact)) > 0;
+}
+
+} // namespace
+
+/*! Verifies AgentTools over snapshot sources through an in-process McpServer. */
+class AgentToolsTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+
+    /*! snapshot_open loads a file; find returns the node with the snapshot's coverage. */
+    void snapshotOpenThenFind();
+    /*! With one open source the source argument may be omitted. */
+    void sourceOptionalWithOneSource();
+    /*! With two open sources the source argument is required. */
+    void sourceRequiredWithTwo();
+    /*! describe_type reports fields and the verified layout. */
+    void describeTypeThroughTool();
+    /*! read returns the captured values with their time and decoded structures. */
+    void readReturnsCapturedValues();
+    /*! read of more than 100 nodes is refused naming the limit. */
+    void readOverLimitIsError();
+    /*! browse deeper than 3 levels is refused naming the limit. */
+    void depthOverLimitIsError();
+    /*! A ping sent while a large snapshot loads is answered first. */
+    void snapshotOpenIsAsynchronous();
+    /*! export is not offered by snapshot sources. */
+    void exportRefusedForSnapshot();
+    /*! Writing tools resolve file names under the data directory or writeDirs only. */
+    void writePathPolicy();
+    /*! servers lists the profiles without password values. */
+    void serversListsProfilesWithoutSecrets();
+
+private:
+    /*!
+     * \brief Sends a tools/call request and waits for its response.
+     * \param tool Tool name.
+     * \param arguments Tool arguments.
+     * \return The result object of the response.
+     */
+    QJsonObject callTool(const QString &tool, const QJsonObject &arguments = {});
+    /*!
+     * \brief Returns the structuredContent of a call that must succeed.
+     * \param tool Tool name.
+     * \param arguments Tool arguments.
+     */
+    QJsonObject ok(const QString &tool, const QJsonObject &arguments = {});
+    /*!
+     * \brief Returns the response with \a id among the lines sent so far, or an empty object.
+     * \param id JSON-RPC id.
+     */
+    QJsonObject responseTo(int id) const;
+    /*!
+     * \brief Writes the small snapshot as \a fileName in the temporary directory.
+     * \param fileName File name.
+     * \return The file's path.
+     */
+    QString smallSnapshot(const QString &fileName);
+
+    QTemporaryDir m_dir;                         //!< Snapshot and export files.
+    std::unique_ptr<McpServer> m_server;         //!< Protocol under test.
+    std::unique_ptr<AgentTools> m_tools;         //!< Tools under test.
+    QList<QByteArray> m_lines;                   //!< Every line the server sent.
+    int m_nextId = 1;                            //!< Next request id.
+};
+
+void AgentToolsTest::init()
+{
+    QVERIFY(m_dir.isValid());
+    m_lines.clear();
+    m_server = std::make_unique<McpServer>();
+    ProfileSet profiles;
+    ServerProfile profile;
+    profile.name = QStringLiteral("test-plc");
+    profile.endpoint = QStringLiteral("opc.tcp://127.0.0.1:4840");
+    profile.auth = QStringLiteral("username");
+    profile.user = QStringLiteral("hmi");
+    profile.passwordEnv = QStringLiteral("M4_TOOLS_TEST_PW");
+    profiles.profiles.append(profile);
+    profiles.writeDirs.append(m_dir.path());
+    m_tools = std::make_unique<AgentTools>(profiles);
+    m_tools->registerTools(m_server.get());
+    connect(m_server.get(), &McpServer::messageReady, this,
+            [this](const QByteArray &line) { m_lines.append(line); });
+}
+
+void AgentToolsTest::cleanup()
+{
+    m_tools.reset();
+    m_server.reset();
+}
+
+QJsonObject AgentToolsTest::responseTo(int id) const
+{
+    for (const QByteArray &line : m_lines) {
+        const QJsonObject message = QJsonDocument::fromJson(line).object();
+        if (message.value(QStringLiteral("id")).toInt(-1) == id)
+            return message;
+    }
+    return {};
+}
+
+QJsonObject AgentToolsTest::callTool(const QString &tool, const QJsonObject &arguments)
+{
+    const int id = m_nextId++;
+    const QJsonObject request{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                              {QStringLiteral("id"), id},
+                              {QStringLiteral("method"), QStringLiteral("tools/call")},
+                              {QStringLiteral("params"),
+                               QJsonObject{{QStringLiteral("name"), tool},
+                                           {QStringLiteral("arguments"), arguments}}}};
+    m_server->handleLine(QJsonDocument(request).toJson(QJsonDocument::Compact));
+    if (!QTest::qWaitFor([&]() { return !responseTo(id).isEmpty(); }, 60000))
+        return {};
+    return responseTo(id).value(QStringLiteral("result")).toObject();
+}
+
+QJsonObject AgentToolsTest::ok(const QString &tool, const QJsonObject &arguments)
+{
+    const QJsonObject result = callTool(tool, arguments);
+    if (result.value(QStringLiteral("isError")).toBool(true)) {
+        qWarning().noquote() << tool << "failed:" << QJsonDocument(result).toJson(QJsonDocument::Compact);
+        return {};
+    }
+    return result.value(QStringLiteral("structuredContent")).toObject();
+}
+
+QString AgentToolsTest::smallSnapshot(const QString &fileName)
+{
+    const QString path = m_dir.filePath(fileName);
+    if (!QFile::exists(path))
+        writeDocument(path, smallDocument());
+    return path;
+}
+
+void AgentToolsTest::snapshotOpenThenFind()
+{
+    const QJsonObject opened =
+        ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("plc1.uasnapshot.json"))}});
+    QCOMPARE(opened.value(QStringLiteral("source")).toString(), QStringLiteral("plc1"));
+    QCOMPARE(opened.value(QStringLiteral("counts")).toObject().value(QStringLiteral("nodes")).toInt(), 5);
+
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    const QJsonArray matches = found.value(QStringLiteral("matches")).toArray();
+    QCOMPARE(matches.size(), 1);
+    QCOMPARE(matches.first().toObject().value(QStringLiteral("nodeId")).toString(), kCount);
+    const QJsonObject coverage = found.value(QStringLiteral("coverage")).toObject();
+    QVERIFY(coverage.value(QStringLiteral("complete")).toBool());
+    QCOMPARE(coverage.value(QStringLiteral("searchedNodes")).toInt(), 5);
+}
+
+void AgentToolsTest::sourceOptionalWithOneSource()
+{
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("one.uasnapshot.json"))}});
+    const QJsonObject node = ok(QStringLiteral("describe_node"), {{QStringLiteral("node"), QStringLiteral("/Count")}});
+    QCOMPARE(node.value(QStringLiteral("nodeId")).toString(), kCount);
+}
+
+void AgentToolsTest::sourceRequiredWithTwo()
+{
+    const QString path = smallSnapshot(QStringLiteral("two.uasnapshot.json"));
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), path}, {QStringLiteral("name"), QStringLiteral("a")}});
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), path}, {QStringLiteral("name"), QStringLiteral("b")}});
+    const QJsonObject refused = callTool(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*")}});
+    QVERIFY(refused.value(QStringLiteral("isError")).toBool());
+    const QString text = QJsonDocument(refused.value(QStringLiteral("structuredContent")).toObject()).toJson();
+    QVERIFY2(text.contains(QStringLiteral("source")), qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("\"a\"")) || text.contains(QStringLiteral("a, b")), qPrintable(text));
+
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("source"), QStringLiteral("b")},
+                                                          {QStringLiteral("pattern"), QStringLiteral("Count")}});
+    QCOMPARE(found.value(QStringLiteral("matches")).toArray().size(), 1);
+    const QJsonObject duplicate = callTool(QStringLiteral("snapshot_open"),
+                                           {{QStringLiteral("path"), path}, {QStringLiteral("name"), QStringLiteral("a")}});
+    QVERIFY(duplicate.value(QStringLiteral("isError")).toBool());
+}
+
+void AgentToolsTest::describeTypeThroughTool()
+{
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("t.uasnapshot.json"))}});
+    const QJsonObject type = ok(QStringLiteral("describe_type"), {{QStringLiteral("type"), QStringLiteral("ST_S")}});
+    QCOMPARE(type.value(QStringLiteral("nodeId")).toString(), kSType);
+    const QJsonArray fields = type.value(QStringLiteral("fields")).toArray();
+    QCOMPARE(fields.size(), 2);
+    QCOMPARE(fields.at(1).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("b"));
+    QVERIFY(type.value(QStringLiteral("layout")).toObject().value(QStringLiteral("verified")).toBool());
+}
+
+void AgentToolsTest::readReturnsCapturedValues()
+{
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("r.uasnapshot.json"))}});
+    const QJsonObject read = ok(QStringLiteral("read"),
+                                {{QStringLiteral("nodes"), QJsonArray{QStringLiteral("/Count"), kS, QStringLiteral("/Nope")}}});
+    const QJsonArray values = read.value(QStringLiteral("values")).toArray();
+    QCOMPARE(values.size(), 3);
+    const QJsonObject count = values.at(0).toObject();
+    QVERIFY(count.value(QStringLiteral("captured")).toBool());
+    QCOMPARE(count.value(QStringLiteral("capturedAt")).toString(), kCreated);
+    QCOMPARE(count.value(QStringLiteral("value")).toObject().value(QStringLiteral("data")).toInt(), 5);
+    const QJsonObject s = values.at(1).toObject().value(QStringLiteral("decoded")).toObject();
+    QCOMPARE(s.value(QStringLiteral("a")).toBool(), true);
+    QCOMPARE(s.value(QStringLiteral("b")).toInt(), 5);
+    QVERIFY(values.at(2).toObject().contains(QStringLiteral("error")));
+}
+
+void AgentToolsTest::readOverLimitIsError()
+{
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("l.uasnapshot.json"))}});
+    QJsonArray nodes;
+    for (int i = 0; i < 101; ++i)
+        nodes.append(QStringLiteral("/Count"));
+    const QJsonObject refused = callTool(QStringLiteral("read"), {{QStringLiteral("nodes"), nodes}});
+    QVERIFY(refused.value(QStringLiteral("isError")).toBool());
+    const QString detail = refused.value(QStringLiteral("structuredContent")).toObject()
+                               .value(QStringLiteral("detail")).toString();
+    QVERIFY2(detail.contains(QStringLiteral("100")), qPrintable(detail));
+}
+
+void AgentToolsTest::depthOverLimitIsError()
+{
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("d.uasnapshot.json"))}});
+    const QJsonObject refused = callTool(QStringLiteral("browse"), {{QStringLiteral("depth"), 4}});
+    QVERIFY(refused.value(QStringLiteral("isError")).toBool());
+    const QString detail = refused.value(QStringLiteral("structuredContent")).toObject()
+                               .value(QStringLiteral("detail")).toString();
+    QVERIFY2(detail.contains(QStringLiteral("3")), qPrintable(detail));
+    const QJsonObject browsed = ok(QStringLiteral("browse"), {{QStringLiteral("depth"), 2}});
+    QCOMPARE(browsed.value(QStringLiteral("children")).toArray().size(), 2);
+}
+
+void AgentToolsTest::snapshotOpenIsAsynchronous()
+{
+    const QString path = m_dir.filePath(QStringLiteral("large.uasnapshot.json"));
+    QVERIFY(writeDocument(path, largeDocument(50000)));
+    const QJsonObject open{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                           {QStringLiteral("id"), 900},
+                           {QStringLiteral("method"), QStringLiteral("tools/call")},
+                           {QStringLiteral("params"),
+                            QJsonObject{{QStringLiteral("name"), QStringLiteral("snapshot_open")},
+                                        {QStringLiteral("arguments"), QJsonObject{{QStringLiteral("path"), path}}}}}};
+    const QJsonObject ping{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                           {QStringLiteral("id"), 901},
+                           {QStringLiteral("method"), QStringLiteral("ping")}};
+    m_server->handleLine(QJsonDocument(open).toJson(QJsonDocument::Compact));
+    m_server->handleLine(QJsonDocument(ping).toJson(QJsonDocument::Compact));
+    QVERIFY(QTest::qWaitFor([&]() { return !responseTo(900).isEmpty(); }, 120000));
+    qsizetype pingAt = -1;
+    qsizetype openAt = -1;
+    for (qsizetype i = 0; i < m_lines.size(); ++i) {
+        const int id = QJsonDocument::fromJson(m_lines.at(i)).object().value(QStringLiteral("id")).toInt(-1);
+        if (id == 901)
+            pingAt = i;
+        if (id == 900)
+            openAt = i;
+    }
+    QVERIFY(pingAt >= 0);
+    QVERIFY(pingAt < openAt);
+    QVERIFY(!responseTo(900).value(QStringLiteral("result")).toObject().value(QStringLiteral("isError")).toBool());
+}
+
+void AgentToolsTest::exportRefusedForSnapshot()
+{
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("e.uasnapshot.json"))}});
+    const QJsonObject refused = callTool(QStringLiteral("export"), {{QStringLiteral("path"), QStringLiteral("out.json")}});
+    QVERIFY(refused.value(QStringLiteral("isError")).toBool());
+    const QString text = QJsonDocument(refused.value(QStringLiteral("structuredContent")).toObject()).toJson();
+    QVERIFY2(text.contains(QStringLiteral("snapshot")), qPrintable(text));
+}
+
+void AgentToolsTest::writePathPolicy()
+{
+    ProfileSet profiles;
+    profiles.writeDirs.append(m_dir.path());
+    QString absolute;
+    QString error;
+    QVERIFY2(resolveWritePath(profiles, QStringLiteral("part.uasnapshot.json"), false, &absolute, &error),
+             qPrintable(error));
+    QCOMPARE(QDir::cleanPath(absolute),
+             QDir::cleanPath(AppPaths::instance().dataDir() + QStringLiteral("/exports/part.uasnapshot.json")));
+
+    QVERIFY(!resolveWritePath(profiles, QStringLiteral("../escape.json"), false, &absolute, &error));
+    QVERIFY(!resolveWritePath(profiles, QDir::rootPath() + QStringLiteral("outside/x.json"), false, &absolute, &error));
+    QVERIFY2(error.contains(QStringLiteral("writeDirs")), qPrintable(error));
+
+    const QString inside = m_dir.filePath(QStringLiteral("inside.json"));
+    QVERIFY(resolveWritePath(profiles, inside, false, &absolute, &error));
+    QCOMPARE(QDir::cleanPath(absolute), QDir::cleanPath(inside));
+    QVERIFY(writeDocument(inside, QJsonObject{{QStringLiteral("x"), 1}}));
+    QVERIFY(!resolveWritePath(profiles, inside, false, &absolute, &error));
+    QVERIFY2(error.contains(QStringLiteral("overwrite")), qPrintable(error));
+    QVERIFY(resolveWritePath(profiles, inside, true, &absolute, &error));
+}
+
+void AgentToolsTest::serversListsProfilesWithoutSecrets()
+{
+    qputenv("M4_TOOLS_TEST_PW", "topsecret-value");
+    const QJsonObject servers = ok(QStringLiteral("servers"));
+    const QString text = QString::fromUtf8(QJsonDocument(servers).toJson());
+    qunsetenv("M4_TOOLS_TEST_PW");
+    QVERIFY2(text.contains(QStringLiteral("test-plc")), qPrintable(text));
+    QVERIFY2(!text.contains(QStringLiteral("topsecret-value")), qPrintable(text));
+    QCOMPARE(servers.value(QStringLiteral("sources")).toArray().size(), 0);
+}
+
+QTEST_GUILESS_MAIN(AgentToolsTest)
+
+#include "tst_agenttools.moc"

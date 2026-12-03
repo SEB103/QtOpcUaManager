@@ -179,7 +179,15 @@ void McpTest::handshakeAndToolsList()
               {QStringLiteral("method"), QStringLiteral("notifications/initialized")}});
     mcp.send(request(2, QStringLiteral("tools/list")));
     const QJsonObject list = mcp.waitFor(2);
-    QVERIFY(list.value(QStringLiteral("result")).toObject().value(QStringLiteral("tools")).isArray());
+    const QJsonArray tools = list.value(QStringLiteral("result")).toObject().value(QStringLiteral("tools")).toArray();
+    QStringList names;
+    for (const QJsonValue &tool : tools) {
+        names.append(tool.toObject().value(QStringLiteral("name")).toString());
+        QVERIFY(tool.toObject().value(QStringLiteral("annotations")).toObject()
+                    .value(QStringLiteral("readOnlyHint")).toBool());
+    }
+    for (const char *expected : {"servers", "snapshot_open", "find", "describe_type", "read", "export"})
+        QVERIFY2(names.contains(QLatin1String(expected)), expected);
     QCOMPARE(mcp.closeAndWait(5000), 0);
 }
 
