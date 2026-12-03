@@ -496,6 +496,18 @@ target_link_libraries(tst_serverprofiles
 
 add_test(NAME ServerProfiles.Unit COMMAND tst_serverprofiles)
 
+qt_add_executable(tst_mcpserver
+    unit/tst_mcpserver.cpp
+)
+
+target_link_libraries(tst_mcpserver
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::Test
+)
+
+add_test(NAME McpServer.Unit COMMAND tst_mcpserver)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )
