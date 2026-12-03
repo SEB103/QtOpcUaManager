@@ -597,6 +597,7 @@ add_test(NAME Cli.Integration COMMAND tst_cli)
 # twin project served by OpcUaServerRuntime -> Qt OPC UA client.
 qt_add_executable(tst_twinruntime
     integration/tst_twinruntime.cpp
+    integration/plcfixture.h
 )
 
 target_link_libraries(tst_twinruntime
