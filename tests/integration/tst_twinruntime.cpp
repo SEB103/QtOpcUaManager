@@ -50,6 +50,7 @@ namespace {
 constexpr UA_UInt16 kFixturePort = 48451;
 constexpr quint16 kTwinPort = 48452;
 constexpr quint16 kOldTwinPort = 48453;
+constexpr quint16 kSupertypeTwinPort = 48455;
 constexpr UA_UInt32 kMaxNodesPerRead = 77;
 
 const QString kRoot = QStringLiteral("ns=3;s=V_HMI");
@@ -458,6 +459,12 @@ private slots:
     void rejectsWrongEncoding();
     /*! A snapshot NodeId that cannot be parsed stops the twin instead of inventing an id. */
     void invalidNodeIdStopsTwin();
+    /*!
+        A type whose captured supertype open62541 rejects (a CODESYS ObjectType
+        below the Enumeration DataType) is created below its standard base type
+        and reported, instead of stopping the twin.
+    */
+    void rejectedSupertypeFallsBack();
 
     /*!
         A snapshot of the twin differs from the source snapshot only by listed
@@ -926,6 +933,51 @@ void TwinRuntimeTest::invalidNodeIdStopsTwin()
     const QByteArray output = runtime.readAll();
     QVERIFY2(!output.contains("READY"), output.constData());
     QVERIFY2(output.contains("ns=3;x=V_HMI.Count"), output.constData());
+}
+
+void TwinRuntimeTest::rejectedSupertypeFallsBack()
+{
+    QFile file(m_snapshot);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonArray catalog = document.value(QStringLiteral("typeCatalog")).toArray();
+    QString changedType;
+    for (qsizetype i = 0; i < catalog.size() && changedType.isEmpty(); ++i) {
+        QJsonObject entry = catalog.at(i).toObject();
+        if (entry.value(QStringLiteral("nodeClass")).toString() != QLatin1String("ObjectType"))
+            continue;
+        changedType = entry.value(QStringLiteral("nodeId")).toString();
+        entry.insert(QStringLiteral("superTypeId"), QStringLiteral("ns=0;i=29"));
+        catalog.replace(i, entry);
+    }
+    QVERIFY2(!changedType.isEmpty(), "the fixture snapshot has no ObjectType in its catalog");
+    document.insert(QStringLiteral("typeCatalog"), catalog);
+    const QString snapshot = m_dir.filePath(QStringLiteral("supertype.uasnapshot.json"));
+    QFile out(snapshot);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    out.write(QJsonDocument(document).toJson());
+    out.close();
+
+    const QString project = m_dir.filePath(QStringLiteral("supertype.uaserver"));
+    QVERIFY(writeProject(project, snapshot, kSupertypeTwinPort));
+    QProcess runtime;
+    QStringList lines;
+    const bool ready = startRuntime(runtime, project, kSupertypeTwinPort, &lines);
+    const QString report = lines.join(QLatin1Char('\n'));
+    if (ready) {
+        std::unique_ptr<QOpcUaClient> client = connectTo(kSupertypeTwinPort);
+        QVERIFY(client);
+        QCOMPARE(readValue(client.get(), kXOn).toBool(), true);
+        client->disconnectFromEndpoint();
+        runtime.write("STOP\n");
+        runtime.closeWriteChannel();
+        if (!runtime.waitForFinished(5000))
+            runtime.kill();
+    }
+    QVERIFY2(ready, qPrintable(report));
+    QVERIFY2(report.contains(changedType) && report.contains(QStringLiteral("ns=0;i=29")),
+             qPrintable(report));
 }
 
 void TwinRuntimeTest::cleanupTestCase()

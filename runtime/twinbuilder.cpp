@@ -598,7 +598,21 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
                 continue;
             if (spec.entry.superTypeId.isEmpty())
                 ++unknownSupertypes;
-            const UA_StatusCode status = addType(server, spec);
+            UA_StatusCode status = addType(server, spec);
+            // A source may name a supertype open62541 cannot derive from (CODESYS
+            // reports ObjectTypes below the Enumeration DataType); the type is then
+            // created below the standard base type of its NodeClass.
+            if (status == UA_STATUSCODE_BADPARENTNODEIDINVALID && !super.isEmpty()) {
+                TypeSpec fallback = spec;
+                fallback.entry.superTypeId.clear();
+                status = addType(server, fallback);
+                if (status == UA_STATUSCODE_GOOD) {
+                    report->simplifications.append(
+                        QStringLiteral("type %1: supertype %2 is rejected; the standard base "
+                                       "type is used")
+                            .arg(spec.entry.nodeId, super));
+                }
+            }
             if (status != UA_STATUSCODE_GOOD) {
                 *error = QStringLiteral("failed to add type %1: %2")
                              .arg(spec.entry.nodeId, QString::fromLatin1(UA_StatusCode_name(status)));
