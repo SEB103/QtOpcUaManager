@@ -885,6 +885,19 @@ void OpcUaService::browseForClone(const QString &rootNodeId, quint64 requestId,
     // Browse/BrowseNext over an own open62541 session when the live session is
     // None with anonymous or plain user-name login; otherwise Qt OPC UA browses.
     browser->setDirectBrowse(directBrowseConnectionFor(m_client->endpoint(), m_authInfo));
+    switch (m_authInfo.authenticationType()) {
+    case QOpcUaUserTokenPolicy::TokenType::Username:
+        browser->setSessionAuthentication(
+            QStringLiteral("UserName"),
+            m_authInfo.authenticationData().value<std::pair<QString, QString>>().first);
+        break;
+    case QOpcUaUserTokenPolicy::TokenType::Certificate:
+        browser->setSessionAuthentication(QStringLiteral("Certificate"), QString());
+        break;
+    default:
+        browser->setSessionAuthentication(QStringLiteral("Anonymous"), QString());
+        break;
+    }
     m_cloneBrowser = browser;
     connect(browser, &CloneBrowser::progress, this, &OpcUaService::cloneProgress);
     connect(browser, &CloneBrowser::finished, this, &OpcUaService::cloneSnapshotReady);

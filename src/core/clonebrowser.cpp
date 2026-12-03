@@ -421,6 +421,18 @@ void CloneBrowser::connectBrowseProvider()
 }
 
 /*!
+ * \brief Records the authentication of the session in the completion.
+ * \param authentication "Anonymous", "UserName" or "Certificate".
+ * \param userName User name of a "UserName" session; empty otherwise.
+ */
+void CloneBrowser::setSessionAuthentication(const QString &authentication,
+                                            const QString &userName)
+{
+    m_completion.server.authentication = authentication;
+    m_completion.server.userName = userName;
+}
+
+/*!
  * \brief Starts the traversal at the root node and arms the timers.
  */
 void CloneBrowser::start()
@@ -2033,6 +2045,19 @@ void CloneBrowser::finish(CloneCompletion::State state)
     }
 
     startIdentityRead();
+    if (m_options.captureTwinFacts) {
+        m_factsPending = true;
+        auto *facts = new TwinFactsReader(m_client, m_rootNodeId, this);
+        connect(facts, &TwinFactsReader::finished, this, [this, facts]() {
+            m_completion.ancestors = facts->ancestors();
+            m_completion.server.operationLimits = facts->operationLimits();
+            m_completion.server.serverCapabilities = facts->serverCapabilities();
+            facts->deleteLater();
+            m_factsPending = false;
+            publishIfReady();
+        });
+        facts->start();
+    }
     if (!typeIds.isEmpty()) {
         m_resolverPending = true;
         m_resolver = new DataTypeResolver(m_client, this);
@@ -2127,7 +2152,7 @@ void CloneBrowser::applyIdentity(const QList<QOpcUaReadResult> &results)
  */
 void CloneBrowser::publishIfReady()
 {
-    if (m_published || m_resolverPending || m_identityPending)
+    if (m_published || m_resolverPending || m_identityPending || m_factsPending)
         return;
     m_published = true;
     publishResult();

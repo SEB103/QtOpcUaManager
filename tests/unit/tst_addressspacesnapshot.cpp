@@ -112,6 +112,9 @@ private slots:
     /*! browseIndex and browse.childrenTruncated are written only when known or set. */
     void writesBrowseOrderAndTruncation();
 
+    /*! Operation limits, capabilities, the session identity and the ancestors are written. */
+    void writesTwinFacts();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -801,6 +804,41 @@ void AddressSpaceSnapshotTest::writesBrowseOrderAndTruncation()
     QVERIFY(!other.contains(QStringLiteral("browseIndex")));
     QVERIFY(!other.value(QStringLiteral("browse")).toObject()
                  .contains(QStringLiteral("childrenTruncated")));
+}
+
+void AddressSpaceSnapshotTest::writesTwinFacts()
+{
+    SnapshotInput input = inputWith({probeNode()});
+    input.completion.server.operationLimits.insert(QStringLiteral("MaxNodesPerRead"), 100);
+    input.completion.server.serverCapabilities.insert(QStringLiteral("MaxArrayLength"), 5000);
+    input.completion.server.authentication = QStringLiteral("UserName");
+    input.completion.server.userName = QStringLiteral("operator");
+    input.completion.ancestors = {
+        AncestorNode{QStringLiteral("ns=1;s=App"), QStringLiteral("App"), 1, QStringLiteral("App"), 1,
+                     QStringLiteral("ns=0;i=35"), QStringLiteral("ns=0;i=61")},
+        AncestorNode{QStringLiteral("ns=1;s=Root"), {}, 0, {}, 0, QStringLiteral("ns=0;i=47"),
+                     QStringLiteral("ns=0;i=58")}};
+    const QJsonObject document = AddressSpaceSnapshot::toJson(input);
+    const QJsonObject server = document.value(QStringLiteral("server")).toObject();
+    QCOMPARE(server.value(QStringLiteral("operationLimits")).toObject()
+                 .value(QStringLiteral("MaxNodesPerRead")).toInt(), 100);
+    QCOMPARE(server.value(QStringLiteral("serverCapabilities")).toObject()
+                 .value(QStringLiteral("MaxArrayLength")).toInt(), 5000);
+    QCOMPARE(server.value(QStringLiteral("authentication")).toString(), QStringLiteral("UserName"));
+    QCOMPARE(server.value(QStringLiteral("userName")).toString(), QStringLiteral("operator"));
+    const QJsonArray ancestors = document.value(QStringLiteral("ancestors")).toArray();
+    QCOMPARE(ancestors.size(), 2);
+    const QJsonObject app = ancestors.at(0).toObject();
+    QCOMPARE(app.value(QStringLiteral("nodeId")).toString(), QStringLiteral("ns=1;s=App"));
+    QCOMPARE(app.value(QStringLiteral("nodeClass")).toString(), QStringLiteral("Object"));
+    QCOMPARE(app.value(QStringLiteral("referenceTypeId")).toString(), QStringLiteral("ns=0;i=35"));
+    QCOMPARE(app.value(QStringLiteral("typeDefinition")).toString(), QStringLiteral("ns=0;i=61"));
+    QVERIFY(!ancestors.at(1).toObject().contains(QStringLiteral("browseName")));
+
+    const QJsonObject plain = AddressSpaceSnapshot::toJson(inputWith({probeNode()}));
+    QVERIFY(!plain.contains(QStringLiteral("ancestors")));
+    QVERIFY(!plain.value(QStringLiteral("server")).toObject()
+                 .contains(QStringLiteral("operationLimits")));
 }
 
 void AddressSpaceSnapshotTest::omitsUnreadValueRank()

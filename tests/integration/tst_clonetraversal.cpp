@@ -283,6 +283,8 @@ public:
         // request carries at most 100 nodes, like on the PLC.
         config.maxReferencesPerNode = 1000;
         config.maxNodesPerBrowse = 100;
+        // Published as OperationLimits/MaxNodesPerRead for the twin facts.
+        config.maxNodesPerRead = 200;
         m_server = UA_Server_newWithConfig(&config);
         if (!m_server)
             return false;
@@ -897,6 +899,15 @@ private slots:
 
     /*! A node whose children the node limit dropped is marked. */
     void marksChildrenCutByNodeLimit();
+
+    /*! With twin facts, the server's operation limits are captured. */
+    void capturesServerFacts();
+
+    /*! With twin facts, the path from Objects to the root is captured. */
+    void capturesAncestors();
+
+    /*! The session's authentication is recorded without a password. */
+    void recordsSessionAuthentication();
 
     /*! The direct session reports a refused Browse as Failed with its status. */
     void directBrowseRecordsDeniedBrowse();
@@ -2280,6 +2291,50 @@ void CloneTraversalTest::marksChildrenCutByNodeLimit()
     for (const CloneNode &node : result.nodes)
         marked += node.childrenTruncated ? 1 : 0;
     QCOMPARE(marked, 1);
+}
+
+void CloneTraversalTest::capturesServerFacts()
+{
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    const Result result = run(m_server.nodeId("Order"), options);
+    QVERIFY(result.finished);
+    const ServerIdentity &server = result.completion.server;
+    QCOMPARE(server.operationLimits.value(QStringLiteral("MaxNodesPerBrowse")), quint32(100));
+    QCOMPARE(server.operationLimits.value(QStringLiteral("MaxNodesPerRead")), quint32(200));
+    QVERIFY(server.serverCapabilities.contains(QStringLiteral("MaxBrowseContinuationPoints")));
+}
+
+void CloneTraversalTest::capturesAncestors()
+{
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    options.captureRoot = true;
+    const Result result = run(m_server.nodeId("Plant"), options);
+    QVERIFY(result.finished);
+    const QList<AncestorNode> &ancestors = result.completion.ancestors;
+    QCOMPARE(ancestors.size(), 2);
+    QCOMPARE(ancestors.at(0).nodeId, m_server.nodeId("Area"));
+    QCOMPARE(ancestors.at(0).browseName, QStringLiteral("Area"));
+    QCOMPARE(ancestors.at(0).nodeClass, 1);
+    QCOMPARE(ancestors.at(1).nodeId, m_server.nodeId("Plant"));
+    for (const AncestorNode &ancestor : ancestors) {
+        QCOMPARE(ancestor.referenceTypeId, QStringLiteral("ns=0;i=35"));
+        QCOMPARE(ancestor.typeDefinitionId, QStringLiteral("ns=0;i=61"));
+    }
+}
+
+void CloneTraversalTest::recordsSessionAuthentication()
+{
+    auto *browser = new CloneBrowser(m_client, m_server.nodeId("Order"), 1, CloneOptions());
+    browser->setSessionAuthentication(QStringLiteral("UserName"), QStringLiteral("operator"));
+    QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
+    browser->start();
+    QVERIFY(finishedSpy.wait(30000));
+    const CloneCompletion completion = finishedSpy.takeFirst().at(3).value<CloneCompletion>();
+    QCOMPARE(completion.server.authentication, QStringLiteral("UserName"));
+    QCOMPARE(completion.server.userName, QStringLiteral("operator"));
+    delete browser;
 }
 
 void CloneTraversalTest::cleanupTestCase()

@@ -27,7 +27,15 @@
     \list
     \li \c format and \c formatVersion identify the file; \c created and
         \c generator say when and by which application it was written.
-    \li \c server holds the endpoint, security and BuildInfo of the source server.
+    \li \c server holds the endpoint, security and BuildInfo of the source server,
+        the session's \c authentication and \c userName (never a password) and,
+        for snapshots, the server's \c operationLimits and \c serverCapabilities.
+    \li \c ancestors (snapshots of a node) lists the path from the Objects
+        folder down to the root: NodeId, names, NodeClass, the reference type
+        from the parent and the TypeDefinition of each node; the root is last.
+    \li Each node's \c browseIndex is its position in its parent's Browse
+        result (the declaration order on CODESYS); \c browse.childrenTruncated
+        marks a node whose children the node limit dropped.
     \li \c namespaces lists the NamespaceArray with each index.
     \li \c scope, \c limits and \c completion describe what was browsed
         (\c scope.strategy: \c strict or \c fast), with which limits and
@@ -520,6 +528,18 @@ QJsonObject serverObject(const ServerIdentity &server)
     add("buildNumber", server.buildNumber);
     if (server.buildDate.isValid())
         object.insert(QStringLiteral("buildDate"), isoUtc(server.buildDate));
+    add("authentication", server.authentication);
+    add("userName", server.userName);
+    const auto addLimits = [&object](const char *key, const QMap<QString, quint32> &limits) {
+        if (limits.isEmpty())
+            return;
+        QJsonObject values;
+        for (auto it = limits.cbegin(); it != limits.cend(); ++it)
+            values.insert(it.key(), double(it.value()));
+        object.insert(QLatin1String(key), values);
+    };
+    addLimits("operationLimits", server.operationLimits);
+    addLimits("serverCapabilities", server.serverCapabilities);
     return object;
 }
 
@@ -654,7 +674,7 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
     if (!input.scope.strategy.isEmpty())
         scope.insert(QStringLiteral("strategy"), input.scope.strategy);
 
-    return {
+    QJsonObject document{
         {QStringLiteral("format"), formatName()},
         {QStringLiteral("formatVersion"), kFormatVersion},
         {QStringLiteral("created"), isoUtc(input.created)},
@@ -672,6 +692,29 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
         {QStringLiteral("nodes"), nodes},
         {QStringLiteral("diagnostics"), diagnostics},
     };
+    if (!input.completion.ancestors.isEmpty()) {
+        QJsonArray ancestors;
+        for (const AncestorNode &ancestor : input.completion.ancestors) {
+            QJsonObject object{{QStringLiteral("nodeId"), ancestor.nodeId}};
+            if (!ancestor.browseName.isEmpty()) {
+                object.insert(QStringLiteral("browseName"),
+                              QJsonObject{{QStringLiteral("namespaceIndex"),
+                                           int(ancestor.browseNameNamespace)},
+                                          {QStringLiteral("name"), ancestor.browseName}});
+            }
+            if (!ancestor.displayName.isEmpty())
+                object.insert(QStringLiteral("displayName"), ancestor.displayName);
+            if (ancestor.nodeClass != 0)
+                object.insert(QStringLiteral("nodeClass"), nodeClassName(ancestor.nodeClass));
+            if (!ancestor.referenceTypeId.isEmpty())
+                object.insert(QStringLiteral("referenceTypeId"), ancestor.referenceTypeId);
+            if (!ancestor.typeDefinitionId.isEmpty())
+                object.insert(QStringLiteral("typeDefinition"), ancestor.typeDefinitionId);
+            ancestors.append(object);
+        }
+        document.insert(QStringLiteral("ancestors"), ancestors);
+    }
+    return document;
 }
 
 /*!

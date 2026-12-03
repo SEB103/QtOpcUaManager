@@ -48,6 +48,8 @@ target_sources(OpcUaCore
         core/snapshotrequest.h
         core/snapshotvaluecodec.cpp
         core/snapshotvaluecodec.h
+        core/twinfactsreader.cpp
+        core/twinfactsreader.h
         core/structurednodereader.cpp
         core/structurednodereader.h
         models/attributesmodel.cpp

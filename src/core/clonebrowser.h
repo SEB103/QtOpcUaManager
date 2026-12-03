@@ -19,6 +19,7 @@
 
 #include "datatyperesolver.h"
 #include "directbrowseconnection.h"
+#include "twinfactsreader.h"
 
 class BrowseProvider;
 struct BrowseResultItem;
@@ -264,6 +265,11 @@ struct CloneOptions
     bool readValues = true;
     /** Whether the root node itself is captured as the first node. */
     bool captureRoot = false;
+    /**
+     * Whether the facts a static twin needs are read after the traversal: the
+     * ancestors of the root and the server's operation limits (Read and Browse only).
+     */
+    bool captureTwinFacts = false;
 };
 
 Q_DECLARE_METATYPE(CloneOptions)
@@ -291,6 +297,14 @@ struct ServerIdentity
     QString buildNumber;
     /** BuildInfo BuildDate; invalid when not read. */
     QDateTime buildDate;
+    /** OperationLimits answered Good, by BrowseName; read only with twin facts. */
+    QMap<QString, quint32> operationLimits;
+    /** ServerCapabilities limits answered Good, by BrowseName; read only with twin facts. */
+    QMap<QString, quint32> serverCapabilities;
+    /** Authentication of the session: "Anonymous", "UserName" or "Certificate"; empty when unknown. */
+    QString authentication;
+    /** User name of a "UserName" session; never the password. */
+    QString userName;
 };
 
 /** Breakdown of the work of a running clone traversal. */
@@ -398,6 +412,8 @@ struct CloneCompletion
     qint64 elapsedMs = 0;
     /** Server the traversal ran against; not read for a cancelled traversal. */
     ServerIdentity server;
+    /** Path from the Objects folder to the root (Objects child first, root last); twin facts only. */
+    QList<AncestorNode> ancestors;
 
     /** Returns whether the traversal finished within its limits. */
     bool isComplete() const { return state == State::Complete; }
@@ -440,6 +456,12 @@ public:
      * is usable; otherwise, or when the session cannot be opened, Qt OPC UA browses.
      */
     void setDirectBrowse(const DirectBrowseConnection &connection);
+
+    /**
+     * Records the authentication of the session (\a authentication: "Anonymous",
+     * "UserName" or "Certificate", and \a userName) in the completion; never a password.
+     */
+    void setSessionAuthentication(const QString &authentication, const QString &userName);
 
     /** Starts the traversal; finished() reports the result. */
     void start();
@@ -623,6 +645,7 @@ private:
     QMetaObject::Connection m_identityConnection; //!< Claims the server identity read.
     bool m_resolverPending = false;           //!< Final type resolution still running.
     bool m_identityPending = false;           //!< Server identity read still running.
+    bool m_factsPending = false;              //!< Twin facts read still running.
     bool m_published = false;                 //!< finished() was emitted.
     QTimer *m_overallTimer = nullptr;         //!< Overall time limit.
     QTimer *m_idleTimer = nullptr;            //!< Restarted on every response.
