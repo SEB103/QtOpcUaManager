@@ -74,6 +74,11 @@ QStringList knownSimplifications(const TwinModel &model)
             "the snapshot has no browse order, ancestors or type catalog: structures are served "
             "by field only and missing types are replaced by base types"));
     }
+    if (model.typeCatalogMissing > 0) {
+        list.append(QStringLiteral("type catalog incomplete: %1 type(s) could not be described; "
+                                   "their nodes use the standard base types")
+                        .arg(model.typeCatalogMissing));
+    }
     if (model.ancestors.isEmpty())
         list.append(QStringLiteral("no ancestors captured: the snapshot root is placed below Objects"));
     if (!model.serverCapabilities.isEmpty()) {

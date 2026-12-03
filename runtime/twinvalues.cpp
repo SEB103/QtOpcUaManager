@@ -69,13 +69,17 @@ int typeIndex(const QString &name)
  */
 UA_String allocString(const QString &text)
 {
-    const QByteArray utf8 = text.toUtf8();
     UA_String out = UA_STRING_NULL;
-    if (!utf8.isNull()) {
-        UA_ByteString_allocBuffer(&out, size_t(utf8.size()));
-        if (utf8.size() > 0)
-            std::memcpy(out.data, utf8.constData(), size_t(utf8.size()));
+    if (text.isNull())
+        return out;
+    const QByteArray utf8 = text.toUtf8();
+    if (utf8.isEmpty()) {
+        // An empty string is not a null string: on the wire length 0, not -1.
+        out.data = static_cast<UA_Byte *>(UA_EMPTY_ARRAY_SENTINEL);
+        return out;
     }
+    UA_ByteString_allocBuffer(&out, size_t(utf8.size()));
+    std::memcpy(out.data, utf8.constData(), size_t(utf8.size()));
     return out;
 }
 
@@ -99,18 +103,20 @@ bool setElement(int index, const QVariant &value, void *target)
     case UA_TYPES_FLOAT: *static_cast<UA_Float *>(target) = value.toFloat(); return true;
     case UA_TYPES_DOUBLE: *static_cast<UA_Double *>(target) = value.toDouble(); return true;
     case UA_TYPES_STRING:
-        *static_cast<UA_String *>(target) =
-            value.isNull() ? UA_STRING_NULL : allocString(value.toString());
+        *static_cast<UA_String *>(target) = allocString(value.isValid() ? value.toString() : QString());
         return true;
     case UA_TYPES_BYTESTRING: {
-        const QByteArray bytes = value.toByteArray();
+        const QByteArray bytes = value.isValid() ? value.toByteArray() : QByteArray();
         UA_ByteString *out = static_cast<UA_ByteString *>(target);
         UA_ByteString_init(out);
-        if (!bytes.isNull()) {
-            UA_ByteString_allocBuffer(out, size_t(bytes.size()));
-            if (bytes.size() > 0)
-                std::memcpy(out->data, bytes.constData(), size_t(bytes.size()));
+        if (bytes.isNull())
+            return true;
+        if (bytes.isEmpty()) {
+            out->data = static_cast<UA_Byte *>(UA_EMPTY_ARRAY_SENTINEL);
+            return true;
         }
+        UA_ByteString_allocBuffer(out, size_t(bytes.size()));
+        std::memcpy(out->data, bytes.constData(), size_t(bytes.size()));
         return true;
     }
     case UA_TYPES_DATETIME: {
@@ -196,12 +202,18 @@ QVariant elementValue(const UA_DataType *type, const void *data)
         return *static_cast<const UA_Double *>(data);
     if (type == &UA_TYPES[UA_TYPES_STRING]) {
         const UA_String *s = static_cast<const UA_String *>(data);
-        if (!s->data && s->length == 0)
+        if (!s->data)
             return QVariant();
+        if (s->length == 0)
+            return QStringLiteral("");
         return QString::fromUtf8(reinterpret_cast<const char *>(s->data), qsizetype(s->length));
     }
     if (type == &UA_TYPES[UA_TYPES_BYTESTRING]) {
         const UA_ByteString *s = static_cast<const UA_ByteString *>(data);
+        if (!s->data)
+            return QVariant();
+        if (s->length == 0)
+            return QByteArray("");
         return QByteArray(reinterpret_cast<const char *>(s->data), qsizetype(s->length));
     }
     if (type == &UA_TYPES[UA_TYPES_DATETIME]) {

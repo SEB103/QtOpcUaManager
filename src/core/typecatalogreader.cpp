@@ -40,7 +40,7 @@ constexpr int kConcurrentTypes = 4;
 
 /*!
  * \internal
- * \brief Time in milliseconds after which the reader reports what it has.
+ * \brief Time in milliseconds without any answer after which the reader reports what it has.
  */
 constexpr int kTimeoutMs = 30000;
 
@@ -128,7 +128,12 @@ void TypeCatalogReader::start()
         finish();
         return;
     }
-    QTimer::singleShot(kTimeoutMs, this, [this]() { finish(); });
+    // An idle timeout, restarted by every answer: a large catalog on a slow
+    // server may take long, a server that stops answering may not.
+    m_idle = new QTimer(this);
+    m_idle->setSingleShot(true);
+    connect(m_idle, &QTimer::timeout, this, [this]() { finish(); });
+    m_idle->start(kTimeoutMs);
     pump();
 }
 
@@ -140,7 +145,8 @@ QList<TypeCatalogEntry> TypeCatalogReader::entries() const
     QList<TypeCatalogEntry> result;
     for (const QString &typeId : m_order) {
         const auto it = m_entries.constFind(typeId);
-        if (it != m_entries.constEnd())
+        // A type whose attributes never arrived describes nothing.
+        if (it != m_entries.constEnd() && m_described.contains(typeId))
             result.append(it.value());
     }
     return result;
@@ -210,6 +216,8 @@ void TypeCatalogReader::startType(const QString &typeId)
                     entry.nodeClass = static_cast<int>(
                         node->attribute(QOpcUa::NodeAttribute::NodeClass).value<QOpcUa::NodeClass>());
                 }
+                if (entry.nodeClass != 0 && !entry.browseName.isEmpty())
+                    m_described.insert(typeId);
                 if (good(QOpcUa::NodeAttribute::IsAbstract))
                     entry.isAbstract = node->attribute(QOpcUa::NodeAttribute::IsAbstract).toBool();
                 if (good(QOpcUa::NodeAttribute::InverseName)) {
@@ -298,6 +306,8 @@ void TypeCatalogReader::startType(const QString &typeId)
  */
 void TypeCatalogReader::settleType(const QString &typeId)
 {
+    if (m_idle)
+        m_idle->start(kTimeoutMs);
     auto it = m_pending.find(typeId);
     if (it == m_pending.end() || --it->open > 0)
         return;
@@ -316,6 +326,8 @@ void TypeCatalogReader::finish()
     if (m_finished)
         return;
     m_finished = true;
+    if (m_idle)
+        m_idle->stop();
     for (const Pending &pending : std::as_const(m_pending))
         pending.node->disconnect(this);
     emit finished();

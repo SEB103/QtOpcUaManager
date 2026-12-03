@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 /*!
     \page twin-structure-layouts.html
@@ -141,7 +142,10 @@ bool encodeScalar(QByteArray &out, const QString &builtIn, int width, const QVar
         std::memcpy(&bits, &d, sizeof(bits));
         put<quint64>(out, bits);
     } else if (builtIn == QLatin1String("String") || builtIn == QLatin1String("ByteString")) {
-        if (!value.isValid() || value.isNull()) {
+        const bool null = !value.isValid()
+                          || (value.typeId() == QMetaType::QString && value.toString().isNull())
+                          || (value.typeId() == QMetaType::QByteArray && value.toByteArray().isNull());
+        if (null) {
             put<qint32>(out, -1);
         } else {
             const QByteArray bytes = builtIn == QLatin1String("String")
@@ -257,8 +261,11 @@ bool decodeScalar(const QByteArray &in, qsizetype &pos, const QString &builtIn, 
             return false;
         const QByteArray bytes = in.mid(pos, length);
         pos += length;
-        *value = builtIn == QLatin1String("String") ? QVariant(QString::fromUtf8(bytes))
-                                                    : QVariant(bytes);
+        // An empty value stays empty (not null), like a zero-length string on the wire.
+        if (builtIn == QLatin1String("String"))
+            *value = length == 0 ? QVariant(QStringLiteral("")) : QVariant(QString::fromUtf8(bytes));
+        else
+            *value = length == 0 ? QVariant(QByteArray("")) : QVariant(bytes);
         return true;
     }
     if (builtIn == QLatin1String("DateTime")) {
@@ -314,6 +321,8 @@ bool encodeFields(QByteArray &out, const QString &typeId, const QHash<QString, L
         const Field &field = it->fields.at(i);
         if (field.valueRank >= 1) {
             const QVariantList elements = values.at(i).toList();
+            if (field.elementCount >= 0 && elements.size() != field.elementCount)
+                return false;
             put<qint32>(out, qint32(elements.size()));
             for (const QVariant &element : elements) {
                 if (!encodeElement(out, field, layouts, element, depth))
@@ -359,7 +368,8 @@ bool decodeFields(const QByteArray &in, qsizetype &pos, const QString &typeId,
     for (const Field &field : it->fields) {
         if (field.valueRank >= 1) {
             qint32 count;
-            if (!take(in, pos, &count) || count < -1 || count > in.size())
+            if (!take(in, pos, &count) || count < 0 || count > in.size()
+                || (field.elementCount >= 0 && count != field.elementCount))
                 return false;
             QVariantList elements;
             for (qint32 e = 0; e < count; ++e) {
@@ -392,7 +402,14 @@ QByteArray capturedBody(const TwinNode &node)
 
 /*!
  * \internal
- * \brief Builds the layouts of structure DataTypes, nested types first.
+ * \brief Builds and verifies the layouts of structure DataTypes.
+ *
+ * Fields are derived first for every type. Each type is then decided once,
+ * after the types nested in it: it is served whole only when every nested type
+ * is, its encoding id is known and its own enumeration widths reproduce its
+ * captured body (or, without a body, it has no enumeration of its own). A type
+ * only ever changes its own fields, so the result does not depend on the order
+ * in which types are visited.
  */
 class LayoutBuilder
 {
@@ -405,17 +422,22 @@ public:
             if (type.builtInBase == QLatin1String("Structure"))
                 layoutOf(type.nodeId);
         }
-        for (auto it = m_layouts.begin(); it != m_layouts.end(); ++it)
-            verify(it.key());
+        const QStringList types = m_layouts.keys();
+        for (const QString &typeId : types)
+            decide(typeId);
         return m_layouts;
     }
 
 private:
-    /*! Returns the scalar instance of \a typeId to derive the members from. */
+    /*!
+     * \internal
+     * \brief Returns the scalar instance of \a typeId to derive the members from, or -1.
+     * \param typeId Structure DataType.
+     */
     qsizetype instanceOf(const QString &typeId) const
     {
-        const DataTypeInfo type = m_model.dataTypes.value(typeId);
-        const qsizetype probe = m_model.indexOf(type.probeNodeId);
+        // The probe may be an array of structures; its elements are the instances.
+        const qsizetype probe = verification(typeId).first;
         if (probe >= 0)
             return probe;
         qsizetype candidate = -1;
@@ -431,35 +453,92 @@ private:
         return candidate;
     }
 
-    /*! Derives (once) the layout of \a typeId; nested types are derived first. */
-    const Layout &layoutOf(const QString &typeId)
+    /*!
+     * \internal
+     * \brief Returns the instance and the captured body to verify \a typeId with.
+     * \param typeId Structure DataType.
+     *
+     * A scalar probe verifies with its own body; an array probe (an array of
+     * structures read whole) with the body of its first element and the
+     * members of the first element node. Returns -1 and an empty body when the
+     * type has no usable probe.
+     */
+    std::pair<qsizetype, QByteArray> verification(const QString &typeId) const
     {
-        const auto known = m_layouts.constFind(typeId);
-        if (known != m_layouts.constEnd())
-            return known.value();
-        Layout &layout = m_layouts[typeId];
+        const qsizetype probe = m_model.indexOf(m_model.dataTypes.value(typeId).probeNodeId);
+        if (probe < 0)
+            return {-1, {}};
+        const TwinNode &node = m_model.nodes.at(probe);
+        if (node.valueRank < 1)
+            return {probe, capturedBody(node)};
+        const QList<qsizetype> elements = memberIndices(m_model, node.nodeId);
+        const QVariantList bodies = node.hasValue ? node.value.toList() : QVariantList();
+        if (elements.isEmpty() || bodies.isEmpty())
+            return {-1, {}};
+        return {elements.first(), bodies.first().toMap().value(QStringLiteral("body")).toByteArray()};
+    }
+
+    /*!
+     * \internal
+     * \brief Returns why the members of \a node are not all known, or an empty string.
+     * \param node A structure instance or one of its members.
+     */
+    static QString incompleteReason(const TwinNode &node)
+    {
+        if (node.childrenTruncated)
+            return QStringLiteral("members incomplete: children cut by node limit");
+        if (!node.browseComplete)
+            return QStringLiteral("members incomplete: Browse of %1 failed or was skipped")
+                .arg(node.browseName);
+        return {};
+    }
+
+    /*!
+     * \internal
+     * \brief Returns the number of elements of the array member \a member, or -1 when unknown.
+     */
+    int elementCountOf(const TwinNode &member) const
+    {
+        if (!member.arrayDimensions.isEmpty() && member.arrayDimensions.first() > 0)
+            return int(member.arrayDimensions.first());
+        if (member.hasValue && member.value.typeId() == QMetaType::QVariantList)
+            return int(member.value.toList().size());
+        const QList<qsizetype> elements = memberIndices(m_model, member.nodeId);
+        return elements.isEmpty() ? -1 : int(elements.size());
+    }
+
+    /*!
+     * \internal
+     * \brief Derives (once) the fields of \a typeId from one of its instances.
+     * \param typeId Structure DataType.
+     */
+    void layoutOf(const QString &typeId)
+    {
+        if (m_layouts.contains(typeId))
+            return;
+        Layout layout;
         layout.dataTypeId = typeId;
         layout.encodingId = m_model.dataTypes.value(typeId).probeEncodingId;
         for (const TypeEntry &entry : m_model.catalog) {
             if (entry.nodeId == typeId && !entry.binaryEncodingId.isEmpty())
                 layout.encodingId = entry.binaryEncodingId;
         }
-        layout.reason = QStringLiteral("deriving");   // guards against cycles
+        m_layouts.insert(typeId, layout);
 
         const qsizetype instance = instanceOf(typeId);
         if (instance < 0) {
             m_layouts[typeId].reason = QStringLiteral("no instance with members");
-            return m_layouts[typeId];
+            return;
         }
         const TwinNode &node = m_model.nodes.at(instance);
-        if (node.childrenTruncated) {
-            m_layouts[typeId].reason = QStringLiteral("children cut by node limit");
-            return m_layouts[typeId];
+        if (const QString incomplete = incompleteReason(node); !incomplete.isEmpty()) {
+            m_layouts[typeId].reason = incomplete;
+            return;
         }
         const QList<qsizetype> members = memberIndices(m_model, node.nodeId);
         if (members.isEmpty()) {
             m_layouts[typeId].reason = QStringLiteral("no instance with members");
-            return m_layouts[typeId];
+            return;
         }
 
         QList<Field> fields;
@@ -483,64 +562,88 @@ private:
             } else if (type.builtInBase == QLatin1String("Structure")) {
                 field.builtIn = QStringLiteral("Structure");
                 field.nestedTypeId = member.dataTypeId;
-                const Layout &nested = layoutOf(member.dataTypeId);
-                if (nested.fields.isEmpty()) {
-                    reason = QStringLiteral("nested structure %1: %2").arg(field.name, nested.reason);
+                if (const QString incomplete = incompleteReason(member); !incomplete.isEmpty()) {
+                    reason = incomplete;
                     break;
                 }
+                layoutOf(member.dataTypeId);
             } else if (kScalarTypes.contains(type.builtInBase)) {
                 field.builtIn = type.builtInBase;
             } else {
                 reason = QStringLiteral("member type unknown: %1").arg(field.name);
                 break;
             }
+            if (field.valueRank >= 1) {
+                field.elementCount = elementCountOf(member);
+                if (field.elementCount < 0) {
+                    reason = QStringLiteral("array length unknown: %1").arg(field.name);
+                    break;
+                }
+            }
             fields.append(field);
         }
         Layout &result = m_layouts[typeId];
         if (!reason.isEmpty()) {
             result.reason = reason;
-            return result;
+            return;
         }
         result.fields = fields;
-        result.reason.clear();
-        return result;
     }
 
-    /*! Returns the enumeration fields reachable from \a typeId (nested types included). */
-    QList<Field *> enumerationFields(const QString &typeId, int depth = 0)
+    /*!
+     * \internal
+     * \brief Decides whether \a typeId is served whole; nested types are decided first.
+     * \param typeId Structure DataType.
+     *
+     * Only the fields of \a typeId change: its own enumeration widths are fitted
+     * to its captured body, nested types keep the widths they decided.
+     */
+    void decide(const QString &typeId)
     {
-        QList<Field *> result;
-        auto it = m_layouts.find(typeId);
-        if (depth > 32 || it == m_layouts.end())
-            return result;
-        for (Field &field : it->fields) {
-            if (field.builtIn == QLatin1String("Enumeration"))
-                result.append(&field);
-            else if (field.builtIn == QLatin1String("Structure"))
-                result += enumerationFields(field.nestedTypeId, depth + 1);
+        if (m_decided.contains(typeId))
+            return;
+        if (m_deciding.contains(typeId)) {
+            m_layouts[typeId].reason = QStringLiteral("nested structure cycle");
+            return;
         }
-        return result;
+        m_deciding.insert(typeId);
+        decideNow(typeId);
+        m_deciding.remove(typeId);
+        m_decided.insert(typeId);
     }
 
-    /*! Decides whether \a typeId is served whole and fits enumeration widths to its body. */
-    void verify(const QString &typeId)
+    void decideNow(const QString &typeId)
     {
-        Layout &layout = m_layouts[typeId];
-        if (layout.fields.isEmpty())
+        if (m_layouts.value(typeId).fields.isEmpty())
             return;
-        if (!m_model.includeValues) {
-            layout.reason = QStringLiteral("snapshot without values");
-            return;
-        }
-        const QList<Field *> enums = enumerationFields(typeId);
-        const qsizetype probe = m_model.indexOf(m_model.dataTypes.value(typeId).probeNodeId);
-        const QByteArray body = probe >= 0 ? capturedBody(m_model.nodes.at(probe)) : QByteArray();
-        if (body.isEmpty()) {
-            if (!enums.isEmpty()) {
-                layout.reason = QStringLiteral("enumeration width unknown (no captured body)");
+        for (const Field &field : m_layouts.value(typeId).fields) {
+            if (field.builtIn != QLatin1String("Structure"))
+                continue;
+            decide(field.nestedTypeId);
+            if (!m_layouts.value(field.nestedTypeId).encodable) {
+                m_layouts[typeId].reason =
+                    QStringLiteral("nested structure %1 is not served whole: %2")
+                        .arg(field.name, m_layouts.value(field.nestedTypeId).reason);
                 return;
             }
-            layout.wholeReadable = true;
+        }
+        if (!m_model.includeValues) {
+            m_layouts[typeId].reason = QStringLiteral("snapshot without values");
+            return;
+        }
+        QList<qsizetype> ownEnums;
+        for (qsizetype i = 0; i < m_layouts.value(typeId).fields.size(); ++i) {
+            if (m_layouts.value(typeId).fields.at(i).builtIn == QLatin1String("Enumeration"))
+                ownEnums.append(i);
+        }
+        const auto [probe, body] = verification(typeId);
+        if (body.isEmpty()) {
+            if (!ownEnums.isEmpty()) {
+                m_layouts[typeId].reason =
+                    QStringLiteral("enumeration width unknown (no captured body)");
+                return;
+            }
+            markEncodable(typeId, false);
             return;
         }
         bool ok = false;
@@ -550,26 +653,43 @@ private:
             m_layouts[typeId].reason = QStringLiteral("member value missing for verification");
             return;
         }
-        const QList<int> widths = enums.isEmpty() ? QList<int>{0} : QList<int>{4, 2, 1};
+        const QList<int> widths = ownEnums.isEmpty() ? QList<int>{0} : QList<int>{4, 2, 1};
         for (const int width : widths) {
-            for (Field *field : enums)
-                field->width = width;
+            for (const qsizetype index : ownEnums)
+                m_layouts[typeId].fields[index].width = width;
             bool encoded = false;
             if (encode(typeId, m_layouts, values, &encoded) == body && encoded) {
-                Layout &verified = m_layouts[typeId];
-                verified.wholeReadable = true;
-                verified.verified = true;
-                verified.reason.clear();
+                markEncodable(typeId, true);
                 return;
             }
         }
-        for (Field *field : enums)
-            field->width = 0;
+        for (const qsizetype index : ownEnums)
+            m_layouts[typeId].fields[index].width = 0;
         m_layouts[typeId].reason = QStringLiteral("does not match the captured body");
+    }
+
+    /*!
+     * \internal
+     * \brief Marks \a typeId encodable (\a verified against a captured body); it is
+     * served whole only with a known encoding id.
+     */
+    void markEncodable(const QString &typeId, bool verified)
+    {
+        Layout &layout = m_layouts[typeId];
+        layout.encodable = true;
+        layout.verified = verified;
+        layout.reason.clear();
+        if (layout.encodingId.isEmpty()) {
+            layout.reason = QStringLiteral("no encoding id known");
+            return;
+        }
+        layout.wholeReadable = true;
     }
 
     const TwinModel &m_model;
     QHash<QString, Layout> m_layouts;
+    QSet<QString> m_decided;
+    QSet<QString> m_deciding;
 };
 
 } // namespace

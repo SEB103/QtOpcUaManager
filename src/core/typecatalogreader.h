@@ -60,6 +60,9 @@ public:
     /** Returns the described types in the order they were first requested. */
     QList<TypeCatalogEntry> entries() const;
 
+    /** Returns the number of requested types whose attributes were not read (timeout or error). */
+    int missingCount() const { return int(m_order.size()) - int(m_described.size()); }
+
 signals:
     /** Emitted once when every type is described or the reader gave up. */
     void finished();
@@ -84,6 +87,8 @@ private:
     QStringList m_queue;                        //!< Ids waiting to be read.
     QHash<QString, TypeCatalogEntry> m_entries; //!< Described types by id.
     QHash<QString, Pending> m_pending;          //!< Types being read.
+    QSet<QString> m_described;                  //!< Types whose attributes were read.
+    class QTimer *m_idle = nullptr;             //!< Gives up when no answer arrives for a while.
     bool m_finished = false;                    //!< finished() was emitted.
 };
 

@@ -2205,7 +2205,7 @@
         <translation>Sitzungen: %1 · Sichere Kanäle: %2 · Laufzeit: %3 s</translation>
     </message>
     <message>
-        <location line="+332"/>
+        <location line="+342"/>
         <source>not provided by the server (a structure that contains a function block or another object)</source>
         <translation>vom Server nicht geliefert (eine Struktur, die einen Funktionsbaustein oder ein anderes Objekt enthält)</translation>
     </message>
@@ -2257,7 +2257,12 @@
         <translation>Ein Zwilling stellt seinen Snapshot bereit; sein Adressraum kann nicht bearbeitet werden.</translation>
     </message>
     <message>
-        <location line="+63"/>
+        <location line="+64"/>
+        <source>A twin has no designed address space to export; its nodes are in its snapshot.</source>
+        <translation>Ein Zwilling hat keinen entworfenen Adressraum zum Exportieren; seine Knoten stehen in seinem Snapshot.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Open a server project first.</source>
         <translation>Öffnen Sie zuerst ein Serverprojekt.</translation>
     </message>
@@ -2272,7 +2277,7 @@
         <translation>NodeSet2 exportiert.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Cannot import NodeSet2: %1</source>
         <translation>NodeSet2 kann nicht importiert werden: %1</translation>
     </message>
@@ -2323,12 +2328,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+701"/>
+        <location line="+705"/>
         <source>No OPC UA client is available.</source>
         <translation>Es ist kein OPC-UA-Client verfügbar.</translation>
     </message>
     <message>
-        <location line="-695"/>
+        <location line="-699"/>
         <source>A clone is already in progress.</source>
         <translation>Ein Klonvorgang läuft bereits.</translation>
     </message>
@@ -2398,7 +2403,7 @@
         <translation>%1 Variable(n) verwenden einen Ersatzdatentyp (Datum/Uhrzeit oder nicht unterstützter Typ).</translation>
     </message>
     <message>
-        <location line="+282"/>
+        <location line="+286"/>
         <source>Create or open a server project first.</source>
         <translation>Erstellen oder öffnen Sie zuerst ein Serverprojekt.</translation>
     </message>

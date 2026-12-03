@@ -43,6 +43,9 @@ private slots:
     /*! The address space of a twin is the snapshot's and cannot be edited. */
     void twinRefusesNodeEdits();
 
+    /*! NodeSet import and export are refused for a twin. */
+    void twinRefusesImportAndExport();
+
     /*!
         Results of other browse requests (such as a snapshot) are ignored, and a
         second browse is refused while one runs.
@@ -506,6 +509,21 @@ void ServerStudioCloneTest::twinRefusesNodeEdits()
     QVERIFY(studio.addFolder(QString(), QStringLiteral("Folder")).isEmpty());
     QVERIFY(studio.addVariable(QString(), QStringLiteral("V"), QStringLiteral("Double"), -1, true)
                 .isEmpty());
+    QVERIFY(!studio.dirty());
+}
+
+void ServerStudioCloneTest::twinRefusesImportAndExport()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString snapshot = dir.filePath(QStringLiteral("plc.uasnapshot.json"));
+    QVERIFY(writeMinimalSnapshot(snapshot));
+    ServerStudio studio;
+    QVERIFY(studio.newTwinFromSnapshot(snapshot, dir.filePath(QStringLiteral("twin.uaserver"))));
+    QVERIFY(!studio.exportNodeSet(dir.filePath(QStringLiteral("out.xml"))));
+    QVERIFY(!QFileInfo::exists(dir.filePath(QStringLiteral("out.xml"))));
+    QVERIFY(!studio.importNodeSet(dir.filePath(QStringLiteral("in.xml"))));
+    QVERIFY(studio.isTwin());
     QVERIFY(!studio.dirty());
 }
 

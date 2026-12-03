@@ -417,6 +417,8 @@ struct CloneCompletion
     QList<AncestorNode> ancestors;
     /** Types outside namespace 0 referenced by the nodes and ancestors; twin facts only. */
     QList<TypeCatalogEntry> typeCatalog;
+    /** Referenced types the catalog could not describe (timeout or error); twin facts only. */
+    int typeCatalogMissing = 0;
 
     /** Returns whether the traversal finished within its limits. */
     bool isComplete() const { return state == State::Complete; }

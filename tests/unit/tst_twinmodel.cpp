@@ -24,6 +24,8 @@ private slots:
     void readsSnapshotWithoutTwinFacts();
     /*! A document of another format is rejected. */
     void rejectsForeignFormat();
+    /*! A type catalog entry whose attributes were never read is left out. */
+    void dropsCatalogEntriesWithoutNodeClass();
 };
 
 void TwinModelTest::parsesNodesAndNamespaces()
@@ -124,6 +126,28 @@ void TwinModelTest::rejectsForeignFormat()
     QString error;
     QVERIFY(!Twin::parseModel(foreign, &model, &error));
     QVERIFY(!error.isEmpty());
+}
+
+void TwinModelTest::dropsCatalogEntriesWithoutNodeClass()
+{
+    QJsonObject document = TwinTest::document({});
+    document.insert(
+        QStringLiteral("typeCatalog"),
+        QJsonArray{QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("ns=2;i=1")},
+                               {QStringLiteral("nodeClass"), QStringLiteral("0")},
+                               {QStringLiteral("browseName"),
+                                QJsonObject{{QStringLiteral("namespaceIndex"), 0},
+                                            {QStringLiteral("name"), QString()}}}},
+                   QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("ns=2;i=2")},
+                               {QStringLiteral("nodeClass"), QStringLiteral("ObjectType")},
+                               {QStringLiteral("browseName"),
+                                QJsonObject{{QStringLiteral("namespaceIndex"), 2},
+                                            {QStringLiteral("name"), QStringLiteral("FB")}}}}});
+    Twin::TwinModel model;
+    QString error;
+    QVERIFY(Twin::parseModel(document, &model, &error));
+    QCOMPARE(model.catalog.size(), 1);
+    QCOMPARE(model.catalog.first().nodeId, QStringLiteral("ns=2;i=2"));
 }
 
 QTEST_GUILESS_MAIN(TwinModelTest)

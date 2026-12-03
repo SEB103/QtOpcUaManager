@@ -38,6 +38,8 @@ struct TwinNode
     int browseIndex = -1;
     /** Whether the node limit dropped children of this node. */
     bool childrenTruncated = false;
+    /** Whether the node was browsed (not failed, skipped or cut by a limit). */
+    bool browseComplete = true;
     /** DataType of a variable. */
     QString dataTypeId;
     /** Built-in base type of the DataType, e.g. "Int16", "String", "Structure"; empty when unknown. */
@@ -123,6 +125,8 @@ struct TwinModel
     bool includeValues = false;
     /** Whether the snapshot carries browse order, ancestors or a type catalog. */
     bool hasTwinFacts = false;
+    /** Types the snapshot names but could not describe (type catalog incomplete). */
+    int typeCatalogMissing = 0;
 
     /** Returns the index of \a nodeId in nodes, or -1. */
     qsizetype indexOf(const QString &nodeId) const;

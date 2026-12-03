@@ -2205,7 +2205,7 @@
         <translation>Sessioni: %1 · Canali sicuri: %2 · Tempo di attività: %3 s</translation>
     </message>
     <message>
-        <location line="+332"/>
+        <location line="+342"/>
         <source>not provided by the server (a structure that contains a function block or another object)</source>
         <translation>non fornito dal server (una struttura che contiene un blocco funzionale o un altro oggetto)</translation>
     </message>
@@ -2257,7 +2257,12 @@
         <translation>Un gemello serve il proprio snapshot; il suo spazio degli indirizzi non può essere modificato.</translation>
     </message>
     <message>
-        <location line="+63"/>
+        <location line="+64"/>
+        <source>A twin has no designed address space to export; its nodes are in its snapshot.</source>
+        <translation>Un gemello non ha uno spazio degli indirizzi progettato da esportare; i suoi nodi sono nel suo snapshot.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Open a server project first.</source>
         <translation>Apri prima un progetto server.</translation>
     </message>
@@ -2272,7 +2277,7 @@
         <translation>NodeSet2 esportato.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Cannot import NodeSet2: %1</source>
         <translation>Impossibile importare NodeSet2: %1</translation>
     </message>
@@ -2323,12 +2328,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+701"/>
+        <location line="+705"/>
         <source>No OPC UA client is available.</source>
         <translation>Nessun client OPC UA disponibile.</translation>
     </message>
     <message>
-        <location line="-695"/>
+        <location line="-699"/>
         <source>A clone is already in progress.</source>
         <translation>Una clonazione è già in corso.</translation>
     </message>
@@ -2398,7 +2403,7 @@
         <translation>%1 variabile/i usano un tipo di dati sostitutivo (data/ora o tipo non supportato).</translation>
     </message>
     <message>
-        <location line="+282"/>
+        <location line="+286"/>
         <source>Create or open a server project first.</source>
         <translation>Crea o apri prima un progetto server.</translation>
     </message>

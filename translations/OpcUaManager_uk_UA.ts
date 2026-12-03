@@ -2211,7 +2211,7 @@
         <translation>Сеанси: %1 · Захищені канали: %2 · Час роботи: %3 с</translation>
     </message>
     <message>
-        <location line="+332"/>
+        <location line="+342"/>
         <source>not provided by the server (a structure that contains a function block or another object)</source>
         <translation>не повідомляється сервером (структура, що містить функціональний блок або інший об’єкт)</translation>
     </message>
@@ -2263,7 +2263,12 @@
         <translation>Двійник віддає свій знімок; його адресний простір не редагується.</translation>
     </message>
     <message>
-        <location line="+63"/>
+        <location line="+64"/>
+        <source>A twin has no designed address space to export; its nodes are in its snapshot.</source>
+        <translation>У двійника немає спроєктованого адресного простору для експорту: його вузли містяться у знімку.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Open a server project first.</source>
         <translation>Спочатку відкрийте проект сервера.</translation>
     </message>
@@ -2278,7 +2283,7 @@
         <translation>NodeSet2 експортовано.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Cannot import NodeSet2: %1</source>
         <translation>Не вдалося імпортувати NodeSet2: %1</translation>
     </message>
@@ -2329,12 +2334,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+701"/>
+        <location line="+705"/>
         <source>No OPC UA client is available.</source>
         <translation>Клієнт OPC UA недоступний.</translation>
     </message>
     <message>
-        <location line="-695"/>
+        <location line="-699"/>
         <source>A clone is already in progress.</source>
         <translation>Клонування вже виконується.</translation>
     </message>
@@ -2404,7 +2409,7 @@
         <translation>Змінних із заміненим типом даних: %1 (дата/час або непідтримуваний тип).</translation>
     </message>
     <message>
-        <location line="+282"/>
+        <location line="+286"/>
         <source>Create or open a server project first.</source>
         <translation>Спочатку створіть або відкрийте проект сервера.</translation>
     </message>

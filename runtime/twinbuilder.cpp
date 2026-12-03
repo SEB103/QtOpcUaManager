@@ -56,6 +56,24 @@ UA_NodeId nodeIdOr(const QString &text, UA_UInt32 fallback)
 
 /*!
  * \internal
+ * \brief Parses the NodeId \a text that must be valid into \a out.
+ * \param text NodeId of a captured node or type.
+ * \param out Receives the NodeId.
+ * \param error Receives the reason when \a text cannot be parsed.
+ *
+ * A twin never invents a NodeId: an unparseable one ends the build.
+ */
+bool requiredNodeId(const QString &text, UA_NodeId *out, QString *error)
+{
+    if (TwinValues::parseNodeId(text, out))
+        return true;
+    UA_NodeId_clear(out);
+    *error = QStringLiteral("invalid NodeId in the snapshot: %1").arg(text);
+    return false;
+}
+
+/*!
+ * \internal
  * \brief Returns whether \a server has a node \a id.
  */
 bool nodeExists(UA_Server *server, const UA_NodeId &id)
@@ -253,11 +271,9 @@ UA_StatusCode writeTwinValue(UA_Server *, const UA_NodeId *, void *, const UA_No
                     return UA_STATUSCODE_BADTYPEMISMATCH;
                 bodies.append(body);
             }
-            for (qsizetype i = 0; i < bodies.size(); ++i) {
-                if (!runtime->decodeStructure(variable->elements.at(i), bodies.at(i)))
-                    return UA_STATUSCODE_BADDECODINGERROR;
-            }
-            return UA_STATUSCODE_GOOD;
+            return runtime->decodeStructures(variable->elements, bodies)
+                       ? UA_STATUSCODE_GOOD
+                       : UA_STATUSCODE_BADDECODINGERROR;
         }
         if (!UA_Variant_isScalar(&value->value))
             return UA_STATUSCODE_BADTYPEMISMATCH;
@@ -311,7 +327,9 @@ UA_UInt32 defaultSuperType(int nodeClass, bool structure)
 UA_StatusCode addType(UA_Server *server, const TypeSpec &spec)
 {
     const Twin::TypeEntry &type = spec.entry;
-    UA_NodeId id = nodeIdOr(type.nodeId, 0);
+    UA_NodeId id;
+    if (!TwinValues::parseNodeId(type.nodeId, &id))
+        return UA_STATUSCODE_BADNODEIDINVALID;
     UA_NodeId super = nodeIdOr(type.superTypeId, defaultSuperType(type.nodeClass, spec.structure));
     UA_QualifiedName name = qualified(type.browseNameNamespace, type.browseName);
     const UA_NodeId hasSubtype = UA_NODEID_NUMERIC(0, UA_NS0ID_HASSUBTYPE);
@@ -568,6 +586,7 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             QStringLiteral("DataType %1 created without a captured type catalog entry").arg(info.name));
     }
     QSet<QString> created;
+    int unknownSupertypes = 0;
     bool progress = true;
     while (progress) {
         progress = false;
@@ -577,6 +596,8 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             const QString &super = spec.entry.superTypeId;
             if (!super.isEmpty() && typeIds.contains(super) && !created.contains(super))
                 continue;
+            if (spec.entry.superTypeId.isEmpty())
+                ++unknownSupertypes;
             const UA_StatusCode status = addType(server, spec);
             if (status != UA_STATUSCODE_GOOD) {
                 *error = QStringLiteral("failed to add type %1: %2")
@@ -590,6 +611,11 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
     if (created.size() != types.size()) {
         *error = QStringLiteral("type catalog has a supertype cycle");
         return false;
+    }
+    if (unknownSupertypes > 0) {
+        report->simplifications.append(
+            QStringLiteral("%1 type(s) without a captured supertype use the standard base type")
+                .arg(unknownSupertypes));
     }
 
     QHash<QString, const Twin::TypeEntry *> catalog;
@@ -605,6 +631,8 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
 
     // Ancestors of the root, then the root's own placement.
     QString rootParent = QStringLiteral("ns=0;i=85");
+    int substitutedAncestorTypes = 0;
+    int valuelessAncestors = 0;
     QString rootReference = QStringLiteral("ns=0;i=35");
     QString rootTypeDefinition;
     for (qsizetype i = 0; i < model.ancestors.size(); ++i) {
@@ -615,31 +643,81 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             rootTypeDefinition = ancestor.typeDefinitionId;
             break;
         }
-        UA_NodeId id = nodeIdOr(ancestor.nodeId, 0);
-        UA_NodeId parent = nodeIdOr(rootParent, UA_NS0ID_OBJECTSFOLDER);
-        UA_NodeId reference = nodeIdOr(ancestor.referenceTypeId, UA_NS0ID_ORGANIZES);
-        UA_NodeId typeDefinition = nodeIdOr(ancestor.typeDefinitionId, UA_NS0ID_BASEOBJECTTYPE);
-        UA_ObjectAttributes attr = UA_ObjectAttributes_default;
-        attr.displayName = localized(ancestor.displayName.isEmpty() ? ancestor.browseName
-                                                                    : ancestor.displayName);
-        UA_QualifiedName name = qualified(ancestor.browseNameNamespace, ancestor.browseName);
+        UA_NodeId id;
+        if (!requiredNodeId(ancestor.nodeId, &id, error))
+            return false;
         UA_StatusCode status = UA_STATUSCODE_GOOD;
         if (!nodeExists(server, id)) {
-            status = UA_Server_addObjectNode(server, id, parent, reference, name, typeDefinition,
-                                             attr, nullptr, nullptr);
+            UA_NodeId parent = nodeIdOr(rootParent, UA_NS0ID_OBJECTSFOLDER);
+            UA_NodeId reference = nodeIdOr(ancestor.referenceTypeId, UA_NS0ID_ORGANIZES);
+            if (!nodeExists(server, reference)) {
+                UA_NodeId_clear(&reference);
+                reference = UA_NODEID_NUMERIC(0, UA_NS0ID_ORGANIZES);
+                ++substitutedAncestorTypes;
+            }
+            const bool variableAncestor = ancestor.nodeClass == 2;
+            const UA_UInt32 concreteId =
+                variableAncestor ? UA_NS0ID_BASEDATAVARIABLETYPE : UA_NS0ID_BASEOBJECTTYPE;
+            QString typeDefinitionId = ancestor.typeDefinitionId;
+            if (!typeDefinitionId.isEmpty()) {
+                UA_NodeId probe = nodeIdOr(typeDefinitionId, 0);
+                if (!nodeExists(server, probe)) {
+                    typeDefinitionId.clear();
+                    ++substitutedAncestorTypes;
+                }
+                UA_NodeId_clear(&probe);
+            }
+            const bool abstractType = isAbstractType(typeDefinitionId);
+            UA_NodeId concrete = UA_NODEID_NUMERIC(0, concreteId);
+            UA_NodeId typeDefinition =
+                abstractType ? concrete : nodeIdOr(typeDefinitionId, concreteId);
+            UA_QualifiedName name = qualified(ancestor.browseNameNamespace, ancestor.browseName);
+            UA_LocalizedText display = localized(ancestor.displayName.isEmpty()
+                                                     ? ancestor.browseName
+                                                     : ancestor.displayName);
+            if (variableAncestor) {
+                // Only the path is captured for ancestors, not their values.
+                UA_VariableAttributes attr = UA_VariableAttributes_default;
+                attr.displayName = display;
+                status = UA_Server_addVariableNode(server, id, parent, reference, name,
+                                                   typeDefinition, attr, nullptr, nullptr);
+                ++valuelessAncestors;
+            } else {
+                UA_ObjectAttributes attr = UA_ObjectAttributes_default;
+                attr.displayName = display;
+                status = UA_Server_addObjectNode(server, id, parent, reference, name,
+                                                 typeDefinition, attr, nullptr, nullptr);
+            }
+            if (status == UA_STATUSCODE_GOOD && abstractType) {
+                UA_NodeId real = nodeIdOr(typeDefinitionId, concreteId);
+                if (!replaceTypeDefinition(server, id, concrete, real))
+                    status = UA_STATUSCODE_BADTYPEDEFINITIONINVALID;
+                UA_NodeId_clear(&real);
+            }
+            UA_LocalizedText_clear(&display);
+            UA_QualifiedName_clear(&name);
+            UA_NodeId_clear(&parent);
+            UA_NodeId_clear(&reference);
+            UA_NodeId_clear(&typeDefinition);
         }
-        UA_LocalizedText_clear(&attr.displayName);
-        UA_QualifiedName_clear(&name);
         UA_NodeId_clear(&id);
-        UA_NodeId_clear(&parent);
-        UA_NodeId_clear(&reference);
-        UA_NodeId_clear(&typeDefinition);
         if (status != UA_STATUSCODE_GOOD) {
             *error = QStringLiteral("failed to add ancestor %1: %2")
                          .arg(ancestor.nodeId, QString::fromLatin1(UA_StatusCode_name(status)));
             return false;
         }
         rootParent = ancestor.nodeId;
+    }
+
+    if (substitutedAncestorTypes > 0) {
+        report->simplifications.append(
+            QStringLiteral("%1 reference type(s) or TypeDefinition(s) of ancestors were replaced "
+                           "by Organizes / the base types")
+                .arg(substitutedAncestorTypes));
+    }
+    if (valuelessAncestors > 0) {
+        report->simplifications.append(
+            QStringLiteral("%1 ancestor variable(s) are served without a value").arg(valuelessAncestors));
     }
 
     // Captured nodes, parents first.
@@ -678,7 +756,9 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             pending.removeAt(p);
             progress = true;
 
-            UA_NodeId id = nodeIdOr(node.nodeId, 0);
+            UA_NodeId id;
+            if (!requiredNodeId(node.nodeId, &id, error))
+                return false;
             if (nodeExists(server, id)) {
                 ++providedByServer;
                 built.insert(node.nodeId);
@@ -739,6 +819,12 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
                 if (node.builtInBase == QLatin1String("Structure")) {
                     variable.structTypeId = node.dataTypeId;
                     variable.whole = m_layouts.value(node.dataTypeId).wholeReadable;
+                    if (node.valueRank >= 1) {
+                        if (!node.arrayDimensions.isEmpty() && node.arrayDimensions.first() > 0)
+                            variable.expectedElements = int(node.arrayDimensions.first());
+                        else if (node.hasValue && node.value.typeId() == QMetaType::QVariantList)
+                            variable.expectedElements = int(node.value.toList().size());
+                    }
                 } else if (node.hasValue
                            && !TwinValues::toVariant(node.value, node.variantType, &variable.value)) {
                     ++unsupportedValues;
@@ -805,18 +891,29 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
     }
 
     // Additional parents.
+    int skippedParents = 0;
     for (const Twin::TwinNode &node : model.nodes) {
         for (const QString &extra : node.additionalParentIds) {
-            UA_NodeId parent = nodeIdOr(extra, 0);
-            UA_NodeId reference = nodeIdOr(node.referenceTypeId, UA_NS0ID_HASCOMPONENT);
+            UA_NodeId parent;
             UA_ExpandedNodeId target;
             UA_ExpandedNodeId_init(&target);
-            target.nodeId = nodeIdOr(node.nodeId, 0);
-            UA_Server_addReference(server, parent, reference, target, true);
+            if (!TwinValues::parseNodeId(extra, &parent)) {
+                ++skippedParents;
+                continue;
+            }
+            TwinValues::parseNodeId(node.nodeId, &target.nodeId);
+            UA_NodeId reference = nodeIdOr(node.referenceTypeId, UA_NS0ID_HASCOMPONENT);
+            if (UA_Server_addReference(server, parent, reference, target, true) != UA_STATUSCODE_GOOD)
+                ++skippedParents;
             UA_NodeId_clear(&parent);
             UA_NodeId_clear(&reference);
             UA_ExpandedNodeId_clear(&target);
         }
+    }
+
+    if (skippedParents > 0) {
+        report->simplifications.append(
+            QStringLiteral("%1 additional parent reference(s) could not be added").arg(skippedParents));
     }
 
     // Structure members and array elements.
@@ -843,11 +940,27 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
                 }
             }
             if (!member) {
-                variable->whole = false;
+                variable->members.clear();
                 break;
             }
             variable->members.append(member);
         }
+    }
+    // An instance is served whole only when all its members (and elements) are there.
+    int byFieldInstances = 0;
+    for (Variable &variable : m_variables) {
+        if (!variable.whole)
+            continue;
+        if (!usable(&variable)) {
+            variable.whole = false;
+            ++byFieldInstances;
+        }
+    }
+    if (byFieldInstances > 0) {
+        report->simplifications.append(
+            QStringLiteral("%1 structure variable(s) of a whole-served type are served by field "
+                           "only because members or elements are missing")
+                .arg(byFieldInstances));
     }
 
     for (auto it = m_layouts.constBegin(); it != m_layouts.constEnd(); ++it) {
@@ -922,7 +1035,7 @@ QByteArray TwinRuntime::encodeStructure(const Variable *variable, bool *ok) cons
  * \internal
  * \brief Stores \a values (codec form) into the members of \a variable.
  */
-bool TwinRuntime::assignFields(Variable *variable, const QVariantList &values)
+bool TwinRuntime::stageFields(Variable *variable, const QVariantList &values, Staged *staged) const
 {
     const auto layout = m_layouts.constFind(variable->structTypeId);
     if (layout == m_layouts.constEnd() || layout->fields.size() != values.size()
@@ -937,10 +1050,10 @@ bool TwinRuntime::assignFields(Variable *variable, const QVariantList &values)
                 if (elements.size() != member->elements.size())
                     return false;
                 for (qsizetype e = 0; e < elements.size(); ++e) {
-                    if (!assignFields(member->elements.at(e), elements.at(e).toList()))
+                    if (!stageFields(member->elements.at(e), elements.at(e).toList(), staged))
                         return false;
                 }
-            } else if (!assignFields(member, values.at(i).toList())) {
+            } else if (!stageFields(member, values.at(i).toList(), staged)) {
                 return false;
             }
             continue;
@@ -948,8 +1061,40 @@ bool TwinRuntime::assignFields(Variable *variable, const QVariantList &values)
         UA_Variant converted;
         if (!TwinValues::fieldToVariant(field.builtIn, field.valueRank, values.at(i), &converted))
             return false;
-        UA_Variant_clear(&member->value);
-        member->value = converted;
+        staged->append({member, converted});
+    }
+    return true;
+}
+
+/*!
+ * \internal
+ * \brief Returns whether the structure \a variable has every member (and element) its
+ * layout needs, recursively.
+ * \param variable A structure variable or array element.
+ * \param depth Recursion depth (nested structures).
+ */
+bool TwinRuntime::usable(const Variable *variable, int depth) const
+{
+    if (depth > 32 || variable->structTypeId.isEmpty())
+        return false;
+    if (!m_layouts.value(variable->structTypeId).encodable)
+        return false;
+    if (variable->valueRank >= 1) {
+        if (variable->expectedElements < 0 || variable->elements.size() != variable->expectedElements)
+            return false;
+        for (const Variable *element : variable->elements) {
+            if (!usable(element, depth + 1))
+                return false;
+        }
+        return true;
+    }
+    const Twin::Layout layout = m_layouts.value(variable->structTypeId);
+    if (variable->members.size() != layout.fields.size())
+        return false;
+    for (qsizetype i = 0; i < layout.fields.size(); ++i) {
+        if (layout.fields.at(i).builtIn == QLatin1String("Structure")
+            && !usable(variable->members.at(i), depth + 1))
+            return false;
     }
     return true;
 }
@@ -964,9 +1109,38 @@ bool TwinRuntime::assignFields(Variable *variable, const QVariantList &values)
  */
 bool TwinRuntime::decodeStructure(Variable *variable, const QByteArray &body)
 {
-    bool ok = false;
-    const QVariantList values = Twin::decode(variable->structTypeId, m_layouts, body, &ok);
-    return ok && assignFields(variable, values);
+    return decodeStructures({variable}, {body});
+}
+
+/*!
+ * \brief Stores \a bodies into the structures \a targets as one change.
+ * \param targets Structure variables (or array elements) of a whole-readable type.
+ * \param bodies One ExtensionObject body per target.
+ *
+ * Every body is decoded and every member value converted before any member
+ * changes; a failure leaves all members as they were.
+ */
+bool TwinRuntime::decodeStructures(const QList<Variable *> &targets, const QList<QByteArray> &bodies)
+{
+    if (targets.size() != bodies.size())
+        return false;
+    Staged staged;
+    bool ok = true;
+    for (qsizetype i = 0; ok && i < targets.size(); ++i) {
+        const QVariantList values =
+            Twin::decode(targets.at(i)->structTypeId, m_layouts, bodies.at(i), &ok);
+        ok = ok && stageFields(targets.at(i), values, &staged);
+    }
+    if (!ok) {
+        for (auto &[member, value] : staged)
+            UA_Variant_clear(&value);
+        return false;
+    }
+    for (auto &[member, value] : staged) {
+        UA_Variant_clear(&member->value);
+        member->value = value;
+    }
+    return true;
 }
 
 /*!

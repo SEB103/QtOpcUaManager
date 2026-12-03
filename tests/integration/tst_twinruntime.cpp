@@ -17,6 +17,7 @@
 #include <QUuid>
 #include <QtTest>
 
+#include <QOpcUaBrowseRequest>
 #include <QOpcUaClient>
 #include <QOpcUaEndpointDescription>
 #include <QOpcUaExtensionObject>
@@ -63,19 +64,30 @@ const QUuid kGuid(QStringLiteral("{72962b91-fa75-4ae6-8d28-b404dc7daf63}"));
 
 /*!
  * \internal
- * \brief Returns the CODESYS-style body of ST_Panel {structType, xOn, eMode (2 bytes), stInner {iValue}}.
+ * \brief Returns the CODESYS-style body of ST_Panel {structType, xOn, eMode (2 bytes),
+ * stInner {iValue}, aiValues Int16[3] = 1, 2, 3, strNote = ""}.
  * \param xOn Value of xOn.
  * \param mode Value of eMode.
  * \param inner Value of stInner.iValue.
+ * \param arrayCount Number of aiValues elements written (3 matches the layout).
  */
-QByteArray panelBody(bool xOn, qint16 mode, qint16 inner)
+QByteArray panelBody(bool xOn, qint16 mode, qint16 inner, int arrayCount = 3)
 {
     QByteArray body = QByteArray::fromHex("08000000") + QByteArray("ST_Panel");
     body.append(char(xOn ? 1 : 0));
     body.append(char(mode & 0xFF)).append(char((mode >> 8) & 0xFF));
     body.append(char(inner & 0xFF)).append(char((inner >> 8) & 0xFF));
+    body.append(char(arrayCount)).append(3, '\0');
+    for (int i = 1; i <= arrayCount; ++i)
+        body.append(char(i)).append('\0');
+    body.append(QByteArray::fromHex("00000000")); // strNote: empty, not null
     return body;
 }
+
+const QString kNote = QStringLiteral("ns=3;s=V_HMI.Note");
+const QString kPanels = QStringLiteral("ns=3;s=V_HMI.Panels");
+const QString kPanels1Value = QStringLiteral("ns=3;s=V_HMI.Panels[1].iValue");
+const QString kInnerEncoding = QStringLiteral("ns=2;i=3011");
 
 /*!
  * \internal
@@ -167,6 +179,9 @@ private:
         refAttr.inverseName = text("LocalVarOf");
         UA_ObjectTypeAttributes fbAttr = UA_ObjectTypeAttributes_default;
         fbAttr.displayName = text("FB_Panel");
+        UA_ObjectTypeAttributes abstractAttr = UA_ObjectTypeAttributes_default;
+        abstractAttr.displayName = text("FB_Base");
+        abstractAttr.isAbstract = true;
         UA_DataTypeAttributes enumAttr = UA_DataTypeAttributes_default;
         enumAttr.displayName = text("E_Mode");
         return UA_Server_addReferenceTypeNode(m_server, UA_NODEID_NUMERIC(2, 4004),
@@ -187,6 +202,12 @@ private:
                                             UA_QUALIFIEDNAME(2, const_cast<char *>("E_Mode")),
                                             enumAttr, nullptr, nullptr)
                       == UA_STATUSCODE_GOOD
+               && UA_Server_addObjectTypeNode(m_server, UA_NODEID_NUMERIC(2, 5001),
+                                              UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE),
+                                              UA_NODEID_NUMERIC(0, UA_NS0ID_HASSUBTYPE),
+                                              UA_QUALIFIEDNAME(2, const_cast<char *>("FB_Base")),
+                                              abstractAttr, nullptr, nullptr)
+                      == UA_STATUSCODE_GOOD
                && addStructType(3000, 3001, "ST_Panel") && addStructType(3010, 3011, "ST_Inner");
     }
 
@@ -205,6 +226,26 @@ private:
         return UA_Server_addVariableNode(m_server, id, parent, reference,
                                          UA_QUALIFIEDNAME(3, const_cast<char *>(name)),
                                          typeDefinition, attr, nullptr, nullptr)
+               == UA_STATUSCODE_GOOD;
+    }
+
+    bool addArray(const UA_NodeId &id, const UA_NodeId &parent, const char *name,
+                  const UA_NodeId &dataType, const UA_Variant &value, UA_UInt32 length)
+    {
+        UA_VariableAttributes attr = UA_VariableAttributes_default;
+        attr.displayName = text(name);
+        attr.dataType = dataType;
+        attr.valueRank = UA_VALUERANK_ONE_DIMENSION;
+        attr.arrayDimensions = &length;
+        attr.arrayDimensionsSize = 1;
+        attr.accessLevel = UA_ACCESSLEVELMASK_READ | UA_ACCESSLEVELMASK_WRITE;
+        attr.userAccessLevel = attr.accessLevel;
+        attr.value = value;
+        return UA_Server_addVariableNode(m_server, id, parent,
+                                         UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                                         UA_QUALIFIEDNAME(3, const_cast<char *>(name)),
+                                         UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr,
+                                         nullptr, nullptr)
                == UA_STATUSCODE_GOOD;
     }
 
@@ -241,6 +282,15 @@ private:
                                           UA_NODEID_NUMERIC(0, UA_NS0ID_FOLDERTYPE), appAttr,
                                           nullptr, nullptr)
                       == UA_STATUSCODE_GOOD
+                  // The ancestor's type is abstract, like many PLC function block bases.
+                  && UA_Server_deleteReference(m_server, UA_NODEID_STRING(3, const_cast<char *>("App")),
+                                               UA_NODEID_NUMERIC(0, UA_NS0ID_HASTYPEDEFINITION), true,
+                                               UA_EXPANDEDNODEID_NUMERIC(0, UA_NS0ID_FOLDERTYPE), true)
+                         == UA_STATUSCODE_GOOD
+                  && UA_Server_addReference(m_server, UA_NODEID_STRING(3, const_cast<char *>("App")),
+                                            UA_NODEID_NUMERIC(0, UA_NS0ID_HASTYPEDEFINITION),
+                                            UA_EXPANDEDNODEID_NUMERIC(2, 5001), true)
+                         == UA_STATUSCODE_GOOD
                   && UA_Server_addObjectNode(m_server, root,
                                              UA_NODEID_STRING(3, const_cast<char *>("App")),
                                              hasComponent,
@@ -287,6 +337,47 @@ private:
         UA_Variant_setScalar(&v, &innerValue, &UA_TYPES[UA_TYPES_INT16]);
         ok = ok && addVariable(UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Panel.stInner.iValue")),
                                inner, hasComponent, "iValue", UA_TYPES[UA_TYPES_INT16].typeId, v, rw);
+        UA_Int16 values[3] = {1, 2, 3};
+        UA_Variant_setArray(&v, values, 3, &UA_TYPES[UA_TYPES_INT16]);
+        ok = ok && addArray(UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Panel.aiValues")), panel,
+                            "aiValues", UA_TYPES[UA_TYPES_INT16].typeId, v, 3);
+        UA_String empty = UA_STRING(const_cast<char *>(""));
+        UA_Variant_setScalar(&v, &empty, &UA_TYPES[UA_TYPES_STRING]);
+        ok = ok && addVariable(UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Panel.strNote")),
+                               panel, hasComponent, "strNote", UA_TYPES[UA_TYPES_STRING].typeId, v, rw);
+        ok = ok && addVariable(UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Note")), root,
+                               hasComponent, "Note", UA_TYPES[UA_TYPES_STRING].typeId, v, rw);
+
+        // An array of structures with its elements as child nodes, as CODESYS publishes it.
+        const QByteArray first = QByteArray::fromHex("0100");
+        const QByteArray second = QByteArray::fromHex("0200");
+        UA_ExtensionObject elements[2];
+        for (int i = 0; i < 2; ++i) {
+            const QByteArray &bytes = i == 0 ? first : second;
+            UA_ExtensionObject_init(&elements[i]);
+            elements[i].encoding = UA_EXTENSIONOBJECT_ENCODED_BYTESTRING;
+            elements[i].content.encoded.typeId = UA_NODEID_NUMERIC(2, 3011);
+            elements[i].content.encoded.body.length = size_t(bytes.size());
+            elements[i].content.encoded.body.data =
+                reinterpret_cast<UA_Byte *>(const_cast<char *>(bytes.constData()));
+        }
+        UA_Variant_setArray(&v, elements, 2, &UA_TYPES[UA_TYPES_EXTENSIONOBJECT]);
+        const UA_NodeId panels = UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Panels"));
+        ok = ok && addArray(panels, root, "Panels", UA_NODEID_NUMERIC(2, 3010), v, 2);
+        for (int i = 1; ok && i <= 2; ++i) {
+            const QByteArray element = "V_HMI.Panels[" + QByteArray::number(i) + "]";
+            const QByteArray elementName = "Panels[" + QByteArray::number(i) + "]";
+            const QByteArray value = element + ".iValue";
+            UA_ExtensionObject holder;
+            ok = addVariable(UA_NODEID_STRING(3, const_cast<char *>(element.constData())), panels,
+                             hasComponent, elementName.constData(), UA_NODEID_NUMERIC(2, 3010),
+                             structValue(3011, i == 1 ? first : second, &holder), rw);
+            UA_Int16 elementValue = UA_Int16(i);
+            UA_Variant_setScalar(&v, &elementValue, &UA_TYPES[UA_TYPES_INT16]);
+            ok = ok && addVariable(UA_NODEID_STRING(3, const_cast<char *>(value.constData())),
+                                   UA_NODEID_STRING(3, const_cast<char *>(element.constData())),
+                                   hasComponent, "iValue", UA_TYPES[UA_TYPES_INT16].typeId, v, rw);
+        }
 
         UA_UInt16 count = 5;
         UA_Variant_setScalar(&v, &count, &UA_TYPES[UA_TYPES_UINT16]);
@@ -352,6 +443,21 @@ private slots:
     void reportListsSimplifications();
     /*! A snapshot without twin facts still runs; structures are served by field only. */
     void buildsFromOldSnapshot();
+
+    /*! Empty strings stay empty (not null), alone and inside a structure body. */
+    void emptyStringsStayEmpty();
+    /*! An ancestor with an abstract TypeDefinition is built with that type. */
+    void ancestorsMatch();
+    /*! An array of structures reads as one ExtensionObject per element node. */
+    void arrayOfStructuresWholeRead();
+    /*! A write of an array of structures with one bad element changes nothing. */
+    void partialArrayWriteRejected();
+    /*! A body whose array member has another length than the layout is rejected. */
+    void wrongArrayLengthRejected();
+    /*! A body with another encoding id is rejected. */
+    void rejectsWrongEncoding();
+    /*! A snapshot NodeId that cannot be parsed stops the twin instead of inventing an id. */
+    void invalidNodeIdStopsTwin();
 
     /*!
         A snapshot of the twin differs from the source snapshot only by listed
@@ -710,6 +816,116 @@ void TwinRuntimeTest::twinSnapshotDiffsOnlyBySimplifications()
         }
     }
     QVERIFY2(defects.isEmpty(), qPrintable(defects.join(QLatin1Char('\n'))));
+}
+
+void TwinRuntimeTest::emptyStringsStayEmpty()
+{
+    const QVariant note = readValue(m_client.get(), kNote);
+    QVERIFY(note.isValid());
+    QVERIFY2(!note.toString().isNull(), "empty string served as null");
+    QVERIFY(note.toString().isEmpty());
+    QCOMPARE(readValue(m_client.get(), kPanel).value<QOpcUaExtensionObject>().encodedBody().right(4),
+             QByteArray::fromHex("00000000"));
+}
+
+void TwinRuntimeTest::ancestorsMatch()
+{
+    std::unique_ptr<QOpcUaNode> app(m_client->node(QStringLiteral("ns=3;s=App")));
+    QSignalSpy spy(app.get(), &QOpcUaNode::browseFinished);
+    QOpcUaBrowseRequest request;
+    request.setReferenceTypeId(QOpcUa::ReferenceTypeId::HasTypeDefinition);
+    request.setIncludeSubtypes(false);
+    app->browse(request);
+    QVERIFY(spy.wait(5000));
+    const auto references = spy.takeFirst().at(0).value<QList<QOpcUaReferenceDescription>>();
+    QCOMPARE(references.size(), 1);
+    QCOMPARE(references.first().targetNodeId().nodeId(), QStringLiteral("ns=2;i=5001"));
+}
+
+void TwinRuntimeTest::arrayOfStructuresWholeRead()
+{
+    QOpcUa::UaStatusCode status = QOpcUa::UaStatusCode::BadInternalError;
+    const QVariantList values = readValue(m_client.get(), kPanels, &status).toList();
+    QCOMPARE(status, QOpcUa::UaStatusCode::Good);
+    QCOMPARE(values.size(), 2);
+    QCOMPARE(values.at(0).value<QOpcUaExtensionObject>().encodedBody(), QByteArray::fromHex("0100"));
+    QCOMPARE(values.at(1).value<QOpcUaExtensionObject>().encodedBody(), QByteArray::fromHex("0200"));
+    QCOMPARE(values.at(1).value<QOpcUaExtensionObject>().encodingTypeId(), kInnerEncoding);
+}
+
+void TwinRuntimeTest::partialArrayWriteRejected()
+{
+    QOpcUaExtensionObject good;
+    good.setEncodingTypeId(kInnerEncoding);
+    good.setEncoding(QOpcUaExtensionObject::Encoding::ByteString);
+    good.setEncodedBody(QByteArray::fromHex("0900"));
+    QOpcUaExtensionObject bad = good;
+    bad.setEncodedBody(QByteArray::fromHex("09"));
+    const QOpcUa::UaStatusCode status =
+        writeValue(m_client.get(), kPanels,
+                   QVariantList{QVariant::fromValue(good), QVariant::fromValue(bad)},
+                   QOpcUa::Types::ExtensionObject);
+    QVERIFY2(!QOpcUa::isSuccessStatus(status), qPrintable(QOpcUa::statusToString(status)));
+    QCOMPARE(readValue(m_client.get(), kPanels1Value).toInt(), 1);
+}
+
+void TwinRuntimeTest::wrongArrayLengthRejected()
+{
+    QOpcUaExtensionObject object;
+    object.setEncodingTypeId(kPanelEncoding);
+    object.setEncoding(QOpcUaExtensionObject::Encoding::ByteString);
+    object.setEncodedBody(panelBody(false, 1, 9, 2));
+    const QOpcUa::UaStatusCode status = writeValue(m_client.get(), kPanel,
+                                                   QVariant::fromValue(object),
+                                                   QOpcUa::Types::ExtensionObject);
+    QVERIFY2(!QOpcUa::isSuccessStatus(status), qPrintable(QOpcUa::statusToString(status)));
+    QCOMPARE(readValue(m_client.get(), kXOn).toBool(), true);
+    QCOMPARE(readValue(m_client.get(), kPanel).value<QOpcUaExtensionObject>().encodedBody(),
+             panelBody(true, 2, 7));
+}
+
+void TwinRuntimeTest::rejectsWrongEncoding()
+{
+    QOpcUaExtensionObject object;
+    object.setEncodingTypeId(kInnerEncoding);
+    object.setEncoding(QOpcUaExtensionObject::Encoding::ByteString);
+    object.setEncodedBody(panelBody(false, 1, 9));
+    QCOMPARE(writeValue(m_client.get(), kPanel, QVariant::fromValue(object),
+                        QOpcUa::Types::ExtensionObject),
+             QOpcUa::UaStatusCode::BadTypeMismatch);
+    QCOMPARE(readValue(m_client.get(), kXOn).toBool(), true);
+}
+
+void TwinRuntimeTest::invalidNodeIdStopsTwin()
+{
+    QFile file(m_snapshot);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QByteArray json = file.readAll();
+    file.close();
+    // An identifier kind the twin does not know ("x=").
+    json.replace("\"ns=3;s=V_HMI.Count\"", "\"ns=3;x=V_HMI.Count\"");
+    const QString broken = m_dir.filePath(QStringLiteral("broken.uasnapshot.json"));
+    QFile out(broken);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    out.write(json);
+    out.close();
+    const QString project = m_dir.filePath(QStringLiteral("broken.uaserver"));
+    QVERIFY(writeProject(project, broken, 48454));
+    QProcess runtime;
+    runtime.setProcessChannelMode(QProcess::MergedChannels);
+    runtime.start(QStringLiteral(OPCUA_SERVER_RUNTIME_PATH),
+                  {QStringLiteral("--project"), project, QStringLiteral("--port"),
+                   QStringLiteral("48454"), QStringLiteral("--pki"),
+                   m_dir.filePath(QStringLiteral("pki-broken"))});
+    QVERIFY(runtime.waitForStarted(5000));
+    if (!runtime.waitForFinished(30000)) {
+        runtime.kill();
+        runtime.waitForFinished(5000);
+        QFAIL("runtime started a twin with an unparseable NodeId");
+    }
+    const QByteArray output = runtime.readAll();
+    QVERIFY2(!output.contains("READY"), output.constData());
+    QVERIFY2(output.contains("ns=3;x=V_HMI.Count"), output.constData());
 }
 
 void TwinRuntimeTest::cleanupTestCase()

@@ -2205,7 +2205,7 @@
         <translation>Sessions: %1 · Secure channels: %2 · Uptime: %3 s</translation>
     </message>
     <message>
-        <location line="+332"/>
+        <location line="+342"/>
         <source>not provided by the server (a structure that contains a function block or another object)</source>
         <translation>not provided by the server (a structure that contains a function block or another object)</translation>
     </message>
@@ -2257,7 +2257,12 @@
         <translation>A twin serves its snapshot; its address space cannot be edited.</translation>
     </message>
     <message>
-        <location line="+63"/>
+        <location line="+64"/>
+        <source>A twin has no designed address space to export; its nodes are in its snapshot.</source>
+        <translation>A twin has no designed address space to export; its nodes are in its snapshot.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
         <source>Open a server project first.</source>
         <translation>Open a server project first.</translation>
     </message>
@@ -2272,7 +2277,7 @@
         <translation>Exported NodeSet2.</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Cannot import NodeSet2: %1</source>
         <translation>Cannot import NodeSet2: %1</translation>
     </message>
@@ -2323,12 +2328,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+701"/>
+        <location line="+705"/>
         <source>No OPC UA client is available.</source>
         <translation>No OPC UA client is available.</translation>
     </message>
     <message>
-        <location line="-695"/>
+        <location line="-699"/>
         <source>A clone is already in progress.</source>
         <translation>A clone is already in progress.</translation>
     </message>
@@ -2398,7 +2403,7 @@
         <translation>%1 variable(s) use a substitute data type (date/time or unsupported type).</translation>
     </message>
     <message>
-        <location line="+282"/>
+        <location line="+286"/>
         <source>Create or open a server project first.</source>
         <translation>Create or open a server project first.</translation>
     </message>

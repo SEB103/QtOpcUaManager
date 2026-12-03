@@ -133,6 +133,11 @@ QVariant scalarFromJson(const QJsonValue &data, const QString &variantType)
             {QStringLiteral("body"),
              QByteArray::fromBase64(object.value(QStringLiteral("body")).toString().toLatin1())}};
     }
+    if (variantType == QLatin1String("String") && data.isString()) {
+        // The snapshot writes null and empty strings alike; the twin serves "" (not null).
+        const QString text = data.toString();
+        return text.isNull() ? QVariant(QStringLiteral("")) : QVariant(text);
+    }
     if (data.isObject())
         return data.toObject().toVariantMap();
     // String, DateTime (ISO text), Guid, NodeId, StatusCode name and others stay text.
@@ -160,8 +165,10 @@ TwinNode nodeOf(const QJsonObject &object, const QHash<QString, DataTypeInfo> &d
     node.referenceTypeId = object.value(QStringLiteral("referenceTypeId")).toString();
     node.typeDefinitionId = object.value(QStringLiteral("typeDefinition")).toString();
     node.browseIndex = object.value(QStringLiteral("browseIndex")).toInt(-1);
-    node.childrenTruncated = object.value(QStringLiteral("browse")).toObject()
-                                 .value(QStringLiteral("childrenTruncated")).toBool();
+    const QJsonObject browse = object.value(QStringLiteral("browse")).toObject();
+    node.childrenTruncated = browse.value(QStringLiteral("childrenTruncated")).toBool();
+    // A browse object with a state means the node was not (fully) browsed.
+    node.browseComplete = !node.childrenTruncated && !browse.contains(QStringLiteral("state"));
 
     const QJsonObject variable = object.value(QStringLiteral("variable")).toObject();
     if (variable.isEmpty())
@@ -277,6 +284,7 @@ bool parseModel(const QJsonObject &document, TwinModel *model, QString *error)
     model->includeValues = scope.value(QStringLiteral("includeValues")).toBool();
     const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
     model->complete = completion.value(QStringLiteral("complete")).toBool();
+    model->typeCatalogMissing = completion.value(QStringLiteral("typeCatalogMissing")).toInt();
     for (const QJsonValue &reason : completion.value(QStringLiteral("reasons")).toArray())
         model->reasons.append(reason.toString());
     model->server = document.value(QStringLiteral("server")).toObject();
@@ -313,6 +321,9 @@ bool parseModel(const QJsonObject &document, TwinModel *model, QString *error)
         type.symmetric = object.value(QStringLiteral("symmetric")).toBool();
         type.binaryEncodingId = object.value(QStringLiteral("binaryEncodingId")).toString();
         type.hasDefinition = object.contains(QStringLiteral("definition"));
+        // An entry whose attributes were never read describes nothing.
+        if (type.nodeClass == 0 || type.browseName.isEmpty())
+            continue;
         model->catalog.append(type);
     }
 

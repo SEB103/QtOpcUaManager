@@ -212,7 +212,7 @@ Pane {
             }
             Button {
                 text: qsTr("Export NodeSet2…")
-                enabled: cppServerStudio.hasProject
+                enabled: cppServerStudio.hasProject && !cppServerStudio.isTwin
                 onClicked: exportNodeSetDialog.open()
             }
         }

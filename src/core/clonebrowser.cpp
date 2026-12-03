@@ -2092,6 +2092,7 @@ void CloneBrowser::startTypeCatalog()
     auto *catalog = new TypeCatalogReader(m_client, typeIds, this);
     connect(catalog, &TypeCatalogReader::finished, this, [this, catalog]() {
         m_completion.typeCatalog = catalog->entries();
+        m_completion.typeCatalogMissing = catalog->missingCount();
         catalog->deleteLater();
         m_factsPending = false;
         publishIfReady();

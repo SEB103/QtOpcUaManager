@@ -144,6 +144,17 @@ private slots:
     void noBrowseOrderNotWhole();
     /*! Without values nothing can be verified or served whole. */
     void noValuesNotWhole();
+
+    /*! Each type keeps its own enumeration widths; a failing outer type leaves its nested type verified. */
+    void nestedVerificationIsPerType();
+    /*! An outer type is not whole when a nested type is not. */
+    void outerNotWholeWhenNestedFails();
+    /*! A body whose array has another length than the layout does not decode. */
+    void decodeRejectsWrongArrayLength();
+    /*! An instance whose Browse failed gives no layout. */
+    void incompleteBrowseNotWhole();
+    /*! A type without a known encoding id is not served whole. */
+    void wholeNeedsEncoding();
 };
 
 void TwinStructureTest::encodesScalarsAndStrings()
@@ -172,7 +183,9 @@ void TwinStructureTest::encodesNestedAndArrays()
     QVERIFY(layouts.value(kOuter).verified);
     QCOMPARE(layouts.value(kOuter).fields.at(0).builtIn, QStringLiteral("Structure"));
     QCOMPARE(layouts.value(kOuter).fields.at(1).valueRank, 1);
-    QVERIFY(layouts.value(kInner).wholeReadable);
+    // Inner has no encoding id of its own: encodable inside Outer, not served alone.
+    QVERIFY(layouts.value(kInner).encodable);
+    QVERIFY(!layouts.value(kInner).wholeReadable);
 }
 
 void TwinStructureTest::fitsEnumWidthFromBody()
@@ -248,6 +261,134 @@ void TwinStructureTest::noValuesNotWhole()
         Twin::deriveLayouts(simpleModel(simpleBody(), false, true, false)).value(kS);
     QVERIFY(!layout.wholeReadable);
     QVERIFY2(layout.reason.contains(QStringLiteral("without values")), qPrintable(layout.reason));
+}
+
+namespace {
+
+const QString kInnerE = QStringLiteral("ns=2;i=400");
+const QString kOuterE = QStringLiteral("ns=2;i=410");
+
+/*!
+ * \internal
+ * \brief Returns a model of Outer {inner Inner {e Enum}, e2 Enum} with the given probe bodies.
+ * \param innerBody Body of the Inner probe (Root.inner); empty for none.
+ * \param outerBody Body of the Outer probe (Root); empty for none.
+ */
+Twin::TwinModel nestedEnumModel(const QByteArray &innerBody, const QByteArray &outerBody)
+{
+    QJsonArray types = builtInTypes();
+    types.append(dataType(kE, QStringLiteral("E"), QStringLiteral("Int32"),
+                          {QStringLiteral("ns=0;i=29")}));
+    types.append(dataType(kInnerE, QStringLiteral("Inner"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")},
+                          innerBody.isEmpty() ? QString() : QStringLiteral("ns=2;s=Root.inner"),
+                          QStringLiteral("ns=2;i=401")));
+    types.append(dataType(kOuterE, QStringLiteral("Outer"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")},
+                          outerBody.isEmpty() ? QString() : QStringLiteral("ns=2;s=Root"),
+                          QStringLiteral("ns=2;i=411")));
+    const QJsonObject skipped{{QStringLiteral("skipped"), QStringLiteral("structure")}};
+    const QJsonObject document = TwinTest::document(
+        {variable(QStringLiteral("ns=2;s=Root"), QString(), QStringLiteral("Root"), kOuterE, -1,
+                  outerBody.isEmpty() ? skipped : body(outerBody, QStringLiteral("ns=2;i=411"))),
+         variable(QStringLiteral("ns=2;s=Root.inner"), QStringLiteral("ns=2;s=Root"),
+                  QStringLiteral("inner"), kInnerE, 0,
+                  innerBody.isEmpty() ? skipped : body(innerBody, QStringLiteral("ns=2;i=401"))),
+         variable(QStringLiteral("ns=2;s=Root.inner.e"), QStringLiteral("ns=2;s=Root.inner"),
+                  QStringLiteral("e"), kE, 0, value(2, QStringLiteral("Int32"))),
+         variable(QStringLiteral("ns=2;s=Root.e2"), QStringLiteral("ns=2;s=Root"),
+                  QStringLiteral("e2"), kE, 1, value(1, QStringLiteral("Int32")))},
+        types);
+    Twin::TwinModel model;
+    QString error;
+    if (!Twin::parseModel(document, &model, &error))
+        qWarning("parse failed: %s", qPrintable(error));
+    return model;
+}
+
+} // namespace
+
+void TwinStructureTest::nestedVerificationIsPerType()
+{
+    // Inner verifies with 2-byte enumerations; Outer's body matches no width.
+    const Twin::TwinModel model =
+        nestedEnumModel(QByteArray::fromHex("0200"), QByteArray::fromHex("FFFFFFFFFFFFFF"));
+    for (int run = 0; run < 5; ++run) {
+        const QHash<QString, Twin::Layout> layouts = Twin::deriveLayouts(model);
+        QVERIFY2(layouts.value(kInnerE).wholeReadable, qPrintable(layouts.value(kInnerE).reason));
+        QVERIFY(layouts.value(kInnerE).verified);
+        QCOMPARE(layouts.value(kInnerE).fields.at(0).width, 2);
+        QVERIFY(!layouts.value(kOuterE).wholeReadable);
+    }
+    // With a matching outer body both verify, each with its own width.
+    const QHash<QString, Twin::Layout> both = Twin::deriveLayouts(
+        nestedEnumModel(QByteArray::fromHex("0200"), QByteArray::fromHex("0200" "01000000")));
+    QVERIFY2(both.value(kOuterE).wholeReadable, qPrintable(both.value(kOuterE).reason));
+    QCOMPARE(both.value(kOuterE).fields.at(1).width, 4);
+    QCOMPARE(both.value(kInnerE).fields.at(0).width, 2);
+}
+
+void TwinStructureTest::outerNotWholeWhenNestedFails()
+{
+    const QHash<QString, Twin::Layout> layouts =
+        Twin::deriveLayouts(nestedEnumModel(QByteArray::fromHex("FFFFFF"), QByteArray()));
+    QVERIFY(!layouts.value(kInnerE).wholeReadable);
+    QVERIFY(!layouts.value(kOuterE).wholeReadable);
+    QVERIFY2(layouts.value(kOuterE).reason.contains(QStringLiteral("nested")),
+             qPrintable(layouts.value(kOuterE).reason));
+}
+
+void TwinStructureTest::decodeRejectsWrongArrayLength()
+{
+    const Twin::TwinModel model = nestedModel(nestedBody());
+    const QHash<QString, Twin::Layout> layouts = Twin::deriveLayouts(model);
+    bool ok = true;
+    Twin::decode(kOuter, layouts, QByteArray::fromHex("0500" "03000000" "0100" "0200" "0300"), &ok);
+    QVERIFY(!ok);
+    Twin::decode(kOuter, layouts, QByteArray::fromHex("0500" "FFFFFFFF"), &ok);
+    QVERIFY(!ok);
+}
+
+void TwinStructureTest::incompleteBrowseNotWhole()
+{
+    QJsonObject root = variable(QStringLiteral("ns=2;s=Root"), QString(), QStringLiteral("Root"),
+                                kS, -1, body(simpleBody(), QStringLiteral("ns=2;i=101")));
+    root.insert(QStringLiteral("browse"), QJsonObject{{QStringLiteral("state"), QStringLiteral("failed")},
+                                                      {QStringLiteral("status"),
+                                                       QStringLiteral("BadTimeout")}});
+    QJsonArray types = builtInTypes();
+    types.append(dataType(kS, QStringLiteral("S"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")}));
+    const QJsonObject document = TwinTest::document(
+        {root,
+         variable(QStringLiteral("ns=2;s=Root.zLast"), QStringLiteral("ns=2;s=Root"),
+                  QStringLiteral("zLast"), kBoolean, 0, value(true, QStringLiteral("Boolean")))},
+        types);
+    Twin::TwinModel model;
+    QString error;
+    QVERIFY(Twin::parseModel(document, &model, &error));
+    const Twin::Layout layout = Twin::deriveLayouts(model).value(kS);
+    QVERIFY(!layout.wholeReadable);
+    QVERIFY2(layout.reason.contains(QStringLiteral("incomplete")), qPrintable(layout.reason));
+}
+
+void TwinStructureTest::wholeNeedsEncoding()
+{
+    QJsonArray types = builtInTypes();
+    types.append(dataType(kS, QStringLiteral("S"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")}));
+    const QJsonObject document = TwinTest::document(
+        {variable(QStringLiteral("ns=2;s=Root"), QString(), QStringLiteral("Root"), kS, -1,
+                  QJsonObject{{QStringLiteral("skipped"), QStringLiteral("structure")}}),
+         variable(QStringLiteral("ns=2;s=Root.zLast"), QStringLiteral("ns=2;s=Root"),
+                  QStringLiteral("zLast"), kBoolean, 0, value(true, QStringLiteral("Boolean")))},
+        types);
+    Twin::TwinModel model;
+    QString error;
+    QVERIFY(Twin::parseModel(document, &model, &error));
+    const Twin::Layout layout = Twin::deriveLayouts(model).value(kS);
+    QVERIFY(!layout.wholeReadable);
+    QVERIFY2(layout.reason.contains(QStringLiteral("encoding")), qPrintable(layout.reason));
 }
 
 QTEST_GUILESS_MAIN(TwinStructureTest)

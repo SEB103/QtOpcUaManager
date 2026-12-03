@@ -7,6 +7,7 @@
 #include <QStringList>
 
 #include <deque>
+#include <utility>
 
 #include <open62541/server.h>
 
@@ -62,15 +63,24 @@ public:
         bool whole = false;               //!< Served as one ExtensionObject.
         QList<Variable *> members;        //!< Members in layout order (whole structures).
         QList<Variable *> elements;       //!< Element variables (arrays of structures).
+        int expectedElements = -1;        //!< Elements an array of structures must have.
         TwinRuntime *runtime = nullptr;   //!< Owner, for the layouts.
     };
 
+    TwinRuntime() = default;
     ~TwinRuntime();
+    TwinRuntime(const TwinRuntime &) = delete;
+    TwinRuntime &operator=(const TwinRuntime &) = delete;
 
     /** Returns the body of the whole structure \a variable; \a ok false when a member is unusable. */
     QByteArray encodeStructure(const Variable *variable, bool *ok) const;
-    /** Stores the members of \a variable from \a body; false when the body does not fit. */
+    /** Stores the members of \a variable from \a body; false (nothing changed) when it does not fit. */
     bool decodeStructure(Variable *variable, const QByteArray &body);
+    /**
+     * Stores \a bodies into the structures \a targets as one change: every body is
+     * decoded and converted first; on any failure nothing changes.
+     */
+    bool decodeStructures(const QList<Variable *> &targets, const QList<QByteArray> &bodies);
     /** Returns whether build() has finished; before that the data source serves no structures. */
     bool isReady() const { return m_ready; }
 
@@ -78,8 +88,10 @@ public:
     QString encodingOf(const QString &typeId) const { return m_layouts.value(typeId).encodingId; }
 
 private:
+    using Staged = QList<std::pair<Variable *, UA_Variant>>;
     QVariantList fieldValues(const Variable *variable, bool *ok) const;
-    bool assignFields(Variable *variable, const QVariantList &values);
+    bool stageFields(Variable *variable, const QVariantList &values, Staged *staged) const;
+    bool usable(const Variable *variable, int depth = 0) const;
 
     QHash<QString, Twin::Layout> m_layouts; //!< Structure layouts by DataType.
     QMap<QString, quint32> m_capabilities;  //!< ServerCapabilities of the source.

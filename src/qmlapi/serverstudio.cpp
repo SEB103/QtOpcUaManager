@@ -478,7 +478,7 @@ QString ServerStudio::addEnumType(const QString &name)
 
 void ServerStudio::addEnumEntry(const QString &enumName, int value, const QString &entryName)
 {
-    if (!m_hasProject || entryName.trimmed().isEmpty())
+    if (!m_hasProject || entryName.trimmed().isEmpty() || refuseTwinEdit())
         return;
     for (ServerProject::EnumType &enumType : m_project.enumTypes) {
         if (enumType.name == enumName) {
@@ -492,7 +492,7 @@ void ServerStudio::addEnumEntry(const QString &enumName, int value, const QStrin
 
 void ServerStudio::removeEnumType(const QString &enumName)
 {
-    if (!m_hasProject)
+    if (!m_hasProject || refuseTwinEdit())
         return;
     QString removedId;
     for (const ServerProject::EnumType &enumType : m_project.enumTypes) {
@@ -574,6 +574,8 @@ int ServerStudio::addRule(const QString &triggerNodeId)
 
 void ServerStudio::removeRule(int index)
 {
+    if (refuseTwinEdit())
+        return;
     if (index < 0 || index >= m_project.rules.size())
         return;
     m_project.rules.removeAt(index);
@@ -583,6 +585,8 @@ void ServerStudio::removeRule(int index)
 
 void ServerStudio::setRuleTrigger(int index, const QString &triggerNodeId)
 {
+    if (refuseTwinEdit())
+        return;
     if (index < 0 || index >= m_project.rules.size())
         return;
     m_project.rules[index].triggerNodeId = triggerNodeId;
@@ -592,6 +596,8 @@ void ServerStudio::setRuleTrigger(int index, const QString &triggerNodeId)
 
 void ServerStudio::addRuleAction(int ruleIndex, const QString &targetNodeId)
 {
+    if (refuseTwinEdit())
+        return;
     if (ruleIndex < 0 || ruleIndex >= m_project.rules.size())
         return;
     ServerProject::RuleAction action;
@@ -608,6 +614,8 @@ void ServerStudio::addRuleAction(int ruleIndex, const QString &targetNodeId)
 
 void ServerStudio::removeRuleAction(int ruleIndex, int actionIndex)
 {
+    if (refuseTwinEdit())
+        return;
     if (ruleIndex < 0 || ruleIndex >= m_project.rules.size())
         return;
     QList<ServerProject::RuleAction> &actions = m_project.rules[ruleIndex].actions;
@@ -620,6 +628,8 @@ void ServerStudio::removeRuleAction(int ruleIndex, int actionIndex)
 
 void ServerStudio::updateRuleAction(int ruleIndex, int actionIndex, const QVariantMap &fields)
 {
+    if (refuseTwinEdit())
+        return;
     if (ruleIndex < 0 || ruleIndex >= m_project.rules.size())
         return;
     QList<ServerProject::RuleAction> &actions = m_project.rules[ruleIndex].actions;
@@ -924,6 +934,14 @@ void ServerStudio::closeProject()
 
 bool ServerStudio::exportNodeSet(const QString &path)
 {
+    // A twin's nodes live in its snapshot, not in the project.
+    if (isTwin()) {
+        notify(Diagnostics::Warning, [this] {
+            return tr("A twin has no designed address space to export; its nodes are in its "
+                      "snapshot.");
+        });
+        return false;
+    }
     if (!m_hasProject) {
         notify(Diagnostics::Warning, [this] {
             return tr("Open a server project first.");
@@ -946,6 +964,8 @@ bool ServerStudio::exportNodeSet(const QString &path)
 
 bool ServerStudio::importNodeSet(const QString &path)
 {
+    if (refuseTwinEdit())
+        return false;
     const ServerProject::NodeSet::ImportResult result =
         ServerProject::NodeSet::importFromFile(toLocalPath(path));
     if (!result.ok) {
@@ -1419,6 +1439,8 @@ QString ServerStudio::addVariable(const QString &parentNodeId, const QString &br
 
 void ServerStudio::updateNode(const QString &nodeId, const QVariantMap &fields)
 {
+    if (refuseTwinEdit())
+        return;
     for (Node &node : m_project.nodes) {
         if (node.nodeId != nodeId)
             continue;
@@ -1484,6 +1506,8 @@ void ServerStudio::updateNode(const QString &nodeId, const QVariantMap &fields)
 
 void ServerStudio::removeNode(const QString &nodeId)
 {
+    if (refuseTwinEdit())
+        return;
     // Collect the node and every descendant by walking parent references.
     QSet<QString> toRemove{nodeId};
     bool grew = true;

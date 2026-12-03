@@ -597,6 +597,8 @@ QJsonObject completionWithSwitch(const CloneCompletion &completion, int unresolv
                                  const CompletenessReport &report)
 {
     QJsonObject object = completionObject(completion, unresolvedTypes, report);
+    if (completion.typeCatalogMissing > 0)
+        object.insert(QStringLiteral("typeCatalogMissing"), completion.typeCatalogMissing);
     if (completion.browseProvider.contains(QLatin1Char('+')))
         object.insert(QStringLiteral("nodesBrowsedBeforeSwitch"),
                       completion.nodesBrowsedBeforeSwitch);

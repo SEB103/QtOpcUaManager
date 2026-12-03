@@ -24,6 +24,8 @@ struct Field
     int valueRank = -1;
     /** DataType of a nested structure (or of its elements). */
     QString nestedTypeId;
+    /** Elements of an array member (ArrayDimensions or captured length); -1 for scalars. */
+    int elementCount = -1;
 };
 
 /** How a structure DataType is laid out in an ExtensionObject body. */
@@ -35,6 +37,8 @@ struct Layout
     QString encodingId;
     /** Members in declaration order. */
     QList<Field> fields;
+    /** Whether bodies of the type can be encoded and decoded (also when nested in another type). */
+    bool encodable = false;
     /** Whether the twin serves the structure whole (read and write as one body). */
     bool wholeReadable = false;
     /** Whether the layout reproduced a body captured from the server. */
