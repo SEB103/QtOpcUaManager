@@ -81,6 +81,24 @@ constexpr UA_UInt32 kButtonTypeId = 6000;
 
 /*!
  * \internal
+ * \brief Numeric id of the Default Binary encoding node of ST_Button.
+ */
+constexpr UA_UInt32 kButtonEncodingId = 6001;
+
+/*!
+ * \internal
+ * \brief Numeric id of the custom reference type HasLocalVar (a HasComponent subtype).
+ */
+constexpr UA_UInt32 kLocalVarRefId = 7000;
+
+/*!
+ * \internal
+ * \brief Numeric id of the custom object type FB_Test.
+ */
+constexpr UA_UInt32 kFbTypeId = 7100;
+
+/*!
+ * \internal
  * \brief TCP port of the Server Studio runtime started from the cloned project.
  */
 constexpr quint16 kRuntimePort = 48442;
@@ -461,7 +479,8 @@ private:
                     nullptr)
                     == UA_STATUSCODE_GOOD;
 
-        ok = ok && buildStructures() && buildTables() && buildFaults() && buildLeaks();
+        ok = ok && buildStructures() && buildTables() && buildFaults() && buildLeaks()
+             && buildCatalog();
 
         // Children added in an order that differs from the alphabetical one.
         const UA_NodeId order = UA_NODEID_STRING(m_ns, const_cast<char *>("Order"));
@@ -513,6 +532,87 @@ private:
     /*!
      * \brief Adds the Structs folder: a structure, an array of structures and a 2-D array.
      */
+    /*!
+     * \brief Adds the Catalog folder: types a twin must recreate, used by its nodes.
+     *
+     * HasLocalVar (ReferenceType, subtype of HasComponent, inverse LocalVarOf),
+     * FB_Test (ObjectType), the Default Binary encoding of ST_Button, and the
+     * nodes Catalog.Fb (FB_Test, referenced by HasLocalVar), Catalog.Label2
+     * (VendorString) and Catalog.Button2 (ST_Button).
+     */
+    bool buildCatalog()
+    {
+        const UA_NodeId objects = UA_NODEID_NUMERIC(0, UA_NS0ID_OBJECTSFOLDER);
+        const UA_NodeId catalog = UA_NODEID_STRING(m_ns, const_cast<char *>("Catalog"));
+        const UA_NodeId localVar = UA_NODEID_NUMERIC(m_ns, kLocalVarRefId);
+        const UA_NodeId fbType = UA_NODEID_NUMERIC(m_ns, kFbTypeId);
+        if (!addFolder("Catalog", objects))
+            return false;
+
+        UA_ReferenceTypeAttributes refAttr = UA_ReferenceTypeAttributes_default;
+        refAttr.displayName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("HasLocalVar"));
+        refAttr.inverseName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("LocalVarOf"));
+        UA_ObjectTypeAttributes fbAttr = UA_ObjectTypeAttributes_default;
+        fbAttr.displayName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("FB_Test"));
+        UA_ObjectAttributes encodingAttr = UA_ObjectAttributes_default;
+        encodingAttr.displayName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("Default Binary"));
+        UA_ObjectAttributes instanceAttr = UA_ObjectAttributes_default;
+        instanceAttr.displayName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("Fb"));
+        const UA_NodeId buttonType = UA_NODEID_NUMERIC(m_ns, kButtonTypeId);
+        const UA_NodeId encoding = UA_NODEID_NUMERIC(m_ns, kButtonEncodingId);
+        bool ok =
+            UA_Server_addReferenceTypeNode(
+                m_server, localVar, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                UA_NODEID_NUMERIC(0, UA_NS0ID_HASSUBTYPE),
+                UA_QUALIFIEDNAME(m_ns, const_cast<char *>("HasLocalVar")), refAttr, nullptr,
+                nullptr)
+                == UA_STATUSCODE_GOOD
+            && UA_Server_addObjectTypeNode(
+                   m_server, fbType, UA_NODEID_NUMERIC(0, UA_NS0ID_BASEOBJECTTYPE),
+                   UA_NODEID_NUMERIC(0, UA_NS0ID_HASSUBTYPE),
+                   UA_QUALIFIEDNAME(m_ns, const_cast<char *>("FB_Test")), fbAttr, nullptr, nullptr)
+                   == UA_STATUSCODE_GOOD
+            // The encoding object hangs below the type; HasEncoding names it.
+            && UA_Server_addObjectNode(
+                   m_server, encoding, buttonType, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                   UA_QUALIFIEDNAME(0, const_cast<char *>("Default Binary")),
+                   UA_NODEID_NUMERIC(0, UA_NS0ID_DATATYPEENCODINGTYPE), encodingAttr, nullptr,
+                   nullptr)
+                   == UA_STATUSCODE_GOOD
+            && UA_Server_addReference(m_server, buttonType,
+                                      UA_NODEID_NUMERIC(0, UA_NS0ID_HASENCODING),
+                                      UA_EXPANDEDNODEID_NUMERIC(m_ns, kButtonEncodingId), true)
+                   == UA_STATUSCODE_GOOD
+            && UA_Server_addObjectNode(
+                   m_server, UA_NODEID_STRING(m_ns, const_cast<char *>("Catalog.Fb")), catalog,
+                   localVar, UA_QUALIFIEDNAME(m_ns, const_cast<char *>("Fb")), fbType,
+                   instanceAttr, nullptr, nullptr)
+                   == UA_STATUSCODE_GOOD;
+
+        UA_VariableAttributes labelAttr = UA_VariableAttributes_default;
+        labelAttr.displayName =
+            UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>("Label2"));
+        labelAttr.dataType = UA_NODEID_NUMERIC(m_ns, kVendorStringId);
+        labelAttr.valueRank = UA_VALUERANK_SCALAR;
+        UA_String label = UA_STRING(const_cast<char *>("xyz"));
+        UA_Variant_setScalar(&labelAttr.value, &label, &UA_TYPES[UA_TYPES_STRING]);
+        ok = ok
+             && UA_Server_addVariableNode(
+                    m_server, UA_NODEID_STRING(m_ns, const_cast<char *>("Catalog.Label2")),
+                    catalog, UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                    UA_QUALIFIEDNAME(m_ns, const_cast<char *>("Label2")),
+                    UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), labelAttr, nullptr,
+                    nullptr)
+                    == UA_STATUSCODE_GOOD;
+        return ok
+               && addEmptyVariable("Catalog.Button2", catalog, buttonType, UA_VALUERANK_SCALAR, 0);
+    }
+
     bool buildStructures()
     {
         const UA_NodeId structs = UA_NODEID_STRING(m_ns, const_cast<char *>("Structs"));
@@ -908,6 +1008,9 @@ private slots:
 
     /*! The session's authentication is recorded without a password. */
     void recordsSessionAuthentication();
+
+    /*! With twin facts, every non-standard type the nodes reference is described. */
+    void capturesTypeCatalog();
 
     /*! The direct session reports a refused Browse as Failed with its status. */
     void directBrowseRecordsDeniedBrowse();
@@ -2335,6 +2438,46 @@ void CloneTraversalTest::recordsSessionAuthentication()
     QCOMPARE(completion.server.authentication, QStringLiteral("UserName"));
     QCOMPARE(completion.server.userName, QStringLiteral("operator"));
     delete browser;
+}
+
+void CloneTraversalTest::capturesTypeCatalog()
+{
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    const Result result = run(m_server.nodeId("Catalog"), options);
+    QVERIFY(result.finished);
+    const auto entry = [&result](UA_UInt32 id, quint16 ns) {
+        const QString nodeId = QStringLiteral("ns=%1;i=%2").arg(ns).arg(id);
+        for (const TypeCatalogEntry &candidate : result.completion.typeCatalog) {
+            if (candidate.nodeId == nodeId)
+                return candidate;
+        }
+        return TypeCatalogEntry();
+    };
+    const quint16 ns = m_server.ns();
+
+    const TypeCatalogEntry localVar = entry(kLocalVarRefId, ns);
+    QCOMPARE(localVar.nodeClass, 32); // ReferenceType
+    QCOMPARE(localVar.browseName, QStringLiteral("HasLocalVar"));
+    QCOMPARE(localVar.superTypeId, QStringLiteral("ns=0;i=47"));
+    QCOMPARE(localVar.inverseName, QStringLiteral("LocalVarOf"));
+    QVERIFY(!localVar.symmetric);
+
+    const TypeCatalogEntry fbType = entry(kFbTypeId, ns);
+    QCOMPARE(fbType.nodeClass, 8); // ObjectType
+    QCOMPARE(fbType.superTypeId, QStringLiteral("ns=0;i=58"));
+
+    const TypeCatalogEntry button = entry(kButtonTypeId, ns);
+    QCOMPARE(button.nodeClass, 64); // DataType
+    QCOMPARE(button.superTypeId, QStringLiteral("ns=0;i=22"));
+    QCOMPARE(button.binaryEncodingId, QStringLiteral("ns=%1;i=%2").arg(ns).arg(kButtonEncodingId));
+    QVERIFY(button.definition.isEmpty());
+
+    const TypeCatalogEntry vendor = entry(kVendorStringId, ns);
+    QCOMPARE(vendor.superTypeId, QStringLiteral("ns=0;i=12"));
+
+    for (const TypeCatalogEntry &candidate : result.completion.typeCatalog)
+        QVERIFY2(!candidate.nodeId.startsWith(QLatin1String("ns=0;")), qPrintable(candidate.nodeId));
 }
 
 void CloneTraversalTest::cleanupTestCase()

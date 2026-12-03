@@ -50,6 +50,8 @@ target_sources(OpcUaCore
         core/snapshotvaluecodec.h
         core/twinfactsreader.cpp
         core/twinfactsreader.h
+        core/typecatalogreader.cpp
+        core/typecatalogreader.h
         core/structurednodereader.cpp
         core/structurednodereader.h
         models/attributesmodel.cpp

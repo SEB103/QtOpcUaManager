@@ -2053,8 +2053,8 @@ void CloneBrowser::finish(CloneCompletion::State state)
             m_completion.server.operationLimits = facts->operationLimits();
             m_completion.server.serverCapabilities = facts->serverCapabilities();
             facts->deleteLater();
-            m_factsPending = false;
-            publishIfReady();
+            // The catalog also covers the ancestors' types, so it follows the facts.
+            startTypeCatalog();
         });
         facts->start();
     }
@@ -2069,6 +2069,34 @@ void CloneBrowser::finish(CloneCompletion::State state)
         m_resolver->resolve(typeIds);
     }
     publishIfReady();
+}
+
+/*!
+ * \internal
+ * \brief Describes the types outside namespace 0 that the captured nodes and
+ * the ancestors reference (ReferenceTypes, TypeDefinitions, DataTypes).
+ *
+ * Ends the twin-facts phase; the result is published once it has finished.
+ */
+void CloneBrowser::startTypeCatalog()
+{
+    QStringList typeIds;
+    for (const CloneNode &node : std::as_const(m_nodes)) {
+        typeIds << node.referenceTypeId << node.typeDefinitionId;
+        if (node.isVariable)
+            typeIds << node.dataTypeId;
+    }
+    for (const AncestorNode &ancestor : std::as_const(m_completion.ancestors))
+        typeIds << ancestor.referenceTypeId << ancestor.typeDefinitionId;
+
+    auto *catalog = new TypeCatalogReader(m_client, typeIds, this);
+    connect(catalog, &TypeCatalogReader::finished, this, [this, catalog]() {
+        m_completion.typeCatalog = catalog->entries();
+        catalog->deleteLater();
+        m_factsPending = false;
+        publishIfReady();
+    });
+    catalog->start();
 }
 
 /*!

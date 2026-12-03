@@ -33,6 +33,12 @@
     \li \c ancestors (snapshots of a node) lists the path from the Objects
         folder down to the root: NodeId, names, NodeClass, the reference type
         from the parent and the TypeDefinition of each node; the root is last.
+    \li \c typeCatalog (snapshots) describes every ReferenceType, ObjectType,
+        VariableType and DataType outside namespace 0 that the nodes or ancestors
+        reference: names, NodeClass, \c superTypeId, \c isAbstract, the
+        \c inverseName and \c symmetric of reference types, the
+        \c binaryEncodingId and \c definition (DataTypeDefinition, when the
+        server provides one; otherwise \c definitionStatus) of DataTypes.
     \li Each node's \c browseIndex is its position in its parent's Browse
         result (the declaration order on CODESYS); \c browse.childrenTruncated
         marks a node whose children the node limit dropped.
@@ -692,6 +698,35 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
         {QStringLiteral("nodes"), nodes},
         {QStringLiteral("diagnostics"), diagnostics},
     };
+    if (!input.completion.typeCatalog.isEmpty()) {
+        QJsonArray catalog;
+        for (const TypeCatalogEntry &entry : input.completion.typeCatalog) {
+            QJsonObject object{{QStringLiteral("nodeId"), entry.nodeId},
+                               {QStringLiteral("nodeClass"), nodeClassName(entry.nodeClass)},
+                               {QStringLiteral("browseName"),
+                                QJsonObject{{QStringLiteral("namespaceIndex"),
+                                             int(entry.browseNameNamespace)},
+                                            {QStringLiteral("name"), entry.browseName}}},
+                               {QStringLiteral("displayName"), entry.displayName},
+                               {QStringLiteral("isAbstract"), entry.isAbstract}};
+            if (!entry.superTypeId.isEmpty())
+                object.insert(QStringLiteral("superTypeId"), entry.superTypeId);
+            if (!entry.inverseName.isEmpty())
+                object.insert(QStringLiteral("inverseName"), entry.inverseName);
+            if (entry.symmetric)
+                object.insert(QStringLiteral("symmetric"), true);
+            if (!entry.binaryEncodingId.isEmpty())
+                object.insert(QStringLiteral("binaryEncodingId"), entry.binaryEncodingId);
+            if (!entry.definition.isEmpty())
+                object.insert(QStringLiteral("definition"), entry.definition);
+            if (entry.definitionStatus != 0) {
+                object.insert(QStringLiteral("definitionStatus"),
+                              QOpcUa::statusToString(QOpcUa::UaStatusCode(entry.definitionStatus)));
+            }
+            catalog.append(object);
+        }
+        document.insert(QStringLiteral("typeCatalog"), catalog);
+    }
     if (!input.completion.ancestors.isEmpty()) {
         QJsonArray ancestors;
         for (const AncestorNode &ancestor : input.completion.ancestors) {

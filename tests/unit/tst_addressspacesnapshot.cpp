@@ -115,6 +115,9 @@ private slots:
     /*! Operation limits, capabilities, the session identity and the ancestors are written. */
     void writesTwinFacts();
 
+    /*! The type catalog is written with only the members that are set. */
+    void writesTypeCatalog();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -839,6 +842,45 @@ void AddressSpaceSnapshotTest::writesTwinFacts()
     QVERIFY(!plain.contains(QStringLiteral("ancestors")));
     QVERIFY(!plain.value(QStringLiteral("server")).toObject()
                  .contains(QStringLiteral("operationLimits")));
+}
+
+void AddressSpaceSnapshotTest::writesTypeCatalog()
+{
+    SnapshotInput input = inputWith({probeNode()});
+    TypeCatalogEntry reference;
+    reference.nodeId = QStringLiteral("ns=3;i=4004");
+    reference.nodeClass = 32;
+    reference.browseName = QStringLiteral("HasLocalVar");
+    reference.browseNameNamespace = 3;
+    reference.displayName = QStringLiteral("HasLocalVar");
+    reference.superTypeId = QStringLiteral("ns=0;i=47");
+    reference.inverseName = QStringLiteral("LocalVarOf");
+    TypeCatalogEntry structure;
+    structure.nodeId = QStringLiteral("ns=1;i=6000");
+    structure.nodeClass = 64;
+    structure.browseName = QStringLiteral("ST_Button");
+    structure.superTypeId = QStringLiteral("ns=0;i=22");
+    structure.binaryEncodingId = QStringLiteral("ns=1;i=6001");
+    structure.definitionStatus = 0x80350000u; // BadAttributeIdInvalid
+    input.completion.typeCatalog = {reference, structure};
+
+    const QJsonArray catalog =
+        AddressSpaceSnapshot::toJson(input).value(QStringLiteral("typeCatalog")).toArray();
+    QCOMPARE(catalog.size(), 2);
+    const QJsonObject first = catalog.at(0).toObject();
+    QCOMPARE(first.value(QStringLiteral("nodeClass")).toString(), QStringLiteral("ReferenceType"));
+    QCOMPARE(first.value(QStringLiteral("superTypeId")).toString(), QStringLiteral("ns=0;i=47"));
+    QCOMPARE(first.value(QStringLiteral("inverseName")).toString(), QStringLiteral("LocalVarOf"));
+    QVERIFY(!first.contains(QStringLiteral("binaryEncodingId")));
+    const QJsonObject second = catalog.at(1).toObject();
+    QCOMPARE(second.value(QStringLiteral("binaryEncodingId")).toString(),
+             QStringLiteral("ns=1;i=6001"));
+    QVERIFY(!second.contains(QStringLiteral("definition")));
+    QCOMPARE(second.value(QStringLiteral("definitionStatus")).toString(),
+             QStringLiteral("BadAttributeIdInvalid"));
+
+    QVERIFY(!AddressSpaceSnapshot::toJson(inputWith({probeNode()}))
+                 .contains(QStringLiteral("typeCatalog")));
 }
 
 void AddressSpaceSnapshotTest::omitsUnreadValueRank()

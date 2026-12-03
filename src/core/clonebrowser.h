@@ -20,6 +20,7 @@
 #include "datatyperesolver.h"
 #include "directbrowseconnection.h"
 #include "twinfactsreader.h"
+#include "typecatalogreader.h"
 
 class BrowseProvider;
 struct BrowseResultItem;
@@ -414,6 +415,8 @@ struct CloneCompletion
     ServerIdentity server;
     /** Path from the Objects folder to the root (Objects child first, root last); twin facts only. */
     QList<AncestorNode> ancestors;
+    /** Types outside namespace 0 referenced by the nodes and ancestors; twin facts only. */
+    QList<TypeCatalogEntry> typeCatalog;
 
     /** Returns whether the traversal finished within its limits. */
     bool isComplete() const { return state == State::Complete; }
@@ -586,6 +589,7 @@ private:
     void finishIfIdle();
     void finish(CloneCompletion::State state);
     void startIdentityRead();
+    void startTypeCatalog();
     void applyIdentity(const QList<QOpcUaReadResult> &results);
     void publishIfReady();
     void publishResult();
