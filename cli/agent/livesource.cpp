@@ -7,6 +7,9 @@
 #include "core/snapshotvaluecodec.h"
 #include "typequeries.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QLoggingCategory>
 #include <QOpcUaClient>
@@ -779,6 +782,7 @@ void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progr
     m_traversalMaxNodes = maxNodes;
     m_traversalRoot = root;
     m_traversalValues = values;
+    m_traversalStarted = QDateTime::currentDateTimeUtc();
     m_cancelSent = false;
     m_traversalClock.start();
     m_cancelPoll.start();
@@ -815,9 +819,10 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
     TraversalResult result;
     result.elapsedMs = m_traversalClock.elapsed();
     if (!nodes.isEmpty()) {
-        SnapshotInput input;
+        SnapshotInput &input = result.input;
         input.application = QStringLiteral("opcuamanager-cli");
-        input.created = QDateTime::currentDateTimeUtc();
+        input.applicationVersion = QCoreApplication::applicationVersion();
+        input.created = m_traversalStarted;
         input.scope.kind = QStringLiteral("Node");
         input.scope.rootNodeId = m_traversalRoot;
         input.scope.includeValues = m_traversalValues;
@@ -1579,26 +1584,61 @@ void LiveSource::learnLayouts(const std::shared_ptr<ReadCall> &call, QStringList
 }
 
 /*!
-    \brief Not available yet.
-    \param rootRef Unused.
-    \param filePath Unused.
-    \param values Unused.
-    \param maxNodes Unused.
-    \param cancel Unused.
-    \param progress Unused.
-    \param reply Receives the refusal.
+    \brief Browses the subtree of \a rootRef and writes it as a snapshot to \a filePath.
+    \param rootRef Subtree; the root when empty.
+    \param filePath Absolute path the tool resolved and allowed (resolveWritePath()).
+    \param values Whether variable values are captured.
+    \param maxNodes Most nodes captured.
+    \param cancel Cancellation of the call; a cancelled export writes nothing.
+    \param progress Receives the traversal's progress.
+    \param reply Receives the path, size, node count and completeness.
+
+    The file is the same v2 snapshot the snapshot command writes (Strict
+    traversal), so snapshot_open, the twin and diffs read it. The traversal
+    refreshes the session cache as well.
 */
 void LiveSource::exportSubtree(const QString &rootRef, const QString &filePath, bool values,
                                int maxNodes, CancelToken cancel, Progress progress, Reply reply)
 {
-    Q_UNUSED(rootRef);
-    Q_UNUSED(filePath);
-    Q_UNUSED(values);
-    Q_UNUSED(maxNodes);
-    Q_UNUSED(cancel);
-    Q_UNUSED(progress);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live export arrives in Task 12"));
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, rootRef, filePath, values, maxNodes, progress](Reply done) {
+        locate(rootRef, progress, [this, filePath, values, maxNodes, progress, done](const QString &nodeId,
+                                                                                    const QString &error,
+                                                                                    const QString &detail) {
+            if (!error.isEmpty()) {
+                done({}, error, detail);
+                return;
+            }
+            traverse(nodeId, kFullDepth, maxNodes, progress,
+                     [this, nodeId, filePath, done](const TraversalResult &result) {
+                         if (!result.ok) {
+                             done({}, QStringLiteral("node not found"), result.error);
+                             return;
+                         }
+                         if (result.complete)
+                             m_coveredRoots.insert(nodeId);
+                         QDir().mkpath(QFileInfo(filePath).absolutePath());
+                         const AddressSpaceSnapshot::WriteResult written =
+                             AddressSpaceSnapshot::write(filePath, result.input);
+                         if (!written.ok) {
+                             done({}, QStringLiteral("write failed"), written.errorString);
+                             return;
+                         }
+                         qCInfo(lcAgent).noquote() << "exported" << nodeId << "to" << filePath << written.bytes
+                                                   << "bytes";
+                         done({{QStringLiteral("source"), name()},
+                               {QStringLiteral("path"), QDir::toNativeSeparators(filePath)},
+                               {QStringLiteral("bytes"), double(written.bytes)},
+                               {QStringLiteral("nodeCount"), result.nodes},
+                               {QStringLiteral("complete"), result.complete},
+                               {QStringLiteral("reasons"), QJsonArray::fromStringList(result.reasons)},
+                               {QStringLiteral("elapsedMs"), double(result.elapsedMs)}},
+                              {}, {});
+                     },
+                     values);
+        });
+    });
 }
 
 } // namespace Agent

@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QTimer>
 
+#include "core/addressspacesnapshot.h"
 #include "core/clonebrowser.h"
 #include "serverproject/twinstructure.h"
 
@@ -73,6 +74,7 @@ private:
         int nodes = 0;         //!< Captured nodes.
         qint64 elapsedMs = 0;  //!< Duration of the traversal.
         QString error;         //!< Why nothing was captured.
+        SnapshotInput input;   //!< What the traversal captured, as a snapshot is built from.
     };
     /** Receives the outcome of a traversal. */
     using TraversalDone = std::function<void(const TraversalResult &result)>;
@@ -192,6 +194,7 @@ private:
     Progress m_traversalProgress;         //!< Progress receiver of the running traversal.
     int m_traversalMaxNodes = 0;          //!< Node limit of the running traversal.
     QString m_traversalRoot;              //!< Root of the running traversal.
+    QDateTime m_traversalStarted;         //!< Start time of the running traversal.
     bool m_traversalValues = false;       //!< Whether the running traversal reads values.
     QElapsedTimer m_traversalClock;       //!< Duration of the running traversal.
     bool m_cancelSent = false;            //!< Whether the running traversal was told to stop.

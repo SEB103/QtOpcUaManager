@@ -10,7 +10,9 @@
 
 #include "agent/agenttools.h"
 #include "agent/livesource.h"
+#include "core/apppaths.h"
 #include "plcfixture.h"
+#include "serverproject/twinmodel.h"
 
 using namespace Agent;
 
@@ -110,6 +112,13 @@ private slots:
     void readBatchesAboveServerLimit();
     /*! An unknown node is a per-node status, not a failed call. */
     void readUnknownNodeIsPerNodeError();
+
+    /*! export writes a loadable v2 snapshot of the subtree below the data directory. */
+    void exportWritesSnapshot();
+    /*! export refuses to replace an existing file without overwrite. */
+    void exportRefusesExisting();
+    /*! export refuses a path outside the data directory and the write directories. */
+    void exportOutsideWriteDirsRefused();
 
 private:
     /*!
@@ -543,6 +552,54 @@ void AgentLiveTest::readUnknownNodeIsPerNodeError()
     QCOMPARE(entries.at(0).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
     QCOMPARE(entries.at(1).value(QStringLiteral("status")).toString(), QStringLiteral("BadNodeIdUnknown"));
     QCOMPARE(entries.at(2).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+}
+
+void AgentLiveTest::exportWritesSnapshot()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QString name = QStringLiteral("live-%1.uasnapshot.json").arg(QDateTime::currentMSecsSinceEpoch());
+    const QString expected = QDir::cleanPath(AppPaths::instance().dataDir() + QStringLiteral("/exports/") + name);
+    const QJsonObject exported = ok(QStringLiteral("export"), {{QStringLiteral("path"), name}});
+    QCOMPARE(QDir::cleanPath(exported.value(QStringLiteral("path")).toString()), expected);
+    QVERIFY(exported.value(QStringLiteral("bytes")).toDouble() > 0);
+    QVERIFY(exported.value(QStringLiteral("nodeCount")).toInt() > 10);
+    QVERIFY2(exported.value(QStringLiteral("complete")).toBool(), QJsonDocument(exported).toJson().constData());
+    Twin::TwinModel model;
+    QString error;
+    QVERIFY2(Twin::loadModel(expected, &model, &error), qPrintable(error));
+    QVERIFY(model.indexOf(kPanel) >= 0);
+    QVERIFY(model.nodes.at(model.indexOf(kCount)).hasValue);
+    QFile::remove(expected);
+}
+
+void AgentLiveTest::exportRefusesExisting()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QString name = QStringLiteral("existing-%1.uasnapshot.json").arg(QDateTime::currentMSecsSinceEpoch());
+    const QString path = AppPaths::instance().dataDir() + QStringLiteral("/exports/") + name;
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("keep");
+    file.close();
+    const Outcome outcome = run(QStringLiteral("export"), {{QStringLiteral("path"), name}});
+    QCOMPARE(outcome.error, QStringLiteral("path refused"));
+    QVERIFY2(outcome.detail.contains(QStringLiteral("overwrite")), qPrintable(outcome.detail));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("keep"));
+    file.close();
+    QFile::remove(path);
+}
+
+void AgentLiveTest::exportOutsideWriteDirsRefused()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    QTemporaryDir outside;
+    QVERIFY(outside.isValid());
+    const QString path = outside.filePath(QStringLiteral("x.uasnapshot.json"));
+    const Outcome outcome = run(QStringLiteral("export"), {{QStringLiteral("path"), path}});
+    QCOMPARE(outcome.error, QStringLiteral("path refused"));
+    QVERIFY(!QFileInfo::exists(path));
 }
 
 QTEST_GUILESS_MAIN(AgentLiveTest)
