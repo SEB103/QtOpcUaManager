@@ -12,6 +12,7 @@
 #include <open62541/server_config_default.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <thread>
 
@@ -98,8 +99,13 @@ public:
             return false;
         m_running = true;
         m_thread = std::thread([this]() {
-            while (m_running)
+            while (m_running) {
+                if (m_paused) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    continue;
+                }
                 UA_Server_run_iterate(m_server, true);
+            }
         });
         return true;
     }
@@ -118,6 +124,12 @@ public:
     }
 
     ~PlcFixture() { stop(); }
+
+    /**
+     * Stops answering requests while keeping every connection open (\a paused
+     * true), like a PLC that hangs, or resumes answering.
+     */
+    void setPaused(bool paused) { m_paused = paused; }
 
 private:
     static UA_LocalizedText text(const char *value)
@@ -386,6 +398,7 @@ private:
     UA_UInt32 m_maxNodesPerRead = 77; //!< MaxNodesPerRead of the server.
     UA_Server *m_server = nullptr;
     std::atomic<bool> m_running{false};
+    std::atomic<bool> m_paused{false};
     std::thread m_thread;
 };
 

@@ -220,7 +220,13 @@ QJsonArray collectChildren(const Twin::TwinModel &model, qsizetype index, int de
         --*budget;
         QJsonObject entry = nodeSummary(model, child);
         const QList<qsizetype> grandChildren = model.childrenOf(model.nodes.at(child).nodeId);
-        entry.insert(QStringLiteral("childCount"), int(grandChildren.size()));
+        if (model.nodes.at(child).browseIndex >= 0)
+            entry.insert(QStringLiteral("browseIndex"), model.nodes.at(child).browseIndex);
+        // A node that was never browsed has an unknown number of children.
+        if (grandChildren.isEmpty() && !model.nodes.at(child).browseComplete)
+            entry.insert(QStringLiteral("childCount"), QJsonValue::Null);
+        else
+            entry.insert(QStringLiteral("childCount"), int(grandChildren.size()));
         if (depth > 1 && !grandChildren.isEmpty())
             entry.insert(QStringLiteral("children"),
                          collectChildren(model, child, depth - 1, budget, truncated));
@@ -488,8 +494,9 @@ QJsonObject nodeSummary(const Twin::TwinModel &model, qsizetype index)
  * \param limit Most entries in the whole result.
  * \param truncated Set to whether entries were left out because of \a limit.
  *
- * Every entry is a nodeSummary() with \c childCount; nested levels are in
- * \c children.
+ * Every entry is a nodeSummary() with \c browseIndex (when known) and
+ * \c childCount, which is null when the child itself was never browsed;
+ * nested levels are in \c children.
  */
 QJsonArray browseChildren(const Twin::TwinModel &model, qsizetype index, int depth, int limit,
                           bool *truncated)
@@ -632,6 +639,8 @@ void mergeModel(Twin::TwinModel *cache, const Twin::TwinModel &piece)
                 merged.browseIndex = cache->nodes.at(known).browseIndex;
             if (merged.referenceTypeId.isEmpty())
                 merged.referenceTypeId = cache->nodes.at(known).referenceTypeId;
+            // A shallower piece does not undo an earlier Browse of the node.
+            merged.browseComplete = merged.browseComplete || cache->nodes.at(known).browseComplete;
             cache->nodes[known] = merged;
         } else {
             cache->index.insert(node.nodeId, cache->nodes.size());

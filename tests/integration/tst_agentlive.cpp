@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 
 #include "agent/agenttools.h"
+#include "agent/livesource.h"
 #include "plcfixture.h"
 
 using namespace Agent;
@@ -76,6 +77,25 @@ private slots:
     /*! A stopped server marks the source lost; connect works again after a restart. */
     void sessionLossMarksSourceLost();
 
+    /*! find traverses an unknown root on demand and reports complete coverage. */
+    void findTraversesOnDemand();
+    /*! A second find below a covered root answers from the cache. */
+    void findSecondTimeFromCache();
+    /*! A budget smaller than the subtree reports incomplete coverage with a hint. */
+    void findBudgetReportsIncomplete();
+    /*! browse lists the root's children in browse order. */
+    void browseOneLevel();
+    /*! browse resolves a path whose levels are not cached yet. */
+    void browsePathLoadsLevels();
+    /*! Two calls issued during a traversal both answer, in order. */
+    void callsQueueDuringTraversal();
+    /*! A cancelled index sends no answer and leaves the source usable. */
+    void cancelStopsTraversal();
+    /*! Cancelling a running traversal stops it without an answer; the source stays usable. */
+    void cancelDuringTraversal();
+    /*! A call pending on a hanging server ends with "session lost" when the server goes. */
+    void sessionLossEndsPendingCall();
+
 private:
     /*!
      * \brief Runs \a tool and waits for its answer.
@@ -90,6 +110,11 @@ private:
      * \param arguments Tool arguments.
      */
     QJsonObject ok(const QString &tool, const QJsonObject &arguments = {});
+
+    /*!
+     * \brief Returns the fixture's live source, or nullptr.
+     */
+    LiveSource *live() const;
 
     std::unique_ptr<PlcFixture> m_fixture; //!< CODESYS-like server.
     std::unique_ptr<AgentTools> m_tools;   //!< Tools under test.
@@ -228,6 +253,170 @@ void AgentLiveTest::sessionLossMarksSourceLost()
     const QJsonObject again = ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
     QCOMPARE(again.value(QStringLiteral("source")).toString(), QStringLiteral("fixture"));
     QCOMPARE(state(), QStringLiteral("connected"));
+}
+
+LiveSource *AgentLiveTest::live() const
+{
+    return qobject_cast<LiveSource *>(m_tools->source(QStringLiteral("fixture")));
+}
+
+/*!
+ * \internal
+ * \brief Returns the NodeIds of the matches of a find result.
+ * \param found Result of find.
+ */
+static QStringList matchIds(const QJsonObject &found)
+{
+    QStringList ids;
+    for (const QJsonValue &match : found.value(QStringLiteral("matches")).toArray())
+        ids.append(match.toObject().value(QStringLiteral("nodeId")).toString());
+    return ids;
+}
+
+void AgentLiveTest::findTraversesOnDemand()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    QCOMPARE(matchIds(found), QStringList{kCount});
+    const QJsonObject coverage = found.value(QStringLiteral("coverage")).toObject();
+    QVERIFY(coverage.value(QStringLiteral("complete")).toBool());
+    QVERIFY(coverage.value(QStringLiteral("searchedNodes")).toInt() > 10);
+    QCOMPARE(live()->traversalCount(), 1);
+}
+
+void AgentLiveTest::findSecondTimeFromCache()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    const int traversals = live()->traversalCount();
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Note")},
+                                                         {QStringLiteral("root"), QStringLiteral("/V_HMI")}});
+    QCOMPARE(matchIds(found), QStringList{kNote});
+    QCOMPARE(live()->traversalCount(), traversals);
+    QCOMPARE(found.value(QStringLiteral("coverage")).toObject().value(QStringLiteral("basis")).toString(),
+             QStringLiteral("cache"));
+}
+
+void AgentLiveTest::findBudgetReportsIncomplete()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*")},
+                                                         {QStringLiteral("budget"), 3}});
+    const QJsonObject coverage = found.value(QStringLiteral("coverage")).toObject();
+    QVERIFY(!coverage.value(QStringLiteral("complete")).toBool());
+    QVERIFY2(coverage.value(QStringLiteral("reason")).toString().contains(QStringLiteral("nodeLimit")),
+             qPrintable(coverage.value(QStringLiteral("reason")).toString()));
+    QVERIFY(coverage.value(QStringLiteral("hint")).toString().contains(QStringLiteral("index")));
+}
+
+void AgentLiveTest::browseOneLevel()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QJsonObject browsed = ok(QStringLiteral("browse"));
+    const QJsonArray children = browsed.value(QStringLiteral("children")).toArray();
+    QStringList names;
+    int lastIndex = -1;
+    for (const QJsonValue &child : children) {
+        names.append(child.toObject().value(QStringLiteral("name")).toString());
+        const int index = child.toObject().value(QStringLiteral("browseIndex")).toInt(-1);
+        QVERIFY(index > lastIndex);
+        lastIndex = index;
+    }
+    for (const char *expected : {"Panel", "Note", "Panels", "Count", "ByGuid", "ByOpaque"})
+        QVERIFY2(names.contains(QLatin1String(expected)), qPrintable(names.join(QLatin1Char(','))));
+    QCOMPARE(browsed.value(QStringLiteral("node")).toObject().value(QStringLiteral("nodeId")).toString(), kRoot);
+}
+
+void AgentLiveTest::browsePathLoadsLevels()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QJsonObject browsed = ok(QStringLiteral("browse"), {{QStringLiteral("node"), QStringLiteral("/Panel/stInner")}});
+    QCOMPARE(browsed.value(QStringLiteral("node")).toObject().value(QStringLiteral("nodeId")).toString(),
+             QStringLiteral("ns=3;s=V_HMI.Panel.stInner"));
+    QCOMPARE(browsed.value(QStringLiteral("children")).toArray().first().toObject()
+                 .value(QStringLiteral("nodeId")).toString(),
+             kInnerValue);
+    const Outcome missing = run(QStringLiteral("browse"), {{QStringLiteral("node"), QStringLiteral("/Panel/nope")}});
+    QVERIFY(!missing.error.isEmpty());
+    QVERIFY2(missing.detail.contains(QStringLiteral("nope")), qPrintable(missing.detail));
+}
+
+void AgentLiveTest::callsQueueDuringTraversal()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    auto order = std::make_shared<QStringList>();
+    for (const QString &pattern : {QStringLiteral("*Count*"), QStringLiteral("Note")}) {
+        m_tools->call(QStringLiteral("index"), {}, [order](const QJsonObject &, const QString &error, const QString &) {
+            order->append(error.isEmpty() ? QStringLiteral("index") : error);
+        });
+        m_tools->call(QStringLiteral("find"), {{QStringLiteral("pattern"), pattern}},
+                      [order, pattern](const QJsonObject &result, const QString &error, const QString &) {
+                          order->append(error.isEmpty()
+                                            ? pattern + QLatin1Char('=')
+                                                  + QString::number(result.value(QStringLiteral("matches")).toArray().size())
+                                            : error);
+                      });
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(order->size(), 4, 60000);
+    QCOMPARE(*order, (QStringList{QStringLiteral("index"), QStringLiteral("*Count*=1"), QStringLiteral("index"),
+                                  QStringLiteral("Note=1")}));
+}
+
+void AgentLiveTest::cancelStopsTraversal()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    auto answered = std::make_shared<bool>(false);
+    m_tools->call(QStringLiteral("index"), {}, cancel, [](double, double, const QString &) {},
+                  [answered](const QJsonObject &, const QString &, const QString &) { *answered = true; });
+    cancel->store(true);
+    QTest::qWait(1500);
+    QVERIFY(!*answered);
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    QCOMPARE(matchIds(found), QStringList{kCount});
+}
+
+void AgentLiveTest::cancelDuringTraversal()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    m_fixture->setPaused(true);
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    auto answered = std::make_shared<bool>(false);
+    m_tools->call(QStringLiteral("index"), {}, cancel, [](double, double, const QString &) {},
+                  [answered](const QJsonObject &, const QString &, const QString &) { *answered = true; });
+    QTest::qWait(500);
+    cancel->store(true);
+    QTest::qWait(500);
+    m_fixture->setPaused(false);
+    QTest::qWait(1500);
+    QVERIFY(!*answered);
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    QCOMPARE(matchIds(found), QStringList{kCount});
+}
+
+void AgentLiveTest::sessionLossEndsPendingCall()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    m_fixture->setPaused(true);
+    auto outcome = std::make_shared<Outcome>();
+    m_tools->call(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*")}, {QStringLiteral("budget"), 20000}},
+                  [outcome](const QJsonObject &result, const QString &error, const QString &detail) {
+                      outcome->answered = true;
+                      outcome->result = result;
+                      outcome->error = error;
+                      outcome->detail = detail;
+                  });
+    QTest::qWait(300);
+    QVERIFY(!outcome->answered);
+    m_fixture->stop();
+    QTRY_VERIFY_WITH_TIMEOUT(outcome->answered, 35000);
+    QCOMPARE(outcome->error, QStringLiteral("session lost"));
+
+    m_fixture = std::make_unique<PlcFixture>(kPort);
+    QVERIFY(m_fixture->start());
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    QCOMPARE(matchIds(ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}})),
+             QStringList{kCount});
 }
 
 QTEST_GUILESS_MAIN(AgentLiveTest)

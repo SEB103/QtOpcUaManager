@@ -1,10 +1,15 @@
 #ifndef AGENT_LIVESOURCE_H
 #define AGENT_LIVESOURCE_H
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
+#include <QList>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
+
+#include "core/clonebrowser.h"
 
 #include "agentsource.h"
 #include "serverprofiles.h"
@@ -35,6 +40,8 @@ public:
     QJsonObject status() const override;
     /** Returns the session state. */
     State state() const { return m_state; }
+    /** Returns the number of address-space traversals this session ran. */
+    int traversalCount() const { return m_traversals; }
 
     /** Opens the session; \a reply gets the server facts or the reason of a failure. */
     void connectToServer(Reply reply);
@@ -54,8 +61,68 @@ public:
                        CancelToken cancel, Progress progress, Reply reply) override;
 
 private:
-    /** Returns \a reply wrapped so that a session loss answers it once instead. */
-    Reply guard(Reply reply);
+    /** Outcome of one address-space traversal. */
+    struct TraversalResult
+    {
+        bool ok = false;       //!< Whether anything was captured.
+        bool complete = false; //!< Whether the traversal left no gap.
+        QStringList reasons;   //!< Gaps of an incomplete traversal.
+        int nodes = 0;         //!< Captured nodes.
+        qint64 elapsedMs = 0;  //!< Duration of the traversal.
+        QString error;         //!< Why nothing was captured.
+    };
+    /** Receives the outcome of a traversal. */
+    using TraversalDone = std::function<void(const TraversalResult &result)>;
+    /** Receives the NodeId a reference names, or an error and its detail. */
+    using Located = std::function<void(const QString &nodeId, const QString &error, const QString &detail)>;
+
+    /** A call that needs the session's traversal; calls run one after another. */
+    struct Job
+    {
+        CancelToken cancel;              //!< Cancellation of the call.
+        quint64 key = 0;                 //!< Pending entry of the call's reply.
+        std::function<void(Reply)> run;  //!< Runs the call; answers through its argument.
+        Reply reply;                     //!< Guarded reply of the call.
+    };
+
+    /** Returns \a reply wrapped so that a session loss answers it once instead; \a key receives its entry. */
+    Reply guard(Reply reply, quint64 *key = nullptr);
+    /** Drops the pending call \a key without answering it (cancelled calls get no answer). */
+    void abandon(quint64 key);
+    /** Queues \a run for the call answered through \a reply; \a cancel drops it. */
+    void enqueue(CancelToken cancel, Reply reply, std::function<void(Reply)> run);
+    /** Starts the next queued call unless one runs. */
+    void runNext();
+    /** Ends the running call \a serial and starts the next one. */
+    void endJob(quint64 serial);
+    /** Returns whether the running call was cancelled. */
+    bool jobCancelled() const;
+    /** Drops the running call unanswered because it was cancelled. */
+    void dropCancelledJob();
+    /** Browses below \a root down to \a maxDepth levels and at most \a maxNodes nodes into the cache. */
+    void traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done);
+    /** Merges a finished traversal into the cache and reports it. */
+    void handleCloneReady(quint64 requestId, const QList<CloneNode> &nodes, const QStringList &namespaceUris,
+                          const CloneCompletion &completion);
+    /** Resolves \a ref, browsing unknown levels of a path; \a attempts bounds the traversals. */
+    void locate(const QString &ref, Progress progress, Located done, int attempts = -1);
+    /** Returns the server spelling of the NodeId \a ref, or an empty string with \a error. */
+    QString normalizedNodeId(const QString &ref, QString *error) const;
+    /** Returns whether a complete traversal covered \a nodeId. */
+    bool covered(const QString &nodeId) const;
+    /** Returns whether the cache knows \a index and its descendants down to \a depth levels. */
+    bool knownToDepth(qsizetype index, int depth) const;
+    /** Returns the coverage member of find and index. */
+    QJsonObject coverageOf(int searched, bool complete, const QStringList &reasons, const QString &basis,
+                           const QString &rootNodeId, int maxNodes) const;
+    /** Answers a find below \a rootNodeId from the cache. */
+    void answerFind(const FindFilter &filter, const QString &rootNodeId, const QJsonObject &coverage,
+                    const Reply &done) const;
+    /** Answers a browse of \a nodeId from the cache. */
+    void answerBrowse(const QString &nodeId, int depth, int limit, const Reply &done) const;
+    /** Answers an index of \a rootNodeId from the cache. */
+    void answerIndex(const QString &rootNodeId, const TraversalResult &result, const QString &basis,
+                     int maxNodes, const Reply &done) const;
     /** Answers \a reply with the state's error and returns false unless connected. */
     bool ensureConnected(const Reply &reply) const;
     /** Picks the endpoint matching the profile's security and connects. */
@@ -94,6 +161,21 @@ private:
     QHash<quint64, Pending> m_pending;    //!< Calls waiting for the server.
     quint64 m_nextPending = 0;            //!< Key of the next pending call.
     Twin::TwinModel m_cache;              //!< Everything browsed in this session.
+    int m_traversals = 0;                 //!< Traversals run in this session.
+    QSet<QString> m_coveredRoots;         //!< Roots of complete full-depth traversals.
+    QList<Job> m_jobs;                    //!< Calls waiting for the traversal.
+    bool m_busy = false;                  //!< Whether a call runs.
+    quint64 m_jobSerial = 0;              //!< Serial of the running call.
+    CancelToken m_jobCancel;              //!< Cancellation of the running call.
+    quint64 m_jobKey = 0;                 //!< Pending entry of the running call.
+    quint64 m_traversalId = 0;            //!< Request id of the running traversal.
+    TraversalDone m_traversalDone;        //!< Receiver of the running traversal; empty when none runs.
+    Progress m_traversalProgress;         //!< Progress receiver of the running traversal.
+    int m_traversalMaxNodes = 0;          //!< Node limit of the running traversal.
+    QString m_traversalRoot;              //!< Root of the running traversal.
+    QElapsedTimer m_traversalClock;       //!< Duration of the running traversal.
+    bool m_cancelSent = false;            //!< Whether the running traversal was told to stop.
+    QTimer m_cancelPoll;                  //!< Watches the running call's cancellation.
 };
 
 } // namespace Agent

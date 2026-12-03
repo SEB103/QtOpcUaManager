@@ -143,6 +143,10 @@ private slots:
     void accessWordsForMask();
     /*! Merging adds new nodes and refreshes known ones. */
     void mergeAddsAndRefreshes();
+    /*! A child whose own children were never browsed has an unknown (null) childCount. */
+    void browseUnbrowsedChildCountIsNull();
+    /*! Merging a shallower piece keeps the browsed state of a node browsed before. */
+    void mergeKeepsBrowsedState();
 };
 
 void NodeQueriesTest::resolvesAllThreeForms()
@@ -306,6 +310,38 @@ void NodeQueriesTest::mergeAddsAndRefreshes()
     QCOMPARE(cache.indexOf(kV) >= 0, true);
     QCOMPARE(cache.childrenOf(kAfbPlain).size(), 1);
     QCOMPARE(cache.rootNodeId, kV);
+}
+
+void NodeQueriesTest::browseUnbrowsedChildCountIsNull()
+{
+    Twin::TwinModel m = model();
+    m.nodes[m.indexOf(kAfbPlain)].browseComplete = false;
+    bool truncated = false;
+    const QJsonArray children = browseChildren(m, m.indexOf(kV), 1, 100, &truncated);
+    QJsonObject plain;
+    QJsonObject count;
+    for (const QJsonValue &child : children) {
+        const QJsonObject entry = child.toObject();
+        if (entry.value(QStringLiteral("nodeId")).toString() == kAfbPlain)
+            plain = entry;
+        if (entry.value(QStringLiteral("nodeId")).toString() == kCount)
+            count = entry;
+    }
+    QVERIFY(plain.contains(QStringLiteral("childCount")));
+    QVERIFY(plain.value(QStringLiteral("childCount")).isNull());
+    QCOMPARE(count.value(QStringLiteral("childCount")).toInt(-1), 0);
+}
+
+void NodeQueriesTest::mergeKeepsBrowsedState()
+{
+    Twin::TwinModel cache = model();
+    Twin::TwinModel piece;
+    Twin::TwinNode shallow = cache.nodes.at(cache.indexOf(kAfb));
+    shallow.browseComplete = false;
+    piece.nodes.append(shallow);
+    mergeModel(&cache, piece);
+    QVERIFY(cache.nodes.at(cache.indexOf(kAfb)).browseComplete);
+    QCOMPARE(cache.childrenOf(kAfb).size(), 1);
 }
 
 QTEST_GUILESS_MAIN(NodeQueriesTest)

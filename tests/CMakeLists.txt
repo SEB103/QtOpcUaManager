@@ -676,11 +676,14 @@ add_test(NAME Cli.Integration COMMAND tst_cli)
 # Integration test of the MCP server over stdio (opcuamanager-cli mcp).
 qt_add_executable(tst_mcp
     integration/tst_mcp.cpp
+    integration/plcfixture.h
 )
 
+# open62541 runs the CODESYS-like fixture of the live find test (port 48461).
 target_link_libraries(tst_mcp
     PRIVATE
         Qt6::Test
+        open62541::open62541
 )
 
 target_compile_definitions(tst_mcp

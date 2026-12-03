@@ -10,6 +10,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "plcfixture.h"
+
 #ifndef OPCUA_CLI_PATH
 #define OPCUA_CLI_PATH ""
 #endif
@@ -141,6 +143,8 @@ private slots:
     void exitsOnEndOfInput();
     /*! stdout carries only JSON-RPC; log lines go to stderr and the log file. */
     void stdoutIsOnlyJsonRpc();
+    /*! stdout stays JSON-RPC only while a live find browses the fixture server directly. */
+    void stdoutCleanDuringDirectBrowse();
 
 private:
     /** Returns the arguments that keep the test away from the user's servers.json. */
@@ -220,6 +224,48 @@ void McpTest::stdoutIsOnlyJsonRpc()
     QFile file(log);
     QVERIFY(file.open(QIODevice::ReadOnly));
     QVERIFY(file.readAll().contains("mcp server started"));
+}
+
+void McpTest::stdoutCleanDuringDirectBrowse()
+{
+    constexpr UA_UInt16 port = 48461;
+    PlcFixture fixture(port);
+    QVERIFY(fixture.start());
+    const QString config = m_dir.filePath(QStringLiteral("live-servers.json"));
+    QFile file(config);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QJsonObject profile{{QStringLiteral("name"), QStringLiteral("fixture")},
+                              {QStringLiteral("endpoint"), QStringLiteral("opc.tcp://127.0.0.1:%1").arg(port)},
+                              {QStringLiteral("role"), QStringLiteral("test-plc")},
+                              {QStringLiteral("root"), kRoot}};
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("servers"), QJsonArray{profile}}}).toJson());
+    file.close();
+
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), config}));
+    const auto callTool = [&mcp](int id, const QString &name, const QJsonObject &arguments) {
+        mcp.send(request(id, QStringLiteral("tools/call"),
+                         {{QStringLiteral("name"), name}, {QStringLiteral("arguments"), arguments}}));
+        return mcp.waitFor(id, 60000).value(QStringLiteral("result")).toObject();
+    };
+    mcp.send(request(1, QStringLiteral("initialize"),
+                     {{QStringLiteral("protocolVersion"), QStringLiteral("2025-06-18")},
+                      {QStringLiteral("capabilities"), QJsonObject()},
+                      {QStringLiteral("clientInfo"),
+                       QJsonObject{{QStringLiteral("name"), QStringLiteral("tst_mcp")},
+                                   {QStringLiteral("version"), QStringLiteral("1")}}}}));
+    QVERIFY(!mcp.waitFor(1).isEmpty());
+    const QJsonObject connected = callTool(2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    QVERIFY2(!connected.value(QStringLiteral("isError")).toBool(), QJsonDocument(connected).toJson().constData());
+    const QJsonObject found = callTool(3, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}});
+    QVERIFY2(!found.value(QStringLiteral("isError")).toBool(), QJsonDocument(found).toJson().constData());
+    QVERIFY2(QJsonDocument(found).toJson().contains("V_HMI.Count"), QJsonDocument(found).toJson().constData());
+    QCOMPARE(mcp.closeAndWait(10000), 0);
+    for (const QByteArray &line : mcp.lines()) {
+        const QJsonDocument document = QJsonDocument::fromJson(line);
+        QVERIFY2(document.isObject(), line.constData());
+        QCOMPARE(document.object().value(QStringLiteral("jsonrpc")).toString(), QStringLiteral("2.0"));
+    }
 }
 
 QTEST_GUILESS_MAIN(McpTest)

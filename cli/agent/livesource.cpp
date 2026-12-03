@@ -1,6 +1,9 @@
 #include "livesource.h"
 
+#include "core/addressspacesnapshot.h"
 #include "core/opcuaservice.h"
+#include "core/snapshotcompleteness.h"
+#include "core/snapshotrequest.h"
 
 #include <QJsonArray>
 #include <QLoggingCategory>
@@ -8,6 +11,7 @@
 #include <QOpcUaReadItem>
 #include <QOpcUaReadResult>
 #include <QPointer>
+#include <QRegularExpression>
 
 Q_DECLARE_LOGGING_CATEGORY(lcAgent)
 
@@ -68,6 +72,24 @@ constexpr FactVariable kFactVariables[] = {
     {"ns=0;i=11703", "MaxStringLength", "serverCapabilities"},
     {"ns=0;i=12911", "MaxByteStringLength", "serverCapabilities"},
 };
+
+/*!
+ * \internal
+ * \brief Depth of a traversal that covers a whole subtree.
+ */
+constexpr int kFullDepth = 64;
+
+/*!
+ * \internal
+ * \brief Node limit of a traversal that loads one level of a path.
+ */
+constexpr int kLevelNodes = 200000;
+
+/*!
+ * \internal
+ * \brief Interval of the check for a cancelled call while a traversal runs.
+ */
+constexpr int kCancelPollMs = 100;
 
 /*!
  * \internal
@@ -180,6 +202,15 @@ QJsonValue factJson(const QVariant &value)
     session closes unexpectedly, every pending call ends with \c{session lost},
     the source changes to SessionLost, and later calls are refused the same
     way until \c connect opens a new session. No call writes to the server.
+
+    find, browse and index share one address-space traversal of the session
+    (the CloneBrowser of the service, in its Strict profile, without values).
+    These calls queue and run one after another in the order they arrived.
+    Everything a traversal captures is merged into the session cache; a root
+    whose full-depth traversal was complete is covered, and later calls
+    below it answer from the cache without asking the server. A path
+    reference loads only the levels it passes that the cache does not know.
+    A cancelled call stops its traversal and gets no answer.
 */
 
 /*!
@@ -191,6 +222,13 @@ LiveSource::LiveSource(const ServerProfile &profile, QObject *parent)
     : AgentSource(profile.name, parent), m_profile(profile)
 {
     m_connectTimer.setSingleShot(true);
+    m_cancelPoll.setInterval(kCancelPollMs);
+    connect(&m_cancelPoll, &QTimer::timeout, this, [this]() {
+        if (m_traversalDone && !m_cancelSent && jobCancelled() && m_service) {
+            m_cancelSent = true;
+            m_service->cancelClone();
+        }
+    });
     connect(&m_connectTimer, &QTimer::timeout, this, [this]() {
         failConnect(QStringLiteral("no connection to %1 within %2 s")
                         .arg(m_connection.endpointUrl)
@@ -245,21 +283,113 @@ QString LiveSource::rootNodeId() const
     The wrapper answers once: either with the server's result or, when the
     session goes first, with the loss.
 */
-Reply LiveSource::guard(Reply reply)
+Reply LiveSource::guard(Reply reply, quint64 *key)
 {
     auto answered = std::make_shared<bool>(false);
-    const quint64 key = ++m_nextPending;
-    m_pending.insert(key, {answered, reply});
+    const quint64 entry = ++m_nextPending;
+    if (key)
+        *key = entry;
+    m_pending.insert(entry, {answered, reply});
     const QPointer<LiveSource> self(this);
-    return [self, key, answered, reply](const QJsonObject &result, const QString &error,
-                                        const QString &detail) {
+    return [self, entry, answered, reply](const QJsonObject &result, const QString &error,
+                                          const QString &detail) {
         if (*answered)
             return;
         *answered = true;
         if (self)
-            self->m_pending.remove(key);
+            self->m_pending.remove(entry);
         reply(result, error, detail);
     };
+}
+
+/*!
+    \brief Drops the pending call \a key without answering it.
+    \param key Entry returned by guard().
+
+    A cancelled MCP request gets no response; its guarded reply turns into a
+    no-op.
+*/
+void LiveSource::abandon(quint64 key)
+{
+    const Pending call = m_pending.take(key);
+    if (call.answered)
+        *call.answered = true;
+}
+
+/*!
+    \brief Queues the call \a run, answered through \a reply.
+    \param cancel Cancellation of the call; a cancelled queued call is dropped unanswered.
+    \param reply The caller's reply; guarded here so a session loss answers it.
+    \param run Runs the call once it is its turn and answers through its argument.
+
+    The next call starts from the event loop, so a cancellation set right
+    after the call is seen before the call starts.
+*/
+void LiveSource::enqueue(CancelToken cancel, Reply reply, std::function<void(Reply)> run)
+{
+    quint64 key = 0;
+    Reply guarded = guard(std::move(reply), &key);
+    m_jobs.append({std::move(cancel), key, std::move(run), std::move(guarded)});
+    if (!m_busy)
+        QMetaObject::invokeMethod(this, &LiveSource::runNext, Qt::QueuedConnection);
+}
+
+/*!
+    \brief Starts the next queued call unless one runs.
+*/
+void LiveSource::runNext()
+{
+    while (!m_busy && !m_jobs.isEmpty() && m_state == State::Connected) {
+        Job job = m_jobs.takeFirst();
+        if (job.cancel && job.cancel->load()) {
+            abandon(job.key);
+            continue;
+        }
+        m_busy = true;
+        const quint64 serial = ++m_jobSerial;
+        m_jobCancel = job.cancel;
+        m_jobKey = job.key;
+        const QPointer<LiveSource> self(this);
+        const Reply reply = job.reply;
+        job.run([self, serial, reply](const QJsonObject &result, const QString &error, const QString &detail) {
+            reply(result, error, detail);
+            if (self)
+                self->endJob(serial);
+        });
+    }
+}
+
+/*!
+    \brief Ends the running call \a serial and starts the next one.
+    \param serial Serial of the call; a stale serial (after a session loss) is ignored.
+*/
+void LiveSource::endJob(quint64 serial)
+{
+    if (!m_busy || serial != m_jobSerial)
+        return;
+    m_busy = false;
+    m_jobCancel = {};
+    m_jobKey = 0;
+    if (!m_jobs.isEmpty())
+        QMetaObject::invokeMethod(this, &LiveSource::runNext, Qt::QueuedConnection);
+}
+
+/*!
+    \brief Returns whether the running call was cancelled.
+*/
+bool LiveSource::jobCancelled() const
+{
+    return m_jobCancel && m_jobCancel->load();
+}
+
+/*!
+    \brief Drops the running call unanswered because it was cancelled.
+*/
+void LiveSource::dropCancelledJob()
+{
+    qCInfo(lcAgent).noquote() << "call cancelled on" << name();
+    abandon(m_jobKey);
+    endJob(m_jobSerial);
 }
 
 /*!
@@ -319,6 +449,8 @@ void LiveSource::connectToServer(Reply reply)
     m_facts = {};
     m_namespaces.clear();
     m_cache = {};
+    m_coveredRoots.clear();
+    m_traversals = 0;
     m_connectReply = guard(std::move(reply));
 
     qCInfo(lcAgent).noquote() << "connecting" << name() << "to" << m_connection.endpointUrl
@@ -332,6 +464,15 @@ void LiveSource::connectToServer(Reply reply)
             failConnect(lastError);
     });
     connect(m_service, &OpcUaService::connectedChanged, this, &LiveSource::handleConnected);
+    connect(m_service, &OpcUaService::cloneSnapshotReady, this, &LiveSource::handleCloneReady);
+    connect(m_service, &OpcUaService::cloneProgress, this,
+            [this](quint64 requestId, const CloneProgress &progress) {
+                if (requestId == m_traversalId && m_traversalDone && m_traversalProgress)
+                    m_traversalProgress(progress.captured, m_traversalMaxNodes,
+                                        QStringLiteral("browsing %1: %2 nodes")
+                                            .arg(m_traversalRoot)
+                                            .arg(progress.captured));
+            });
     m_service->initialize();
     m_service->setEndpointUrlRewriteEnabled(m_connection.rewriteEndpointUrl);
     if (m_connection.userName.isEmpty())
@@ -414,6 +555,14 @@ void LiveSource::dropSession(State next, const QString &error, const QString &de
         m_service = nullptr;
     }
     m_connectReply = {};
+    m_cancelPoll.stop();
+    m_traversalDone = {};
+    m_traversalProgress = {};
+    m_jobs.clear();
+    m_busy = false;
+    ++m_jobSerial;
+    m_jobCancel = {};
+    m_jobKey = 0;
     const QHash<quint64, Pending> pending = std::exchange(m_pending, {});
     for (const Pending &call : pending) {
         if (*call.answered)
@@ -568,61 +717,485 @@ void LiveSource::serverInfo(CancelToken cancel, Reply reply)
 }
 
 /*!
-    \brief Not available yet.
-    \param ref Unused.
-    \param depth Unused.
-    \param limit Unused.
-    \param cancel Unused.
-    \param reply Receives the refusal.
+    \brief Browses below \a root into the cache and reports the outcome to \a done.
+    \param root NodeId the traversal starts at; it is captured too.
+    \param maxDepth Levels below \a root that are browsed (1 browses \a root only).
+    \param maxNodes Most nodes captured.
+    \param progress Receives the captured node count; may be empty.
+    \param done Receives the outcome; not called when the call was cancelled
+           or the session was lost.
+
+    The traversal is the snapshot's Strict traversal without values: the
+    same attributes, DataType facts and completeness rule as a snapshot.
 */
-void LiveSource::browse(const QString &ref, int depth, int limit, CancelToken cancel, Reply reply)
+void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done)
 {
-    Q_UNUSED(ref);
-    Q_UNUSED(depth);
-    Q_UNUSED(limit);
-    Q_UNUSED(cancel);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live browse arrives in Task 10"));
+    if (jobCancelled()) {
+        dropCancelledJob();
+        return;
+    }
+    if (!m_service || m_state != State::Connected)
+        return;
+    SnapshotRequest request =
+        makeSnapshotRequest(SnapshotScopeKind::Node, root, false, maxNodes, 0, SnapshotStrategy::Strict);
+    request.options.maxDepth = maxDepth;
+    m_traversalDone = std::move(done);
+    m_traversalProgress = std::move(progress);
+    m_traversalMaxNodes = maxNodes;
+    m_traversalRoot = root;
+    m_cancelSent = false;
+    m_traversalClock.start();
+    m_cancelPoll.start();
+    qCInfo(lcAgent).noquote() << "traversal" << name() << root << "depth" << maxDepth << "maxNodes" << maxNodes;
+    m_service->browseForClone(root, ++m_traversalId, request.options);
 }
 
 /*!
-    \brief Not available yet.
-    \param filter Unused.
-    \param rootRef Unused.
-    \param budget Unused.
-    \param cancel Unused.
-    \param progress Unused.
-    \param reply Receives the refusal.
+    \brief Merges the traversal \a requestId into the cache and reports it.
+    \param requestId Request id of the traversal.
+    \param nodes Captured nodes.
+    \param namespaceUris NamespaceArray of the server.
+    \param completion How the traversal ended.
+
+    The captured nodes go into the cache whatever the outcome, so even an
+    incomplete or cancelled traversal is not browsed again. A session loss
+    ends every pending call instead.
+*/
+void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nodes,
+                                  const QStringList &namespaceUris, const CloneCompletion &completion)
+{
+    if (!m_traversalDone || requestId != m_traversalId)
+        return;
+    m_cancelPoll.stop();
+    const TraversalDone done = std::exchange(m_traversalDone, {});
+    m_traversalProgress = {};
+    if (completion.state == CloneCompletion::State::SessionLost) {
+        qCWarning(lcAgent).noquote() << "session lost during traversal:" << name() << m_profile.endpoint;
+        dropSession(State::SessionLost, QStringLiteral("session lost"),
+                    QStringLiteral("the session to %1 was lost; call connect again").arg(m_profile.endpoint));
+        return;
+    }
+
+    TraversalResult result;
+    result.elapsedMs = m_traversalClock.elapsed();
+    if (!nodes.isEmpty()) {
+        SnapshotInput input;
+        input.application = QStringLiteral("opcuamanager-cli");
+        input.created = QDateTime::currentDateTimeUtc();
+        input.scope.kind = QStringLiteral("Node");
+        input.scope.rootNodeId = m_traversalRoot;
+        input.scope.includeValues = false;
+        input.scope.strategy = QStringLiteral("strict");
+        input.nodes = nodes;
+        input.namespaceUris = namespaceUris;
+        input.completion = completion;
+        Twin::TwinModel piece;
+        QString error;
+        if (Twin::parseModel(AddressSpaceSnapshot::toJson(input), &piece, &error))
+            mergeModel(&m_cache, piece);
+        else
+            qCWarning(lcAgent).noquote() << "traversal of" << m_traversalRoot << "not merged:" << error;
+        ++m_traversals;
+    }
+    const CompletenessReport report = assessCompleteness(completion, nodes);
+    result.ok = !nodes.isEmpty();
+    result.complete = report.complete;
+    result.reasons = report.reasons;
+    result.nodes = int(nodes.size());
+    if (!result.ok)
+        result.error = QStringLiteral("the server could not browse %1").arg(m_traversalRoot);
+    qCInfo(lcAgent).noquote() << "traversal done" << name() << m_traversalRoot << result.nodes << "nodes"
+                              << result.elapsedMs << "ms complete" << result.complete
+                              << result.reasons.join(QLatin1Char(','));
+    if (completion.state == CloneCompletion::State::Cancelled || jobCancelled()) {
+        dropCancelledJob();
+        return;
+    }
+    // The service releases its browser only after this signal returns; the
+    // call continues (possibly with the next traversal) from the event loop.
+    const quint64 serial = m_jobSerial;
+    QMetaObject::invokeMethod(
+        this,
+        [this, serial, done, result]() {
+            if (m_busy && serial == m_jobSerial && m_state == State::Connected)
+                done(result);
+        },
+        Qt::QueuedConnection);
+}
+
+/*!
+    \brief Returns the server spelling of the NodeId reference \a ref.
+    \param ref A NodeId ("ns=3;s=...", "i=85") or its "nsu=<uri>;..." form.
+    \param error Receives why \a ref is not a NodeId the server can know.
+
+    A node the cache knows keeps its cached spelling; otherwise the namespace
+    URI is replaced by its index of the NamespaceArray and a NodeId without
+    namespace gets "ns=0;".
+*/
+QString LiveSource::normalizedNodeId(const QString &ref, QString *error) const
+{
+    QString ignored;
+    const qsizetype known = resolveNode(m_cache, rootNodeId(), ref, &ignored);
+    if (known >= 0)
+        return m_cache.nodes.at(known).nodeId;
+    static const QRegularExpression uriForm(QStringLiteral("^nsu=(.*?);([isgb]=.*)$"),
+                                            QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression indexForm(QStringLiteral("^ns=\\d+;[isgb]=.+$"),
+                                              QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression bareForm(QStringLiteral("^[isgb]=.+$"),
+                                             QRegularExpression::DotMatchesEverythingOption);
+    if (ref.startsWith(QLatin1String("nsu="))) {
+        const QRegularExpressionMatch match = uriForm.match(ref);
+        if (!match.hasMatch()) {
+            *error = QStringLiteral("malformed node reference %1 (expected nsu=<uri>;<i|s|g|b>=<id>)").arg(ref);
+            return {};
+        }
+        const qsizetype ns = m_namespaces.indexOf(match.captured(1));
+        if (ns < 0) {
+            *error = QStringLiteral("the server has no namespace %1").arg(match.captured(1));
+            return {};
+        }
+        return QStringLiteral("ns=%1;%2").arg(ns).arg(match.captured(2));
+    }
+    if (indexForm.match(ref).hasMatch())
+        return ref;
+    if (bareForm.match(ref).hasMatch())
+        return QStringLiteral("ns=0;") + ref;
+    *error = QStringLiteral("malformed node reference %1 (use a NodeId, the nsu= form or a /path below the root)")
+                 .arg(ref);
+    return {};
+}
+
+/*!
+    \brief Resolves \a ref to a NodeId and passes it to \a done.
+    \param ref Empty for the root, a NodeId, its nsu= form, or a /path below the root.
+    \param progress Receives the progress of level traversals; may be empty.
+    \param done Receives the NodeId, or an error and its detail.
+    \param attempts Level traversals still allowed; negative to derive it from the path.
+
+    A path is resolved in the cache. When it leads below a node whose
+    children the cache does not know, that one level is browsed and the path
+    resolved again; a node whose children are known and that lacks the next
+    segment ends the search with "node not found".
+*/
+void LiveSource::locate(const QString &ref, Progress progress, Located done, int attempts)
+{
+    const QString trimmed = ref.trimmed();
+    if (trimmed.isEmpty()) {
+        done(rootNodeId(), {}, {});
+        return;
+    }
+    if (!trimmed.startsWith(QLatin1Char('/'))) {
+        QString error;
+        const QString nodeId = normalizedNodeId(trimmed, &error);
+        if (nodeId.isEmpty())
+            done({}, QStringLiteral("node not found"), error);
+        else
+            done(nodeId, {}, {});
+        return;
+    }
+    QString error;
+    const qsizetype found = resolveNode(m_cache, rootNodeId(), trimmed, &error);
+    if (found >= 0) {
+        done(m_cache.nodes.at(found).nodeId, {}, {});
+        return;
+    }
+    const QStringList segments = trimmed.mid(1).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (attempts < 0)
+        attempts = int(segments.size()) + 1;
+    // The deepest cached node the path passes; the root when none.
+    qsizetype parent = -1;
+    for (qsizetype length = segments.size() - 1; length >= 1 && parent < 0; --length) {
+        QString ignored;
+        parent = resolveNode(m_cache, rootNodeId(),
+                             QLatin1Char('/') + segments.first(length).join(QLatin1Char('/')), &ignored);
+    }
+    if (parent < 0)
+        parent = m_cache.indexOf(rootNodeId());
+    if ((parent >= 0 && m_cache.nodes.at(parent).browseComplete) || attempts == 0) {
+        done({}, QStringLiteral("node not found"), error);
+        return;
+    }
+    const QString level = parent >= 0 ? m_cache.nodes.at(parent).nodeId : rootNodeId();
+    traverse(level, 1, kLevelNodes, progress,
+             [this, trimmed, progress, done, attempts](const TraversalResult &result) {
+                 if (!result.ok) {
+                     done({}, QStringLiteral("node not found"), result.error);
+                     return;
+                 }
+                 locate(trimmed, progress, done, attempts - 1);
+             });
+}
+
+/*!
+    \brief Returns whether a complete full-depth traversal covered \a nodeId.
+    \param nodeId A cached node.
+*/
+bool LiveSource::covered(const QString &nodeId) const
+{
+    qsizetype index = m_cache.indexOf(nodeId);
+    // The step bound stops on a parent cycle.
+    for (qsizetype steps = 0; index >= 0 && steps <= m_cache.nodes.size(); ++steps) {
+        const Twin::TwinNode &node = m_cache.nodes.at(index);
+        if (m_coveredRoots.contains(node.nodeId))
+            return true;
+        if (node.parentNodeId.isEmpty())
+            return false;
+        index = m_cache.indexOf(node.parentNodeId);
+    }
+    return false;
+}
+
+/*!
+    \brief Returns whether the cache knows the node \a index and its descendants down to \a depth levels.
+    \param index A cached node.
+    \param depth Levels below the node whose children must be known.
+*/
+bool LiveSource::knownToDepth(qsizetype index, int depth) const
+{
+    const Twin::TwinNode &node = m_cache.nodes.at(index);
+    if (!node.browseComplete)
+        return false;
+    if (depth <= 1)
+        return true;
+    for (const qsizetype child : m_cache.childrenOf(node.nodeId)) {
+        if (!knownToDepth(child, depth - 1))
+            return false;
+    }
+    return true;
+}
+
+/*!
+    \brief Returns the coverage member of find and index.
+    \param searched Nodes of the subtree examined in the cache.
+    \param complete Whether the subtree is completely known.
+    \param reasons Gaps of the traversal when not complete.
+    \param basis "live" after a traversal of this call, "cache" without one.
+    \param rootNodeId Root of the subtree.
+    \param maxNodes Node limit the traversal had.
+*/
+QJsonObject LiveSource::coverageOf(int searched, bool complete, const QStringList &reasons,
+                                   const QString &basis, const QString &rootNodeId, int maxNodes) const
+{
+    QJsonObject coverage{{QStringLiteral("searchedNodes"), searched},
+                         {QStringLiteral("complete"), complete},
+                         {QStringLiteral("basis"), basis}};
+    if (!complete) {
+        coverage.insert(QStringLiteral("reasons"), QJsonArray::fromStringList(reasons));
+        coverage.insert(QStringLiteral("reason"), reasons.join(QStringLiteral(", ")));
+        coverage.insert(QStringLiteral("hint"),
+                        QStringLiteral("the subtree was not searched completely; call index with root=%1 "
+                                       "and a maxNodes larger than %2, then search again")
+                            .arg(nsuForm(m_cache, rootNodeId))
+                            .arg(maxNodes));
+    }
+    return coverage;
+}
+
+/*!
+    \brief Answers a find below \a rootNodeId from the cache.
+    \param filter Match criteria.
+    \param rootNodeId Root of the search.
+    \param coverage Coverage of the answer; its searchedNodes is filled in here.
+    \param done Receives the result.
+*/
+void LiveSource::answerFind(const FindFilter &filter, const QString &rootNodeId, const QJsonObject &coverage,
+                            const Reply &done) const
+{
+    const qsizetype root = m_cache.indexOf(rootNodeId);
+    if (root < 0) {
+        done({}, QStringLiteral("node not found"), QStringLiteral("the server has no node %1").arg(rootNodeId));
+        return;
+    }
+    const FindResult result = findNodes(m_cache, root, filter);
+    QJsonObject withSearched = coverage;
+    withSearched.insert(QStringLiteral("searchedNodes"), result.searched);
+    done({{QStringLiteral("source"), name()},
+          {QStringLiteral("root"), nodeSummary(m_cache, root).value(QStringLiteral("path"))},
+          {QStringLiteral("matches"), result.matches},
+          {QStringLiteral("truncated"), result.truncated},
+          {QStringLiteral("coverage"), withSearched}},
+         {}, {});
+}
+
+/*!
+    \brief Answers a browse of \a nodeId from the cache.
+    \param nodeId The browsed node.
+    \param depth Levels to list.
+    \param limit Most entries in the answer.
+    \param done Receives the result.
+*/
+void LiveSource::answerBrowse(const QString &nodeId, int depth, int limit, const Reply &done) const
+{
+    const qsizetype index = m_cache.indexOf(nodeId);
+    if (index < 0) {
+        done({}, QStringLiteral("node not found"), QStringLiteral("the server has no node %1").arg(nodeId));
+        return;
+    }
+    bool truncated = false;
+    const QJsonArray children = browseChildren(m_cache, index, depth, limit, &truncated);
+    done({{QStringLiteral("source"), name()},
+          {QStringLiteral("node"), nodeSummary(m_cache, index)},
+          {QStringLiteral("children"), children},
+          {QStringLiteral("truncated"), truncated}},
+         {}, {});
+}
+
+/*!
+    \brief Answers an index of \a rootNodeId from the cache.
+    \param rootNodeId Root of the indexed subtree.
+    \param result Outcome of the traversal (complete for a covered subtree).
+    \param basis "live" or "cache".
+    \param maxNodes Node limit of the traversal.
+    \param done Receives the result.
+*/
+void LiveSource::answerIndex(const QString &rootNodeId, const TraversalResult &result, const QString &basis,
+                             int maxNodes, const Reply &done) const
+{
+    const qsizetype root = m_cache.indexOf(rootNodeId);
+    if (root < 0) {
+        done({}, QStringLiteral("node not found"), QStringLiteral("the server has no node %1").arg(rootNodeId));
+        return;
+    }
+    FindFilter all;
+    all.limit = 0;
+    const int searched = findNodes(m_cache, root, all).searched;
+    done({{QStringLiteral("source"), name()},
+          {QStringLiteral("root"), nodeSummary(m_cache, root).value(QStringLiteral("path"))},
+          {QStringLiteral("nodes"), searched},
+          {QStringLiteral("cachedNodes"), int(m_cache.nodes.size())},
+          {QStringLiteral("elapsedMs"), double(result.elapsedMs)},
+          {QStringLiteral("coverage"),
+           coverageOf(searched, result.complete, result.reasons, basis, rootNodeId, maxNodes)}},
+         {}, {});
+}
+
+/*!
+    \brief Answers the children of \a ref down to \a depth levels.
+    \param ref Node reference; the root when empty.
+    \param depth Levels to list.
+    \param limit Most entries in the answer.
+    \param cancel Cancellation of the call.
+    \param reply Receives the result.
+
+    Levels the cache does not know are browsed first, at most \a limit nodes.
+*/
+void LiveSource::browse(const QString &ref, int depth, int limit, CancelToken cancel, Reply reply)
+{
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, ref, depth, limit](Reply done) {
+        locate(ref, {}, [this, depth, limit, done](const QString &nodeId, const QString &error,
+                                                   const QString &detail) {
+            if (!error.isEmpty()) {
+                done({}, error, detail);
+                return;
+            }
+            const qsizetype index = m_cache.indexOf(nodeId);
+            if (index >= 0 && knownToDepth(index, depth)) {
+                answerBrowse(nodeId, depth, limit, done);
+                return;
+            }
+            traverse(nodeId, depth, limit + 1, {},
+                     [this, nodeId, depth, limit, done](const TraversalResult &result) {
+                         if (!result.ok) {
+                             done({}, QStringLiteral("node not found"), result.error);
+                             return;
+                         }
+                         answerBrowse(nodeId, depth, limit, done);
+                     });
+        });
+    });
+}
+
+/*!
+    \brief Answers the nodes below \a rootRef that match \a filter.
+    \param filter Match criteria.
+    \param rootRef Start of the search; the root when empty.
+    \param budget Most nodes a traversal of this call captures.
+    \param cancel Cancellation of the call.
+    \param progress Receives the traversal's progress.
+    \param reply Receives the matches and the coverage.
+
+    A covered subtree is searched in the cache. Otherwise the subtree is
+    browsed first, up to \a budget nodes; an incomplete traversal is reported
+    in the coverage with a hint to index the subtree.
 */
 void LiveSource::find(const FindFilter &filter, const QString &rootRef, int budget, CancelToken cancel,
                       Progress progress, Reply reply)
 {
-    Q_UNUSED(filter);
-    Q_UNUSED(rootRef);
-    Q_UNUSED(budget);
-    Q_UNUSED(cancel);
-    Q_UNUSED(progress);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live find arrives in Task 10"));
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, filter, rootRef, budget, progress](Reply done) {
+        locate(rootRef, progress, [this, filter, budget, progress, done](const QString &nodeId,
+                                                                         const QString &error,
+                                                                         const QString &detail) {
+            if (!error.isEmpty()) {
+                done({}, error, detail);
+                return;
+            }
+            if (covered(nodeId)) {
+                answerFind(filter, nodeId, coverageOf(0, true, {}, QStringLiteral("cache"), nodeId, budget), done);
+                return;
+            }
+            traverse(nodeId, kFullDepth, budget, progress,
+                     [this, filter, nodeId, budget, done](const TraversalResult &result) {
+                         if (!result.ok) {
+                             done({}, QStringLiteral("node not found"), result.error);
+                             return;
+                         }
+                         if (result.complete)
+                             m_coveredRoots.insert(nodeId);
+                         answerFind(filter, nodeId,
+                                    coverageOf(0, result.complete, result.reasons, QStringLiteral("live"),
+                                               nodeId, budget),
+                                    done);
+                     });
+        });
+    });
 }
 
 /*!
-    \brief Not available yet.
-    \param rootRef Unused.
-    \param maxNodes Unused.
-    \param cancel Unused.
-    \param progress Unused.
-    \param reply Receives the refusal.
+    \brief Browses the subtree of \a rootRef into the cache.
+    \param rootRef Subtree; the root when empty.
+    \param maxNodes Most nodes captured.
+    \param cancel Cancellation of the call.
+    \param progress Receives the traversal's progress.
+    \param reply Receives the node count, the cache size and the coverage.
+
+    A covered subtree answers from the cache without a traversal.
 */
 void LiveSource::index(const QString &rootRef, int maxNodes, CancelToken cancel, Progress progress,
                        Reply reply)
 {
-    Q_UNUSED(rootRef);
-    Q_UNUSED(maxNodes);
-    Q_UNUSED(cancel);
-    Q_UNUSED(progress);
-    if (ensureConnected(reply))
-        reply({}, QStringLiteral("not available"), QStringLiteral("live index arrives in Task 10"));
+    if (!ensureConnected(reply))
+        return;
+    enqueue(std::move(cancel), std::move(reply), [this, rootRef, maxNodes, progress](Reply done) {
+        locate(rootRef, progress, [this, maxNodes, progress, done](const QString &nodeId, const QString &error,
+                                                                   const QString &detail) {
+            if (!error.isEmpty()) {
+                done({}, error, detail);
+                return;
+            }
+            if (covered(nodeId)) {
+                TraversalResult cached;
+                cached.ok = true;
+                cached.complete = true;
+                answerIndex(nodeId, cached, QStringLiteral("cache"), maxNodes, done);
+                return;
+            }
+            traverse(nodeId, kFullDepth, maxNodes, progress,
+                     [this, nodeId, maxNodes, done](const TraversalResult &result) {
+                         if (!result.ok) {
+                             done({}, QStringLiteral("node not found"), result.error);
+                             return;
+                         }
+                         if (result.complete)
+                             m_coveredRoots.insert(nodeId);
+                         answerIndex(nodeId, result, QStringLiteral("live"), maxNodes, done);
+                     });
+        });
+    });
 }
 
 /*!
