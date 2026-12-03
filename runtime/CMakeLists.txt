@@ -61,6 +61,10 @@ qt_add_executable(OpcUaServerRuntime
     securitysetup.h
     simulationengine.cpp
     simulationengine.h
+    twinbuilder.cpp
+    twinbuilder.h
+    twinvalues.cpp
+    twinvalues.h
 )
 
 target_link_libraries(OpcUaServerRuntime

@@ -33,6 +33,7 @@
 #include "projectbuilder.h"
 #include "ruleengine.h"
 #include "securitysetup.h"
+#include "twinbuilder.h"
 #include "simulationengine.h"
 #include "serverproject/serverprojectdata.h"
 #include "serverproject/serverprojectserializer.h"
@@ -194,6 +195,8 @@ int main(int argc, char *argv[])
     // project fails fast without opening a socket.
     bool hasProject = false;
     ServerProject::ProjectData project;
+    Twin::TwinModel twinModel;
+    TwinRuntime twin;
     if (parser.isSet(projectOption)) {
         const QString projectPath = parser.value(projectOption);
         const ServerProject::Serializer::LoadResult loaded =
@@ -212,6 +215,18 @@ int main(int argc, char *argv[])
         }
         project = loaded.data;
         hasProject = true;
+        // A twin serves a snapshot: its namespace 1 (the application URI) is
+        // the source server's, so certificates and endpoints carry it too.
+        if (project.isTwin()) {
+            QString modelError;
+            if (!Twin::loadModel(project.twin.snapshotPath, &twinModel, &modelError)) {
+                std::fprintf(stderr, "ERROR failed to load twin snapshot: %s\n",
+                             modelError.toLocal8Bit().constData());
+                return 9;
+            }
+            if (twinModel.namespaceUris.size() > 1)
+                project.server.applicationUri = twinModel.namespaceUris.at(1);
+        }
         // The project's port applies unless the command line overrode it.
         if (!parser.isSet(portOption))
             port = project.server.endpoint.port;
@@ -251,7 +266,18 @@ int main(int argc, char *argv[])
         config->allowEmptyVariables = UA_RULEHANDLING_ACCEPT;
 
         QString buildError;
-        if (!ProjectBuilder::build(server, project, buildError)) {
+        if (project.isTwin()) {
+            TwinRuntime::configure(config, twinModel);
+            TwinReport report;
+            if (!twin.build(server, twinModel, &report, &buildError)) {
+                std::fprintf(stderr, "ERROR %s\n", buildError.toLocal8Bit().constData());
+                UA_Server_delete(server);
+                return 8;
+            }
+            for (const QString &line : TwinRuntime::reportLines(report))
+                std::printf("%s\n", line.toUtf8().constData());
+            std::fflush(stdout);
+        } else if (!ProjectBuilder::build(server, project, buildError)) {
             std::fprintf(stderr, "ERROR %s\n", buildError.toLocal8Bit().constData());
             UA_Server_delete(server);
             return 8;
@@ -262,12 +288,13 @@ int main(int argc, char *argv[])
 
     // Drive simulated variable values (project mode only). The engine's timer
     // only fires once the Qt event loop below is running.
-    SimulationEngine *simulation = hasProject ? new SimulationEngine(server, project) : nullptr;
+    SimulationEngine *simulation =
+        hasProject && !project.isTwin() ? new SimulationEngine(server, project) : nullptr;
 
     // Evaluate behavior rules on client writes (project mode only). Installs
     // write value-callbacks on the trigger nodes; delayed actions fire from the
     // same event loop.
-    RuleEngine *rules = hasProject ? new RuleEngine(server, project) : nullptr;
+    RuleEngine *rules = hasProject && !project.isTwin() ? new RuleEngine(server, project) : nullptr;
 
     const UA_StatusCode startupStatus = UA_Server_run_startup(server);
     if (startupStatus != UA_STATUSCODE_GOOD) {
@@ -276,6 +303,9 @@ int main(int argc, char *argv[])
         UA_Server_delete(server);
         return 5;
     }
+
+    if (hasProject && project.isTwin())
+        twin.applyCapabilities(server);
 
     // The endpoint is now listening: announce it so the controller can connect.
     std::printf("READY endpoint=opc.tcp://127.0.0.1:%u\n", static_cast<unsigned>(port));

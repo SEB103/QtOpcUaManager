@@ -593,6 +593,30 @@ add_dependencies(tst_cli OpcUaServerRuntime opcuamanager-cli)
 
 add_test(NAME Cli.Integration COMMAND tst_cli)
 
+# Integration test of the static twin: CODESYS-like fixture -> CLI snapshot ->
+# twin project served by OpcUaServerRuntime -> Qt OPC UA client.
+qt_add_executable(tst_twinruntime
+    integration/tst_twinruntime.cpp
+)
+
+target_link_libraries(tst_twinruntime
+    PRIVATE
+        ServerProjectCore
+        Qt6::OpcUa
+        Qt6::Test
+        open62541::open62541
+)
+
+target_compile_definitions(tst_twinruntime
+    PRIVATE
+        OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+        OPCUA_CLI_PATH="$<TARGET_FILE:opcuamanager-cli>"
+)
+
+add_dependencies(tst_twinruntime OpcUaServerRuntime opcuamanager-cli)
+
+add_test(NAME TwinRuntime.Integration COMMAND tst_twinruntime)
+
 # Integration test for the Security Test Lab: authentication enforcement and
 # encrypted-endpoint advertisement.
 qt_add_executable(tst_serversecurity
