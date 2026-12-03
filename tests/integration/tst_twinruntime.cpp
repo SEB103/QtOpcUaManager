@@ -51,6 +51,7 @@ constexpr UA_UInt16 kFixturePort = 48451;
 constexpr quint16 kTwinPort = 48452;
 constexpr quint16 kOldTwinPort = 48453;
 constexpr quint16 kSupertypeTwinPort = 48455;
+constexpr quint16 kInconsistentTwinPort = 48456;
 constexpr UA_UInt32 kMaxNodesPerRead = 77;
 
 const QString kRoot = QStringLiteral("ns=3;s=V_HMI");
@@ -465,6 +466,12 @@ private slots:
         and reported, instead of stopping the twin.
     */
     void rejectedSupertypeFallsBack();
+    /*!
+        A value that does not match its own DataType and ValueRank (a CODESYS
+        property: UInt32 with ValueRank 0 holding a scalar) is served as captured
+        instead of stopping the twin.
+    */
+    void inconsistentValueServedAsCaptured();
 
     /*!
         A snapshot of the twin differs from the source snapshot only by listed
@@ -978,6 +985,55 @@ void TwinRuntimeTest::rejectedSupertypeFallsBack()
     QVERIFY2(ready, qPrintable(report));
     QVERIFY2(report.contains(changedType) && report.contains(QStringLiteral("ns=0;i=29")),
              qPrintable(report));
+}
+
+void TwinRuntimeTest::inconsistentValueServedAsCaptured()
+{
+    QFile file(m_snapshot);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+    QJsonArray nodes = document.value(QStringLiteral("nodes")).toArray();
+    bool changed = false;
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        QJsonObject node = nodes.at(i).toObject();
+        if (node.value(QStringLiteral("nodeId")).toString() != kCount)
+            continue;
+        QJsonObject variable = node.value(QStringLiteral("variable")).toObject();
+        variable.insert(QStringLiteral("dataType"),
+                        QJsonObject{{QStringLiteral("name"), QStringLiteral("UInt32")},
+                                    {QStringLiteral("nodeId"), QStringLiteral("ns=0;i=7")}});
+        variable.insert(QStringLiteral("valueRank"), 0);
+        node.insert(QStringLiteral("variable"), variable);
+        nodes.replace(i, node);
+        changed = true;
+    }
+    QVERIFY2(changed, "the fixture snapshot has no Count variable");
+    document.insert(QStringLiteral("nodes"), nodes);
+    const QString snapshot = m_dir.filePath(QStringLiteral("inconsistent.uasnapshot.json"));
+    QFile out(snapshot);
+    QVERIFY(out.open(QIODevice::WriteOnly));
+    out.write(QJsonDocument(document).toJson());
+    out.close();
+
+    const QString project = m_dir.filePath(QStringLiteral("inconsistent.uaserver"));
+    QVERIFY(writeProject(project, snapshot, kInconsistentTwinPort));
+    QProcess runtime;
+    QStringList lines;
+    const bool ready = startRuntime(runtime, project, kInconsistentTwinPort, &lines);
+    QVariant count;
+    if (ready) {
+        std::unique_ptr<QOpcUaClient> client = connectTo(kInconsistentTwinPort);
+        QVERIFY(client);
+        count = readValue(client.get(), kCount);
+        client->disconnectFromEndpoint();
+        runtime.write("STOP\n");
+        runtime.closeWriteChannel();
+        if (!runtime.waitForFinished(5000))
+            runtime.kill();
+    }
+    QVERIFY2(ready, "twin with an inconsistent value did not start");
+    QCOMPARE(count.toUInt(), 5u);
 }
 
 void TwinRuntimeTest::cleanupTestCase()

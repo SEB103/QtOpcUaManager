@@ -174,9 +174,12 @@ UA_StatusCode readTwinValue(UA_Server *, const UA_NodeId *, void *, const UA_Nod
                             const UA_NumericRange *range, UA_DataValue *value)
 {
     auto *variable = static_cast<TwinRuntime::Variable *>(nodeContext);
-    // While the twin is built, open62541 reads each new node once; structure
-    // members are not linked yet, so structures answer empty then.
-    if (!variable->structTypeId.isEmpty() && !variable->runtime->isReady()) {
+    // While the twin is built, open62541 reads each new node once to type-check
+    // it. Every variable answers empty then: structure members are not linked
+    // yet, and a source may serve values that do not match their own DataType
+    // or ValueRank (CODESYS properties: UInt32, ValueRank 0, a scalar Int32),
+    // which the twin serves as captured.
+    if (!variable->runtime->isReady()) {
         value->hasValue = true;
         return UA_STATUSCODE_GOOD;
     }
