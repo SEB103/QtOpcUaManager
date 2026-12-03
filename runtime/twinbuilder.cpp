@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 
+#include "serverproject/twinproject.h"
 #include "twinvalues.h"
 
 /*!
@@ -503,21 +504,9 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
     *report = TwinReport();
     report->snapshotComplete = model.complete;
     report->incompleteReasons = model.reasons;
-    report->simplifications = {
-        QStringLiteral("browse order of children may differ from the source"),
-        QStringLiteral("STRING(n) capacity and enumeration ranges are not enforced"),
-        QStringLiteral("per-attribute errors of the source are not reproduced"),
-        QStringLiteral("Description and MinimumSamplingInterval are not captured"),
-        QStringLiteral("the message size limit of the source is not reproduced"),
-        QStringLiteral("DataTypeDefinition is not published"),
-        QStringLiteral("values are static and reset when the twin restarts"),
-    };
+    report->simplifications = Twin::knownSimplifications(model);
     m_layouts = Twin::deriveLayouts(model);
     m_capabilities = model.serverCapabilities;
-    if (!model.serverCapabilities.isEmpty()) {
-        report->simplifications.append(
-            QStringLiteral("ServerCapabilities are published as captured but open62541 enforces its own"));
-    }
 
     // Namespaces: 0 and 1 are the server's (1 = application URI, configure()).
     const QString applicationUri = QString::fromUtf8(
@@ -555,11 +544,6 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             spec.entry.binaryEncodingId = m_layouts.value(entry.nodeId).encodingId;
         types.append(spec);
         typeIds.insert(entry.nodeId);
-        if (entry.hasDefinition) {
-            report->simplifications.append(
-                QStringLiteral("the source publishes a DataTypeDefinition for %1; the twin does not")
-                    .arg(entry.browseName));
-        }
     }
     for (const Twin::DataTypeInfo &info : model.dataTypes) {
         if (info.nodeId.startsWith(QLatin1String("ns=0;")) || typeIds.contains(info.nodeId))
@@ -623,10 +607,6 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
     QString rootParent = QStringLiteral("ns=0;i=85");
     QString rootReference = QStringLiteral("ns=0;i=35");
     QString rootTypeDefinition;
-    if (model.ancestors.isEmpty()) {
-        report->simplifications.append(
-            QStringLiteral("no ancestors captured: the snapshot root is placed below Objects"));
-    }
     for (qsizetype i = 0; i < model.ancestors.size(); ++i) {
         const Twin::TwinNode &ancestor = model.ancestors.at(i);
         if (i == model.ancestors.size() - 1) {

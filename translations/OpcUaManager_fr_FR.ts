@@ -2165,7 +2165,7 @@
 <context>
     <name>ServerStudio</name>
     <message>
-        <location filename="../src/qmlapi/serverstudio.cpp" line="+355"/>
+        <location filename="../src/qmlapi/serverstudio.cpp" line="+358"/>
         <source>Stopped</source>
         <translation>Arrêté</translation>
     </message>
@@ -2220,18 +2220,44 @@
         <translation>Impossible d’ouvrir le projet de serveur : %1</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Opened server project %1</source>
         <translation>Projet de serveur %1 ouvert</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+20"/>
+        <source>Cannot create the twin: %1</source>
+        <translation>Impossible de créer le jumeau : %1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+66"/>
         <location line="+15"/>
         <source>Cannot save server project: %1</source>
         <translation>Impossible d’enregistrer le projet de serveur : %1</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="-61"/>
+        <source>The snapshot %1 cannot be read: %2</source>
+        <translation>Le snapshot %1 ne peut pas être lu : %2</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Static twin of %1: %2 node(s) from %3; %4 of %5 structure type(s) served whole, the others by field.</source>
+        <translation>Jumeau statique de %1 : %2 nœud(s) issus de %3 ; %4 type(s) de structure sur %5 servis en entier, les autres champ par champ.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The snapshot is incomplete (%1).</source>
+        <translation>Le snapshot est incomplet (%1).</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>A twin serves its snapshot; its address space cannot be edited.</source>
+        <translation>Un jumeau sert son snapshot ; son espace d’adressage ne peut pas être modifié.</translation>
+    </message>
+    <message>
+        <location line="+63"/>
         <source>Open a server project first.</source>
         <translation>Ouvrez d’abord un projet de serveur.</translation>
     </message>
@@ -2410,12 +2436,12 @@
 <context>
     <name>ServerStudioScreen</name>
     <message>
-        <location filename="../qml/ServerStudioScreen.qml" line="+434"/>
+        <location filename="../qml/ServerStudioScreen.qml" line="+469"/>
         <source>(none)</source>
         <translation>(aucun)</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-342"/>
         <source>(no values)</source>
         <translation>(aucune valeur)</translation>
     </message>
@@ -2436,12 +2462,12 @@
     </message>
     <message>
         <location line="+4"/>
-        <location line="+50"/>
+        <location line="+54"/>
         <source>Open…</source>
         <translation>Ouvrir…</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-50"/>
         <source>Save</source>
         <translation>Enregistrer</translation>
     </message>
@@ -2452,6 +2478,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>New Twin…</source>
+        <translation>Nouveau jumeau…</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Import NodeSet2…</source>
         <translation>Importer NodeSet2…</translation>
     </message>
@@ -2467,12 +2498,22 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+873"/>
+        <location line="+901"/>
         <source>New Server Project</source>
         <translation>Nouveau projet de serveur</translation>
     </message>
     <message>
-        <location line="-845"/>
+        <location line="-879"/>
+        <source>Static twin</source>
+        <translation>Jumeau statique</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The address space comes from the snapshot and is not edited here. Port, security and users apply as for any project.</source>
+        <translation>L’espace d’adressage provient du snapshot et n’est pas modifié ici. Le port, la sécurité et les utilisateurs s’appliquent comme pour tout projet.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>+ Folder</source>
         <translation>+ Dossier</translation>
     </message>
@@ -2783,19 +2824,36 @@
     <message>
         <location line="+1"/>
         <location line="+9"/>
+        <location line="+19"/>
         <source>Server projects (*.uaserver)</source>
         <translation>Projets de serveur (*.uaserver)</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="-28"/>
         <location line="+16"/>
+        <location line="+19"/>
         <source>All files (*)</source>
         <translation>Tous les fichiers (*)</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-29"/>
         <source>Save Server Project As</source>
         <translation>Enregistrer le projet de serveur sous</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Choose the Snapshot for the Twin</source>
+        <translation>Choisir le snapshot du jumeau</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Snapshots (*.uasnapshot.json)</source>
+        <translation>Snapshots (*.uasnapshot.json)</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Save the Twin Project As</source>
+        <translation>Enregistrer le projet jumeau sous</translation>
     </message>
     <message>
         <location line="+9"/>

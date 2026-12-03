@@ -102,6 +102,12 @@ private slots:
     /*! The password from --password-stdin never appears in the output or the log. */
     void passwordNotInOutputOrLog();
 
+    /*! twin writes a twin project for a snapshot and reports what it will serve. */
+    void twinWritesProject();
+
+    /*! twin refuses a snapshot it cannot read. */
+    void twinRejectsMissingSnapshot();
+
     /*! Stops the runtime. */
     void cleanupTestCase();
 
@@ -454,6 +460,38 @@ void CliTest::passwordNotInOutputOrLog()
     QFile snapshot(output);
     if (snapshot.open(QIODevice::ReadOnly))
         QVERIFY(!snapshot.readAll().contains(password));
+}
+
+void CliTest::twinWritesProject()
+{
+    const QString project = m_dir.filePath(QStringLiteral("twin.uaserver"));
+    const CliRun result = run({QStringLiteral("twin"), QStringLiteral("--snapshot"), m_reference,
+                               QStringLiteral("--output"), project, QStringLiteral("--port"),
+                               QStringLiteral("48470")});
+    QVERIFY2(result.exitCode == 0, result.out.constData());
+    QCOMPARE(result.result.value(QStringLiteral("command")).toString(), QStringLiteral("twin"));
+    QCOMPARE(result.result.value(QStringLiteral("outcome")).toString(), QStringLiteral("Complete"));
+    QVERIFY(result.result.value(QStringLiteral("nodes")).toInt() > 0);
+    QVERIFY(result.result.value(QStringLiteral("simplifications")).isArray());
+
+    const Serializer::LoadResult loaded = Serializer::load(project);
+    QVERIFY2(loaded.ok, qPrintable(loaded.errorString));
+    QVERIFY(loaded.data.isTwin());
+    QCOMPARE(QFileInfo(loaded.data.twin.snapshotPath).canonicalFilePath(),
+             QFileInfo(m_reference).canonicalFilePath());
+    QCOMPARE(loaded.data.server.endpoint.port, quint16(48470));
+}
+
+void CliTest::twinRejectsMissingSnapshot()
+{
+    const CliRun result = run({QStringLiteral("twin"), QStringLiteral("--snapshot"),
+                               m_dir.filePath(QStringLiteral("missing.uasnapshot.json")),
+                               QStringLiteral("--output"),
+                               m_dir.filePath(QStringLiteral("missing.uaserver"))});
+    QCOMPARE(result.exitCode, 2);
+    QVERIFY2(result.result.value(QStringLiteral("error")).toString()
+                 .contains(QStringLiteral("missing.uasnapshot.json")),
+             result.out.constData());
 }
 
 void CliTest::fastSnapshotRuns()

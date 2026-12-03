@@ -2171,7 +2171,7 @@
 <context>
     <name>ServerStudio</name>
     <message>
-        <location filename="../src/qmlapi/serverstudio.cpp" line="+355"/>
+        <location filename="../src/qmlapi/serverstudio.cpp" line="+358"/>
         <source>Stopped</source>
         <translation>Остановлено</translation>
     </message>
@@ -2226,18 +2226,44 @@
         <translation>Не удалось открыть проект сервера: %1</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Opened server project %1</source>
         <translation>Проект сервера %1 открыт</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+20"/>
+        <source>Cannot create the twin: %1</source>
+        <translation>Не удалось создать двойник: %1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+66"/>
         <location line="+15"/>
         <source>Cannot save server project: %1</source>
         <translation>Не удалось сохранить проект сервера: %1</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="-61"/>
+        <source>The snapshot %1 cannot be read: %2</source>
+        <translation>Не удалось прочитать снапшот %1: %2</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Static twin of %1: %2 node(s) from %3; %4 of %5 structure type(s) served whole, the others by field.</source>
+        <translation>Статический двойник %1: узлов — %2 из %3; целиком отдаётся %4 из %5 типов структур, остальные — по полям.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The snapshot is incomplete (%1).</source>
+        <translation>Снапшот неполный (%1).</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>A twin serves its snapshot; its address space cannot be edited.</source>
+        <translation>Двойник отдаёт свой снапшот; его адресное пространство не редактируется.</translation>
+    </message>
+    <message>
+        <location line="+63"/>
         <source>Open a server project first.</source>
         <translation>Сначала откройте проект сервера.</translation>
     </message>
@@ -2416,12 +2442,12 @@
 <context>
     <name>ServerStudioScreen</name>
     <message>
-        <location filename="../qml/ServerStudioScreen.qml" line="+434"/>
+        <location filename="../qml/ServerStudioScreen.qml" line="+469"/>
         <source>(none)</source>
         <translation>(нет)</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-342"/>
         <source>(no values)</source>
         <translation>(нет значений)</translation>
     </message>
@@ -2442,12 +2468,12 @@
     </message>
     <message>
         <location line="+4"/>
-        <location line="+50"/>
+        <location line="+54"/>
         <source>Open…</source>
         <translation>Открыть…</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-50"/>
         <source>Save</source>
         <translation>Сохранить</translation>
     </message>
@@ -2458,6 +2484,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>New Twin…</source>
+        <translation>Новый двойник…</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Import NodeSet2…</source>
         <translation>Импорт NodeSet2…</translation>
     </message>
@@ -2473,12 +2504,22 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+873"/>
+        <location line="+901"/>
         <source>New Server Project</source>
         <translation>Новый проект сервера</translation>
     </message>
     <message>
-        <location line="-845"/>
+        <location line="-879"/>
+        <source>Static twin</source>
+        <translation>Статический двойник</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The address space comes from the snapshot and is not edited here. Port, security and users apply as for any project.</source>
+        <translation>Адресное пространство берётся из снапшота и здесь не редактируется. Порт, безопасность и пользователи настраиваются как в любом проекте.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>+ Folder</source>
         <translation>+ Папка</translation>
     </message>
@@ -2789,19 +2830,36 @@
     <message>
         <location line="+1"/>
         <location line="+9"/>
+        <location line="+19"/>
         <source>Server projects (*.uaserver)</source>
         <translation>Проекты сервера (*.uaserver)</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="-28"/>
         <location line="+16"/>
+        <location line="+19"/>
         <source>All files (*)</source>
         <translation>Все файлы (*)</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-29"/>
         <source>Save Server Project As</source>
         <translation>Сохранить проект сервера как</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Choose the Snapshot for the Twin</source>
+        <translation>Выберите снапшот для двойника</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Snapshots (*.uasnapshot.json)</source>
+        <translation>Снапшоты (*.uasnapshot.json)</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Save the Twin Project As</source>
+        <translation>Сохранить проект двойника как</translation>
     </message>
     <message>
         <location line="+9"/>

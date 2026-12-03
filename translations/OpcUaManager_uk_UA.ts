@@ -2171,7 +2171,7 @@
 <context>
     <name>ServerStudio</name>
     <message>
-        <location filename="../src/qmlapi/serverstudio.cpp" line="+355"/>
+        <location filename="../src/qmlapi/serverstudio.cpp" line="+358"/>
         <source>Stopped</source>
         <translation>Зупинено</translation>
     </message>
@@ -2226,18 +2226,44 @@
         <translation>Не вдалося відкрити проект сервера: %1</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Opened server project %1</source>
         <translation>Проект сервера %1 відкрито</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+20"/>
+        <source>Cannot create the twin: %1</source>
+        <translation>Не вдалося створити двійника: %1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+66"/>
         <location line="+15"/>
         <source>Cannot save server project: %1</source>
         <translation>Не вдалося зберегти проект сервера: %1</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="-61"/>
+        <source>The snapshot %1 cannot be read: %2</source>
+        <translation>Не вдалося прочитати знімок %1: %2</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Static twin of %1: %2 node(s) from %3; %4 of %5 structure type(s) served whole, the others by field.</source>
+        <translation>Статичний двійник %1: вузлів — %2 з %3; цілком віддається %4 з %5 типів структур, решта — за полями.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The snapshot is incomplete (%1).</source>
+        <translation>Знімок неповний (%1).</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>A twin serves its snapshot; its address space cannot be edited.</source>
+        <translation>Двійник віддає свій знімок; його адресний простір не редагується.</translation>
+    </message>
+    <message>
+        <location line="+63"/>
         <source>Open a server project first.</source>
         <translation>Спочатку відкрийте проект сервера.</translation>
     </message>
@@ -2416,12 +2442,12 @@
 <context>
     <name>ServerStudioScreen</name>
     <message>
-        <location filename="../qml/ServerStudioScreen.qml" line="+434"/>
+        <location filename="../qml/ServerStudioScreen.qml" line="+469"/>
         <source>(none)</source>
         <translation>(немає)</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-342"/>
         <source>(no values)</source>
         <translation>(немає значень)</translation>
     </message>
@@ -2442,12 +2468,12 @@
     </message>
     <message>
         <location line="+4"/>
-        <location line="+50"/>
+        <location line="+54"/>
         <source>Open…</source>
         <translation>Відкрити…</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-50"/>
         <source>Save</source>
         <translation>Зберегти</translation>
     </message>
@@ -2458,6 +2484,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>New Twin…</source>
+        <translation>Новий двійник…</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Import NodeSet2…</source>
         <translation>Імпорт NodeSet2…</translation>
     </message>
@@ -2473,12 +2504,22 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+873"/>
+        <location line="+901"/>
         <source>New Server Project</source>
         <translation>Новий проект сервера</translation>
     </message>
     <message>
-        <location line="-845"/>
+        <location line="-879"/>
+        <source>Static twin</source>
+        <translation>Статичний двійник</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The address space comes from the snapshot and is not edited here. Port, security and users apply as for any project.</source>
+        <translation>Адресний простір береться зі знімка й тут не редагується. Порт, безпека та користувачі налаштовуються як у будь-якому проєкті.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>+ Folder</source>
         <translation>+ Тека</translation>
     </message>
@@ -2789,19 +2830,36 @@
     <message>
         <location line="+1"/>
         <location line="+9"/>
+        <location line="+19"/>
         <source>Server projects (*.uaserver)</source>
         <translation>Проекти сервера (*.uaserver)</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="-28"/>
         <location line="+16"/>
+        <location line="+19"/>
         <source>All files (*)</source>
         <translation>Усі файли (*)</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-29"/>
         <source>Save Server Project As</source>
         <translation>Зберегти проект сервера як</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Choose the Snapshot for the Twin</source>
+        <translation>Виберіть знімок для двійника</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Snapshots (*.uasnapshot.json)</source>
+        <translation>Знімки (*.uasnapshot.json)</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Save the Twin Project As</source>
+        <translation>Зберегти проєкт двійника як</translation>
     </message>
     <message>
         <location line="+9"/>

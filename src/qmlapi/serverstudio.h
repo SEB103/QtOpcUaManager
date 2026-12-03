@@ -47,6 +47,10 @@ class ServerStudio : public QObject
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY projectChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     Q_PROPERTY(int port READ port NOTIFY projectChanged)
+    /** Whether the open project is a static twin that serves a snapshot. */
+    Q_PROPERTY(bool isTwin READ isTwin NOTIFY projectChanged)
+    /** What the open twin serves; empty for a designed project. */
+    Q_PROPERTY(QString twinSummary READ twinSummary NOTIFY projectChanged)
 
     // Address-space editing.
     Q_PROPERTY(QObject *nodeModel READ nodeModel CONSTANT)
@@ -97,6 +101,10 @@ public:
 
     // Project accessors.
     bool hasProject() const { return m_hasProject; }
+    /** Returns whether the open project is a static twin. */
+    bool isTwin() const { return m_hasProject && m_project.isTwin(); }
+    /** Returns what the open twin serves; empty for a designed project. */
+    QString twinSummary() const { return isTwin() ? m_twinSummary : QString(); }
     QString projectName() const { return m_project.displayName; }
     QString projectPath() const { return m_projectPath; }
     bool dirty() const { return m_dirty; }
@@ -121,6 +129,12 @@ public:
 
     /** Opens the .uaserver project at \a path (a local path or file URL). */
     Q_INVOKABLE bool openProject(const QString &path);
+
+    /**
+     * Creates a static twin project at \a projectPath that serves the snapshot
+     * \a snapshotPath (local paths or file URLs), saves it and opens it.
+     */
+    Q_INVOKABLE bool newTwinFromSnapshot(const QString &snapshotPath, const QString &projectPath);
 
     /** Saves the project to its current path; false when it has no path yet. */
     Q_INVOKABLE bool saveProject();
@@ -355,6 +369,9 @@ private:
 
     /** On-disk path of the project, empty when never saved. */
     QString m_projectPath;
+    QString m_twinSummary;                   //!< Summary of the open twin project.
+    void updateTwinSummary();
+    bool refuseTwinEdit();
 
     /** Whether the project has unsaved changes. */
     bool m_dirty = false;

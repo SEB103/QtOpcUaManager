@@ -36,5 +36,7 @@ target_include_directories(opcuamanager-cli
 )
 
 target_link_libraries(opcuamanager-cli
-    PRIVATE OpcUaCliCore
+    PRIVATE
+        OpcUaCliCore
+        ServerProjectCore
 )

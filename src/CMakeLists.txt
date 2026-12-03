@@ -124,6 +124,8 @@ target_sources(ServerProjectCore
         serverproject/serverprojectvalidator.h
         serverproject/twinmodel.cpp
         serverproject/twinmodel.h
+        serverproject/twinproject.cpp
+        serverproject/twinproject.h
         serverproject/twinstructure.cpp
         serverproject/twinstructure.h
 )

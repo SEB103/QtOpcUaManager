@@ -4,6 +4,8 @@
 // follow the resolved OPC UA base types instead of a blanket Int32.
 
 #include <QSignalSpy>
+#include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -34,6 +36,12 @@ private slots:
 
     /*! A cancelled clone leaves the open project unchanged. */
     void cancelledCloneKeepsProject();
+
+    /*! A twin project is created from a snapshot, saved and opened. */
+    void newTwinFromSnapshotCreatesProject();
+
+    /*! The address space of a twin is the snapshot's and cannot be edited. */
+    void twinRefusesNodeEdits();
 
     /*!
         Results of other browse requests (such as a snapshot) are ignored, and a
@@ -441,6 +449,64 @@ void ServerStudioCloneTest::clonesContainersWithoutDataType()
     studio.setSelectedNodeId(recipeNode->nodeId);
     QVERIFY(studio.selectedNode().value(QStringLiteral("sourceDataType")).toString()
                 .contains(QLatin1String("not provided by the server")));
+}
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Writes a minimal snapshot (one object below namespace 1) to \a path.
+ */
+bool writeMinimalSnapshot(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(QByteArray(R"({"format":"opcuamanager.addressspace-snapshot","formatVersion":2,
+"namespaces":[{"index":0,"uri":"http://opcfoundation.org/UA/"},{"index":1,"uri":"urn:twin:app"}],
+"scope":{"kind":"Node","rootNodeId":"ns=1;s=Root","includeValues":true},
+"completion":{"complete":true,"reasons":[]},"server":{"productName":"Test PLC"},"dataTypes":[],
+"nodes":[{"nodeId":"ns=1;s=Root","nodeClass":"Object","browseName":{"namespaceIndex":1,"name":"Root"}}]})"));
+    return true;
+}
+
+} // namespace
+
+void ServerStudioCloneTest::newTwinFromSnapshotCreatesProject()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString snapshot = dir.filePath(QStringLiteral("plc.uasnapshot.json"));
+    QVERIFY(writeMinimalSnapshot(snapshot));
+    const QString project = dir.filePath(QStringLiteral("twin.uaserver"));
+
+    ServerStudio studio;
+    QVERIFY(studio.newTwinFromSnapshot(snapshot, project));
+    QVERIFY(studio.hasProject());
+    QVERIFY(studio.isTwin());
+    QVERIFY2(studio.twinSummary().contains(QStringLiteral("Test PLC")),
+             qPrintable(studio.twinSummary()));
+    QVERIFY(QFileInfo::exists(project));
+    const ServerProject::Serializer::LoadResult loaded = ServerProject::Serializer::load(project);
+    QVERIFY(loaded.ok);
+    QVERIFY(loaded.data.isTwin());
+
+    QVERIFY(!studio.newTwinFromSnapshot(dir.filePath(QStringLiteral("none.uasnapshot.json")),
+                                        dir.filePath(QStringLiteral("none.uaserver"))));
+}
+
+void ServerStudioCloneTest::twinRefusesNodeEdits()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString snapshot = dir.filePath(QStringLiteral("plc.uasnapshot.json"));
+    QVERIFY(writeMinimalSnapshot(snapshot));
+    ServerStudio studio;
+    QVERIFY(studio.newTwinFromSnapshot(snapshot, dir.filePath(QStringLiteral("twin.uaserver"))));
+    QVERIFY(studio.addFolder(QString(), QStringLiteral("Folder")).isEmpty());
+    QVERIFY(studio.addVariable(QString(), QStringLiteral("V"), QStringLiteral("Double"), -1, true)
+                .isEmpty());
+    QVERIFY(!studio.dirty());
 }
 
 QTEST_GUILESS_MAIN(ServerStudioCloneTest)

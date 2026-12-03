@@ -35,6 +35,9 @@ Pane {
     /*! Action deferred until the unsaved-changes prompt is answered. */
     property var pendingAction: null
 
+    /*! Snapshot chosen for a new twin, kept until its project file is chosen. */
+    property url twinSnapshot
+
     /*! File names of certificates the server has rejected, refreshed on demand. */
     property var rejectedCerts: []
 
@@ -200,6 +203,10 @@ Pane {
                 onClicked: saveAsDialog.open()
             }
             Button {
+                text: qsTr("New Twin…")
+                onClicked: studio.runGuarded(() => twinSnapshotDialog.open())
+            }
+            Button {
                 text: qsTr("Import NodeSet2…")
                 onClicked: studio.runGuarded(() => importNodeSetDialog.open())
             }
@@ -240,9 +247,37 @@ Pane {
             Item { Layout.fillHeight: true }
         }
 
+        // A twin serves its snapshot: no designer, only what it serves.
+        Frame {
+            visible: cppServerStudio.isTwin
+            Layout.fillWidth: true
+
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 6
+
+                Label {
+                    text: qsTr("Static twin")
+                    font.bold: true
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: cppServerStudio.twinSummary
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    opacity: 0.7
+                    text: qsTr("The address space comes from the snapshot and is not edited "
+                               + "here. Port, security and users apply as for any project.")
+                }
+            }
+        }
+
         // Designer: address-space tree on the left, property editor on the right.
         RowLayout {
-            visible: cppServerStudio.hasProject
+            visible: cppServerStudio.hasProject && !cppServerStudio.isTwin
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 12
@@ -721,7 +756,7 @@ Pane {
 
         // Enumeration types.
         Frame {
-            visible: cppServerStudio.hasProject
+            visible: cppServerStudio.hasProject && !cppServerStudio.isTwin
             Layout.fillWidth: true
 
             ColumnLayout {
@@ -818,7 +853,7 @@ Pane {
 
         // Behavior rules: reproduce request/response handshakes the client expects.
         Frame {
-            visible: cppServerStudio.hasProject
+            visible: cppServerStudio.hasProject && !cppServerStudio.isTwin
             Layout.fillWidth: true
 
             ColumnLayout {
@@ -1137,6 +1172,25 @@ Pane {
         defaultSuffix: "uaserver"
         nameFilters: [qsTr("Server projects (*.uaserver)")]
         onAccepted: cppServerStudio.saveProjectAs(selectedFile)
+    }
+
+    FileDialog {
+        id: twinSnapshotDialog
+        title: qsTr("Choose the Snapshot for the Twin")
+        nameFilters: [qsTr("Snapshots (*.uasnapshot.json)"), qsTr("All files (*)")]
+        onAccepted: {
+            studio.twinSnapshot = selectedFile
+            twinProjectDialog.open()
+        }
+    }
+
+    FileDialog {
+        id: twinProjectDialog
+        title: qsTr("Save the Twin Project As")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "uaserver"
+        nameFilters: [qsTr("Server projects (*.uaserver)")]
+        onAccepted: cppServerStudio.newTwinFromSnapshot(studio.twinSnapshot, selectedFile)
     }
 
     FileDialog {

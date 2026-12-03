@@ -2165,7 +2165,7 @@
 <context>
     <name>ServerStudio</name>
     <message>
-        <location filename="../src/qmlapi/serverstudio.cpp" line="+355"/>
+        <location filename="../src/qmlapi/serverstudio.cpp" line="+358"/>
         <source>Stopped</source>
         <translation>Stopped</translation>
     </message>
@@ -2220,18 +2220,44 @@
         <translation>Cannot open server project: %1</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+19"/>
         <source>Opened server project %1</source>
         <translation>Opened server project %1</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+20"/>
+        <source>Cannot create the twin: %1</source>
+        <translation>Cannot create the twin: %1</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <location line="+66"/>
         <location line="+15"/>
         <source>Cannot save server project: %1</source>
         <translation>Cannot save server project: %1</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="-61"/>
+        <source>The snapshot %1 cannot be read: %2</source>
+        <translation>The snapshot %1 cannot be read: %2</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Static twin of %1: %2 node(s) from %3; %4 of %5 structure type(s) served whole, the others by field.</source>
+        <translation>Static twin of %1: %2 node(s) from %3; %4 of %5 structure type(s) served whole, the others by field.</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The snapshot is incomplete (%1).</source>
+        <translation>The snapshot is incomplete (%1).</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <source>A twin serves its snapshot; its address space cannot be edited.</source>
+        <translation>A twin serves its snapshot; its address space cannot be edited.</translation>
+    </message>
+    <message>
+        <location line="+63"/>
         <source>Open a server project first.</source>
         <translation>Open a server project first.</translation>
     </message>
@@ -2410,12 +2436,12 @@
 <context>
     <name>ServerStudioScreen</name>
     <message>
-        <location filename="../qml/ServerStudioScreen.qml" line="+434"/>
+        <location filename="../qml/ServerStudioScreen.qml" line="+469"/>
         <source>(none)</source>
         <translation>(none)</translation>
     </message>
     <message>
-        <location line="-310"/>
+        <location line="-342"/>
         <source>(no values)</source>
         <translation>(no values)</translation>
     </message>
@@ -2436,12 +2462,12 @@
     </message>
     <message>
         <location line="+4"/>
-        <location line="+50"/>
+        <location line="+54"/>
         <source>Open…</source>
         <translation>Open…</translation>
     </message>
     <message>
-        <location line="-46"/>
+        <location line="-50"/>
         <source>Save</source>
         <translation>Save</translation>
     </message>
@@ -2452,6 +2478,11 @@
     </message>
     <message>
         <location line="+5"/>
+        <source>New Twin…</source>
+        <translation>New Twin…</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Import NodeSet2…</source>
         <translation>Import NodeSet2…</translation>
     </message>
@@ -2467,12 +2498,22 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+873"/>
+        <location line="+901"/>
         <source>New Server Project</source>
         <translation>New Server Project</translation>
     </message>
     <message>
-        <location line="-845"/>
+        <location line="-879"/>
+        <source>Static twin</source>
+        <translation>Static twin</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>The address space comes from the snapshot and is not edited here. Port, security and users apply as for any project.</source>
+        <translation>The address space comes from the snapshot and is not edited here. Port, security and users apply as for any project.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
         <source>+ Folder</source>
         <translation>+ Folder</translation>
     </message>
@@ -2783,19 +2824,36 @@
     <message>
         <location line="+1"/>
         <location line="+9"/>
+        <location line="+19"/>
         <source>Server projects (*.uaserver)</source>
         <translation>Server projects (*.uaserver)</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="-28"/>
         <location line="+16"/>
+        <location line="+19"/>
         <source>All files (*)</source>
         <translation>All files (*)</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-29"/>
         <source>Save Server Project As</source>
         <translation>Save Server Project As</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Choose the Snapshot for the Twin</source>
+        <translation>Choose the Snapshot for the Twin</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Snapshots (*.uasnapshot.json)</source>
+        <translation>Snapshots (*.uasnapshot.json)</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>Save the Twin Project As</source>
+        <translation>Save the Twin Project As</translation>
     </message>
     <message>
         <location line="+9"/>

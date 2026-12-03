@@ -29,6 +29,9 @@
 #include "serverproject/serverprojectnodeset.h"
 #include "serverproject/serverprojectserializer.h"
 #include "serverproject/serverprojectvalidator.h"
+#include "serverproject/twinmodel.h"
+#include "serverproject/twinproject.h"
+#include "serverproject/twinstructure.h"
 
 using ServerProject::Node;
 using ServerProject::NodeKind;
@@ -443,7 +446,7 @@ QVariantList ServerStudio::enumTypes() const
 
 QString ServerStudio::addEnumType(const QString &name)
 {
-    if (!m_hasProject)
+    if (!m_hasProject || refuseTwinEdit())
         return {};
     const QString trimmed = name.trimmed();
     if (trimmed.isEmpty())
@@ -559,7 +562,7 @@ QStringList ServerStudio::ruleValueModeNames() const
 
 int ServerStudio::addRule(const QString &triggerNodeId)
 {
-    if (!m_hasProject)
+    if (!m_hasProject || refuseTwinEdit())
         return -1;
     ServerProject::Rule rule;
     rule.triggerNodeId = triggerNodeId;
@@ -769,6 +772,7 @@ bool ServerStudio::openProject(const QString &path)
     m_hasProject = true;
     m_selectedNodeId.clear();
     m_dirty = false;
+    updateTwinSummary();
     refreshModel();
     emit projectChanged();
     emit enumsChanged();
@@ -778,6 +782,88 @@ bool ServerStudio::openProject(const QString &path)
     emit selectedNodeChanged();
     notify(Diagnostics::Info, [this, name = m_project.displayName] {
         return tr("Opened server project %1").arg(name);
+    });
+    return true;
+}
+
+/*!
+ * \brief Creates a static twin project for \a snapshotPath, saves it to \a projectPath and opens it.
+ * \param snapshotPath Snapshot file (local path or file URL).
+ * \param projectPath Project file to write (local path or file URL).
+ *
+ * The twin serves the snapshot's address space through the server runtime;
+ * its port, security and users are edited like those of any project.
+ */
+bool ServerStudio::newTwinFromSnapshot(const QString &snapshotPath, const QString &projectPath)
+{
+    const QString snapshot = toLocalPath(snapshotPath);
+    Twin::TwinModel model;
+    QString error;
+    if (!Twin::loadModel(snapshot, &model, &error)) {
+        notify(Diagnostics::Error, [this, error] {
+            return tr("Cannot create the twin: %1").arg(error);
+        });
+        return false;
+    }
+    const QString project = toLocalPath(projectPath);
+    const ServerProject::Serializer::SaveResult saved = ServerProject::Serializer::save(
+        project, Twin::makeTwinProject(snapshot, model, m_project.server.endpoint.port));
+    if (!saved.ok) {
+        notify(Diagnostics::Error, [this, error = saved.errorString] {
+            return tr("Cannot save server project: %1").arg(error);
+        });
+        return false;
+    }
+    return openProject(project);
+}
+
+/*!
+ * \internal
+ * \brief Describes what the open twin serves, read from its snapshot.
+ */
+void ServerStudio::updateTwinSummary()
+{
+    m_twinSummary.clear();
+    if (!m_project.isTwin())
+        return;
+    Twin::TwinModel model;
+    QString error;
+    const QString snapshot = m_project.twin.snapshotPath;
+    if (!Twin::loadModel(snapshot, &model, &error)) {
+        m_twinSummary = tr("The snapshot %1 cannot be read: %2").arg(snapshot, error);
+        return;
+    }
+    const QHash<QString, Twin::Layout> layouts = Twin::deriveLayouts(model);
+    int whole = 0;
+    for (const Twin::Layout &layout : layouts)
+        whole += layout.wholeReadable ? 1 : 0;
+    const QString source = model.server.value(QStringLiteral("productName")).toString();
+    m_twinSummary = tr("Static twin of %1: %2 node(s) from %3; %4 of %5 structure type(s) "
+                       "served whole, the others by field.")
+                        .arg(source.isEmpty() ? model.rootNodeId : source)
+                        .arg(model.nodes.size())
+                        .arg(QFileInfo(snapshot).fileName())
+                        .arg(whole)
+                        .arg(layouts.size());
+    if (!model.complete) {
+        m_twinSummary += QLatin1Char(' ')
+                         + tr("The snapshot is incomplete (%1).")
+                               .arg(model.reasons.join(QStringLiteral(", ")));
+    }
+}
+
+/*!
+ * \internal
+ * \brief Returns \c true, with a notification, when the open project is a twin.
+ *
+ * A twin's address space is its snapshot; it is not edited in the designer.
+ */
+bool ServerStudio::refuseTwinEdit()
+{
+    if (!isTwin())
+        return false;
+    notify(Diagnostics::Warning, [this] {
+        return tr("A twin serves its snapshot; its address space cannot be edited.");
     });
     return true;
 }
@@ -1270,7 +1356,7 @@ QString ServerStudio::makeUniqueNodeId(const QString &base) const
 
 QString ServerStudio::addFolder(const QString &parentNodeId, const QString &browseName)
 {
-    if (!m_hasProject)
+    if (!m_hasProject || refuseTwinEdit())
         return {};
     Node node;
     node.kind = NodeKind::Folder;
@@ -1289,7 +1375,7 @@ QString ServerStudio::addFolder(const QString &parentNodeId, const QString &brow
 
 QString ServerStudio::addObject(const QString &parentNodeId, const QString &browseName)
 {
-    if (!m_hasProject)
+    if (!m_hasProject || refuseTwinEdit())
         return {};
     Node node;
     node.kind = NodeKind::Object;
@@ -1309,7 +1395,7 @@ QString ServerStudio::addObject(const QString &parentNodeId, const QString &brow
 QString ServerStudio::addVariable(const QString &parentNodeId, const QString &browseName,
                                   const QString &dataType, int valueRank, bool writable)
 {
-    if (!m_hasProject)
+    if (!m_hasProject || refuseTwinEdit())
         return {};
     Node node;
     node.kind = NodeKind::Variable;

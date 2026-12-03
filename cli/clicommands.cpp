@@ -22,6 +22,8 @@
 #include "core/addressspacesnapshot.h"
 #include "core/snapshotdiff.h"
 #include "core/snapshotrequest.h"
+#include "serverproject/serverprojectserializer.h"
+#include "serverproject/twinproject.h"
 #include "cancelregistry.h"
 #include "snapshotrunner.h"
 
@@ -531,6 +533,72 @@ int runDiff(const QStringList &arguments)
 
 /*!
  * \internal
+ * \brief Runs the \c twin subcommand with \a arguments.
+ *
+ * Writes a twin project (.uaserver) that serves the snapshot through
+ * OpcUaServerRuntime and prints what the twin will serve: the structure types
+ * served whole or by field only, and the simplifications. Reads files only;
+ * no server is contacted.
+ */
+int runTwin(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("twin");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Writes a static twin project that serves a snapshot.\n"
+                       "Exit code 0: written, 2: error."));
+    const QCommandLineOption snapshot(QStringLiteral("snapshot"),
+                                      QStringLiteral("Snapshot file (*.uasnapshot.json)."),
+                                      QStringLiteral("file"));
+    const QCommandLineOption output(QStringLiteral("output"),
+                                    QStringLiteral("Twin project file to write (*.uaserver)."),
+                                    QStringLiteral("file"));
+    const QCommandLineOption port(QStringLiteral("port"),
+                                  QStringLiteral("Endpoint port of the twin (default 4840)."),
+                                  QStringLiteral("port"), QStringLiteral("4840"));
+    const QCommandLineOption force(QStringLiteral("force"),
+                                   QStringLiteral("Replace an existing output file."));
+    const QCommandLineOption log(QStringLiteral("log"),
+                                 QStringLiteral("Also write the log lines to this file."),
+                                 QStringLiteral("file"));
+    parser.addOptions({snapshot, output, port, force, log});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (const QString error = openLog(parser, log); !error.isEmpty())
+        return fail(command, error);
+    if (!parser.isSet(snapshot))
+        return fail(command, QStringLiteral("--snapshot is required"));
+    if (!parser.isSet(output))
+        return fail(command, QStringLiteral("--output is required"));
+    int portValue = 4840;
+    if (!intValue(parser, port, portValue) || portValue < 1 || portValue > 65535)
+        return fail(command, QStringLiteral("--port must be between 1 and 65535"));
+    const QString outputPath = QFileInfo(parser.value(output)).absoluteFilePath();
+    if (const QString error = checkOutput(outputPath, parser.isSet(force)); !error.isEmpty())
+        return fail(command, error);
+
+    const QString snapshotPath = QFileInfo(parser.value(snapshot)).absoluteFilePath();
+    Twin::TwinModel model;
+    QString error;
+    if (!Twin::loadModel(snapshotPath, &model, &error))
+        return fail(command, QStringLiteral("%1: %2").arg(snapshotPath, error));
+    const QHash<QString, Twin::Layout> layouts = Twin::deriveLayouts(model);
+    const ServerProject::ProjectData project =
+        Twin::makeTwinProject(snapshotPath, model, quint16(portValue));
+    const ServerProject::Serializer::SaveResult saved =
+        ServerProject::Serializer::save(outputPath, project);
+    if (!saved.ok)
+        return fail(command, QStringLiteral("cannot write %1: %2").arg(outputPath, saved.errorString));
+
+    QJsonObject members = Twin::twinReport(model, layouts);
+    members.insert(QStringLiteral("output"), outputPath);
+    members.insert(QStringLiteral("snapshot"), snapshotPath);
+    printResult(command, QStringLiteral("Complete"), members);
+    return Cli::ExitOk;
+}
+
+/*!
+ * \internal
  * \brief Returns the usage text of the executable.
  */
 QByteArray usage()
@@ -544,6 +612,7 @@ QByteArray usage()
         "  endpoints  List the endpoints of an OPC UA server.\n"
         "  snapshot   Write an address-space snapshot (*.uasnapshot.json).\n"
         "  diff       Compare two snapshot files by namespace URI.\n"
+        "  twin       Write a static twin project that serves a snapshot.\n"
         "\n"
         "Run 'opcuamanager-cli <command> --help' for the options of a command.\n"
         "stdout carries one JSON result object; log lines go to stderr.\n");
@@ -593,6 +662,8 @@ int Cli::run(const QStringList &arguments)
         return runSnapshot(subArguments);
     if (command == QLatin1String("diff"))
         return runDiff(subArguments);
+    if (command == QLatin1String("twin"))
+        return runTwin(subArguments);
     std::fwrite(usage().constData(), 1, size_t(usage().size()), stderr);
     return fail(command, QStringLiteral("unknown command '%1'").arg(command));
 }
