@@ -353,6 +353,12 @@ private slots:
     /*! A snapshot without twin facts still runs; structures are served by field only. */
     void buildsFromOldSnapshot();
 
+    /*!
+        A snapshot of the twin differs from the source snapshot only by listed
+        simplifications (the M3 acceptance check).
+    */
+    void twinSnapshotDiffsOnlyBySimplifications();
+
     void cleanupTestCase();
 
 private:
@@ -663,6 +669,47 @@ void TwinRuntimeTest::buildsFromOldSnapshot()
     runtime.closeWriteChannel();
     if (!runtime.waitForFinished(5000))
         runtime.kill();
+}
+
+void TwinRuntimeTest::twinSnapshotDiffsOnlyBySimplifications()
+{
+    const QString twinSnapshot = m_dir.filePath(QStringLiteral("twin.uasnapshot.json"));
+    QProcess snapshot;
+    snapshot.start(QStringLiteral(OPCUA_CLI_PATH),
+                   {QStringLiteral("snapshot"), QStringLiteral("--endpoint"),
+                    QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kTwinPort), QStringLiteral("--scope"),
+                    QStringLiteral("node"), QStringLiteral("--node"), kRoot,
+                    QStringLiteral("--values"), QStringLiteral("--output"), twinSnapshot});
+    QVERIFY(snapshot.waitForFinished(120000));
+    QVERIFY2(snapshot.exitCode() == 0, snapshot.readAllStandardOutput().constData());
+
+    QProcess diff;
+    diff.start(QStringLiteral(OPCUA_CLI_PATH), {QStringLiteral("diff"), m_snapshot, twinSnapshot});
+    QVERIFY(diff.waitForFinished(60000));
+    const QJsonObject result = QJsonDocument::fromJson(diff.readAllStandardOutput()).object();
+    QVERIFY2(!result.isEmpty(), "diff printed no JSON");
+    QCOMPARE(result.value(QStringLiteral("summary")).toObject().value(QStringLiteral("onlyLeft")).toInt(), 0);
+    QCOMPARE(result.value(QStringLiteral("summary")).toObject().value(QStringLiteral("onlyRight")).toInt(), 0);
+
+    // Differences a twin is allowed to have; everything else is a fidelity defect.
+    const QStringList allowed = {};
+    QStringList defects;
+    for (const QJsonValue &change : result.value(QStringLiteral("changed")).toArray()) {
+        const QJsonObject node = change.toObject();
+        for (const QJsonValue &field : node.value(QStringLiteral("fields")).toArray()) {
+            const QJsonObject entry = field.toObject();
+            const QString name = entry.value(QStringLiteral("field")).toString();
+            if (allowed.contains(name))
+                continue;
+            defects.append(QStringLiteral("%1 %2: %3 -> %4")
+                               .arg(node.value(QStringLiteral("browsePath")).toString(), name,
+                                    QString::fromUtf8(QJsonDocument(QJsonArray{entry.value(QStringLiteral("left"))})
+                                                          .toJson(QJsonDocument::Compact)),
+                                    QString::fromUtf8(QJsonDocument(QJsonArray{entry.value(QStringLiteral("right"))})
+                                                          .toJson(QJsonDocument::Compact))));
+        }
+    }
+    QVERIFY2(defects.isEmpty(), qPrintable(defects.join(QLatin1Char('\n'))));
 }
 
 void TwinRuntimeTest::cleanupTestCase()
