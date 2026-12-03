@@ -282,7 +282,11 @@ bool parseModel(const QJsonObject &document, TwinModel *model, QString *error)
     const QJsonObject scope = document.value(QStringLiteral("scope")).toObject();
     model->rootNodeId = scope.value(QStringLiteral("rootNodeId")).toString();
     model->includeValues = scope.value(QStringLiteral("includeValues")).toBool();
+    model->rootBrowsePath = scope.value(QStringLiteral("rootBrowsePath")).toString();
+    model->created = QDateTime::fromString(document.value(QStringLiteral("created")).toString(),
+                                           Qt::ISODateWithMs);
     const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
+    model->completion = completion;
     model->complete = completion.value(QStringLiteral("complete")).toBool();
     model->typeCatalogMissing = completion.value(QStringLiteral("typeCatalogMissing")).toInt();
     for (const QJsonValue &reason : completion.value(QStringLiteral("reasons")).toArray())
@@ -321,6 +325,7 @@ bool parseModel(const QJsonObject &document, TwinModel *model, QString *error)
         type.symmetric = object.value(QStringLiteral("symmetric")).toBool();
         type.binaryEncodingId = object.value(QStringLiteral("binaryEncodingId")).toString();
         type.hasDefinition = object.contains(QStringLiteral("definition"));
+        type.definition = object.value(QStringLiteral("definition")).toObject();
         // An entry whose attributes were never read describes nothing.
         if (type.nodeClass == 0 || type.browseName.isEmpty())
             continue;
@@ -343,6 +348,16 @@ bool parseModel(const QJsonObject &document, TwinModel *model, QString *error)
         browseOrder = browseOrder || node.browseIndex >= 0;
         model->index.insert(node.nodeId, model->nodes.size());
         model->nodes.append(node);
+    }
+    // Attribute errors live in the document's diagnostics list, keyed by NodeId.
+    for (const QJsonValue &entry : document.value(QStringLiteral("diagnostics")).toArray()) {
+        const QJsonObject diagnostic = entry.toObject();
+        const qsizetype at =
+            model->index.value(diagnostic.value(QStringLiteral("nodeId")).toString(), -1);
+        if (at < 0)
+            continue;
+        for (const QJsonValue &error : diagnostic.value(QStringLiteral("errors")).toArray())
+            model->nodes[at].attributeErrors.append(error.toString());
     }
     for (qsizetype i = 0; i < model->nodes.size(); ++i) {
         const QString &parent = model->nodes.at(i).parentNodeId;

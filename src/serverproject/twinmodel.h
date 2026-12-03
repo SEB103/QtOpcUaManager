@@ -1,6 +1,7 @@
 #ifndef TWINMODEL_H
 #define TWINMODEL_H
 
+#include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -56,6 +57,8 @@ struct TwinNode
     bool hasValue = false;
     /** Captured value (see valueFromJson()). */
     QVariant value;
+    /** Attribute and Browse errors the snapshot's diagnostics list for the node. */
+    QStringList attributeErrors;
     /** Built-in type of the captured value as received, e.g. "Int16"; "ExtensionObject" for bodies. */
     QString variantType;
 };
@@ -94,6 +97,7 @@ struct TypeEntry
     bool symmetric = false;      /**< Symmetric attribute of a ReferenceType. */
     QString binaryEncodingId;    /**< Default Binary encoding of a DataType. */
     bool hasDefinition = false;  /**< Whether the server published a DataTypeDefinition. */
+    QJsonObject definition;      /**< The published DataTypeDefinition as JSON; empty when none. */
 };
 
 /** The twin's view of a snapshot. */
@@ -103,6 +107,12 @@ struct TwinModel
     QStringList namespaceUris;
     /** NodeId of the snapshot root. */
     QString rootNodeId;
+    /** Browse path of the root as the snapshot's scope records it; empty when not recorded. */
+    QString rootBrowsePath;
+    /** Time the snapshot was taken; invalid when not recorded. */
+    QDateTime created;
+    /** The snapshot's \c completion member. */
+    QJsonObject completion;
     /** Captured nodes, parents before children. */
     QList<TwinNode> nodes;
     /** Ancestors of the root, the Objects child first; the root's own entry last. */

@@ -26,6 +26,8 @@ private slots:
     void rejectsForeignFormat();
     /*! A type catalog entry whose attributes were never read is left out. */
     void dropsCatalogEntriesWithoutNodeClass();
+    /*! Definitions, attribute errors, creation time, root path and completion are kept. */
+    void parseKeepsQueryFacts();
 };
 
 void TwinModelTest::parsesNodesAndNamespaces()
@@ -148,6 +150,47 @@ void TwinModelTest::dropsCatalogEntriesWithoutNodeClass()
     QVERIFY(Twin::parseModel(document, &model, &error));
     QCOMPARE(model.catalog.size(), 1);
     QCOMPARE(model.catalog.first().nodeId, QStringLiteral("ns=2;i=2"));
+}
+
+void TwinModelTest::parseKeepsQueryFacts()
+{
+    QJsonObject document = TwinTest::document(
+        {variable(QStringLiteral("ns=2;s=Root.A"), QString(), QStringLiteral("A"),
+                  QStringLiteral("ns=0;i=6"), 0,
+                  TwinTest::value(5, QStringLiteral("Int32")))});
+    const QJsonObject definition{
+        {QStringLiteral("fields"),
+         QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("x")}}}}};
+    document.insert(
+        QStringLiteral("typeCatalog"),
+        QJsonArray{QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("ns=2;i=7")},
+                               {QStringLiteral("nodeClass"), QStringLiteral("DataType")},
+                               {QStringLiteral("browseName"),
+                                QJsonObject{{QStringLiteral("namespaceIndex"), 2},
+                                            {QStringLiteral("name"), QStringLiteral("ST_X")}}},
+                               {QStringLiteral("definition"), definition}}});
+    document.insert(
+        QStringLiteral("diagnostics"),
+        QJsonArray{QJsonObject{{QStringLiteral("nodeId"), QStringLiteral("ns=2;s=Root.A")},
+                               {QStringLiteral("browsePath"), QStringLiteral("/Root/A")},
+                               {QStringLiteral("errors"),
+                                QJsonArray{QStringLiteral("DataType: BadNotSupported")}}}});
+    document.insert(QStringLiteral("created"), QStringLiteral("2026-12-03T10:11:12.000Z"));
+    QJsonObject scope = document.value(QStringLiteral("scope")).toObject();
+    scope.insert(QStringLiteral("rootBrowsePath"), QStringLiteral("/Root"));
+    document.insert(QStringLiteral("scope"), scope);
+
+    Twin::TwinModel model;
+    QString error;
+    QVERIFY2(Twin::parseModel(document, &model, &error), qPrintable(error));
+    QCOMPARE(model.catalog.size(), 1);
+    QCOMPARE(model.catalog.first().definition, definition);
+    QCOMPARE(model.nodes.size(), 1);
+    QCOMPARE(model.nodes.first().attributeErrors,
+             QStringList{QStringLiteral("DataType: BadNotSupported")});
+    QCOMPARE(model.created, QDateTime(QDate(2026, 12, 3), QTime(10, 11, 12), QTimeZone::UTC));
+    QCOMPARE(model.rootBrowsePath, QStringLiteral("/Root"));
+    QCOMPARE(model.completion.value(QStringLiteral("complete")).toBool(), true);
 }
 
 QTEST_GUILESS_MAIN(TwinModelTest)
