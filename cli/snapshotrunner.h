@@ -80,6 +80,17 @@ EndpointInfo describeEndpoint(const QOpcUaEndpointDescription &endpoint);
 QJsonObject endpointJson(const EndpointInfo &endpoint);
 
 /**
+ * Returns the index of the first of \a endpoints whose security mode and
+ * policy match \a connection, or -1 with \a offered listing what the server
+ * offers ("url mode/policy; ...").
+ */
+int selectEndpoint(const QList<QOpcUaEndpointDescription> &endpoints,
+                   const RunnerConnection &connection, QString *offered);
+
+/** Returns the requested security of \a connection as "mode" or "mode/policy". */
+QString wantedSecurity(const RunnerConnection &connection);
+
+/**
  * Runs one headless operation against an OPC UA server through OpcUaService:
  * listing its endpoints or taking an address-space snapshot into a file.
  * Read-only: no operation writes to the server. One runner runs one operation.

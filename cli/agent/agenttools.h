@@ -50,6 +50,8 @@ private:
     AgentSource *sourceFor(const QJsonObject &arguments, QString *error) const;
     /** Opens a snapshot source. */
     void snapshotOpen(const QJsonObject &arguments, Reply reply);
+    /** Connects a live source from a server profile. */
+    void connectSource(const QJsonObject &arguments, Reply reply);
     /** Lists the profiles and the open sources. */
     QJsonObject servers() const;
     /** Adds an opened source under its name. */

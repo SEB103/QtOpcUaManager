@@ -547,6 +547,23 @@ target_link_libraries(tst_agenttools
 
 add_test(NAME AgentTools.Unit COMMAND tst_agenttools)
 
+# Integration test of the agent's live sources against the CODESYS-like
+# fixture server (port 48460). Read-only towards the server.
+qt_add_executable(tst_agentlive
+    integration/tst_agentlive.cpp
+    integration/plcfixture.h
+)
+
+target_link_libraries(tst_agentlive
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::OpcUa
+        Qt6::Test
+        open62541::open62541
+)
+
+add_test(NAME AgentLive.Integration COMMAND tst_agentlive)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )

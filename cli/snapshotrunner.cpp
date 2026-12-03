@@ -91,6 +91,50 @@ QJsonObject endpointJson(const EndpointInfo &endpoint)
 }
 
 /*!
+    \relates SnapshotRunner
+    \brief Returns the index of the endpoint matching the security of \a connection.
+    \param endpoints Endpoints the server offered.
+    \param connection Requested security mode and policy (suffix of the URI; empty accepts any).
+    \param offered Receives the offered endpoints as "url mode/policy; ..." when none matches.
+    \return The index into \a endpoints, or -1.
+
+    The endpoint is chosen by security only, never by falling back to another
+    mode, so a headless client connects exactly as requested or not at all.
+*/
+int selectEndpoint(const QList<QOpcUaEndpointDescription> &endpoints,
+                   const RunnerConnection &connection, QString *offered)
+{
+    QStringList list;
+    for (qsizetype i = 0; i < endpoints.size(); ++i) {
+        const EndpointInfo info = describeEndpoint(endpoints.at(i));
+        list.append(QStringLiteral("%1 %2/%3")
+                        .arg(info.endpointUrl, info.securityMode,
+                             info.securityPolicy.section(QLatin1Char('#'), -1)));
+        const bool modeMatches =
+            info.securityMode.compare(connection.securityMode, Qt::CaseInsensitive) == 0;
+        const bool policyMatches =
+            connection.securityPolicy.isEmpty()
+            || info.securityPolicy.endsWith(connection.securityPolicy, Qt::CaseInsensitive);
+        if (modeMatches && policyMatches)
+            return int(i);
+    }
+    *offered = list.join(QStringLiteral("; "));
+    return -1;
+}
+
+/*!
+    \relates SnapshotRunner
+    \brief Returns the requested security of \a connection as "mode" or "mode/policy".
+    \param connection Requested security.
+*/
+QString wantedSecurity(const RunnerConnection &connection)
+{
+    return connection.securityPolicy.isEmpty()
+               ? connection.securityMode
+               : connection.securityMode + QLatin1Char('/') + connection.securityPolicy;
+}
+
+/*!
     \brief Creates an idle runner with parent \a parent.
 */
 SnapshotRunner::SnapshotRunner(QObject *parent)
@@ -216,30 +260,16 @@ void SnapshotRunner::handleEndpoints(const QList<QOpcUaEndpointDescription> &end
         return;
     }
 
-    QStringList offered;
-    for (qsizetype i = 0; i < endpoints.size(); ++i) {
-        const EndpointInfo info = describeEndpoint(endpoints.at(i));
-        offered.append(QStringLiteral("%1 %2/%3")
-                           .arg(info.endpointUrl, info.securityMode,
-                                info.securityPolicy.section(QLatin1Char('#'), -1)));
-        const bool modeMatches =
-            info.securityMode.compare(m_connection.securityMode, Qt::CaseInsensitive) == 0;
-        const bool policyMatches =
-            m_connection.securityPolicy.isEmpty()
-            || info.securityPolicy.endsWith(m_connection.securityPolicy, Qt::CaseInsensitive);
-        if (modeMatches && policyMatches) {
-            m_phase = Phase::Connecting;
-            m_service->connectToEndpoint(int(i));
-            return;
-        }
+    QString offered;
+    const int index = selectEndpoint(endpoints, m_connection, &offered);
+    if (index >= 0) {
+        m_phase = Phase::Connecting;
+        m_service->connectToEndpoint(index);
+        return;
     }
-    const QString wanted = m_connection.securityPolicy.isEmpty()
-                               ? m_connection.securityMode
-                               : m_connection.securityMode + QLatin1Char('/')
-                                     + m_connection.securityPolicy;
     finish(RunnerResult::Outcome::Error,
            QStringLiteral("no endpoint with security %1; offered: %2")
-               .arg(wanted, offered.join(QStringLiteral("; "))));
+               .arg(wantedSecurity(m_connection), offered));
 }
 
 /*!

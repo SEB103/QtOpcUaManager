@@ -29,6 +29,8 @@ qt_add_library(OpcUaAgentCore STATIC
     agent/agentsource.h
     agent/agenttools.cpp
     agent/agenttools.h
+    agent/livesource.cpp
+    agent/livesource.h
     agent/mcpserver.cpp
     agent/mcpserver.h
     agent/nodequeries.cpp

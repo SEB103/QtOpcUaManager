@@ -249,6 +249,18 @@ OpcUaService::OpcUaService(const QString &initialUrl, QObject *parent)
 }
 
 /*!
+ * \brief Returns the client of the open session, or nullptr when not connected.
+ *
+ * Headless readers (the agent's live sources) use it for their own Read
+ * requests. They must run on the service's thread, like every other user of
+ * the client, and must not keep the pointer across a disconnect.
+ */
+QOpcUaClient *OpcUaService::client() const
+{
+    return m_clientConnected ? m_client : nullptr;
+}
+
+/*!
  * \brief Releases OPC UA runtime objects owned by the service.
  * Timers, QOpcUaClient, QOpcUaProvider, and protocol helper objects
  * are created and destroyed in the same thread as the service.

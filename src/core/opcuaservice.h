@@ -59,6 +59,12 @@ public:
     /** Releases Qt OPC UA runtime objects in the service thread. */
     ~OpcUaService() override;
 
+    /**
+     * Returns the client of the open session, or nullptr when not connected.
+     * For headless readers running on the service's thread only.
+     */
+    QOpcUaClient *client() const;
+
 public slots:
     /** Initializes backend discovery, PKI paths, timers, and default authentication. */
     void initialize();

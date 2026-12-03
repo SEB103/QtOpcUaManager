@@ -1,5 +1,6 @@
 #include "agenttools.h"
 
+#include "livesource.h"
 #include "mcpserver.h"
 #include "snapshotsource.h"
 #include "core/apppaths.h"
@@ -486,7 +487,7 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
         return;
     }
     if (tool == QLatin1String("connect")) {
-        answer({}, QStringLiteral("not available"), QStringLiteral("live sources arrive in Task 9"));
+        connectSource(arguments, answer);
         return;
     }
     if (tool == QLatin1String("snapshot_open")) {
@@ -527,6 +528,14 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
     if (tool == QLatin1String("disconnect")) {
         const QString name = src->name();
         m_sources.remove(name);
+        if (auto *live = qobject_cast<LiveSource *>(src)) {
+            live->disconnectFromServer([live, answer](const QJsonObject &result, const QString &error,
+                                                      const QString &detail) {
+                live->deleteLater();
+                answer(result, error, detail);
+            });
+            return;
+        }
         src->deleteLater();
         answer({{QStringLiteral("source"), name}, {QStringLiteral("closed"), true}}, {}, {});
         return;
@@ -766,6 +775,67 @@ void AgentTools::snapshotOpen(const QJsonObject &arguments, Reply reply)
                              self->adopt(opened);
                              reply(opened->openSummary(), {}, {});
                          });
+}
+
+/*!
+    \brief Connects to the server profile named by \a arguments.
+    \param arguments \c server: a profile name.
+    \param reply Receives the server facts or the reason of a failure.
+
+    Only servers of the profiles file can be reached. A connected source
+    answers with its facts again; a lost or failed one is replaced by a new
+    session. A source that fails to connect is removed again.
+*/
+void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
+{
+    QString server;
+    QString detail;
+    if (!stringArgument(arguments, QStringLiteral("server"), &server, &detail) || server.isEmpty()) {
+        reply({}, QStringLiteral("invalid arguments"),
+              detail.isEmpty() ? QStringLiteral("server is required") : detail);
+        return;
+    }
+    const ServerProfile *profile = m_profiles.find(server);
+    if (!profile) {
+        QStringList known;
+        for (const ServerProfile &entry : m_profiles.profiles)
+            known.append(entry.name);
+        reply({}, QStringLiteral("unknown server"),
+              QStringLiteral("no profile named %1 in the server profiles file; known: %2")
+                  .arg(server, known.isEmpty() ? QStringLiteral("none") : known.join(QStringLiteral(", "))));
+        return;
+    }
+    if (AgentSource *existing = source(server)) {
+        auto *live = qobject_cast<LiveSource *>(existing);
+        if (!live) {
+            reply({}, QStringLiteral("name in use"),
+                  QStringLiteral("a snapshot source is named %1; disconnect it first").arg(server));
+            return;
+        }
+        if (live->state() == LiveSource::State::Connected || live->state() == LiveSource::State::Connecting) {
+            live->connectToServer(reply);
+            return;
+        }
+        m_sources.remove(server);
+        live->deleteLater();
+    }
+    if (m_pending.contains(server)) {
+        reply({}, QStringLiteral("name in use"), QStringLiteral("a source named %1 is being opened").arg(server));
+        return;
+    }
+    auto *live = new LiveSource(*profile, this);
+    m_sources.insert(server, live);
+    const QPointer<AgentTools> self(this);
+    const QPointer<LiveSource> guarded(live);
+    live->connectToServer([self, guarded, server, reply](const QJsonObject &result, const QString &error,
+                                                         const QString &detail) {
+        if (!error.isEmpty() && self && guarded && guarded->state() != LiveSource::State::Connected) {
+            if (self->m_sources.value(server) == guarded)
+                self->m_sources.remove(server);
+            guarded->deleteLater();
+        }
+        reply(result, error, detail);
+    });
 }
 
 /*!
