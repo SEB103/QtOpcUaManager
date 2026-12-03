@@ -23,6 +23,21 @@ target_link_libraries(OpcUaCliCore
         Qt6::OpcUa
 )
 
+# Agent access to OPC UA servers: MCP protocol, server profiles, tools and
+# sources (live sessions and snapshot files). Read-only towards servers.
+qt_add_library(OpcUaAgentCore STATIC
+    agent/serverprofiles.cpp
+    agent/serverprofiles.h
+)
+
+target_link_libraries(OpcUaAgentCore
+    PUBLIC
+        OpcUaCliCore
+        ServerProjectCore
+        Qt6::Core
+        Qt6::OpcUa
+)
+
 # The console executable. It shares the client identity (organization and
 # application name) with the GUI, so both use the same client PKI.
 qt_add_executable(opcuamanager-cli
@@ -37,6 +52,5 @@ target_include_directories(opcuamanager-cli
 
 target_link_libraries(opcuamanager-cli
     PRIVATE
-        OpcUaCliCore
-        ServerProjectCore
+        OpcUaAgentCore
 )

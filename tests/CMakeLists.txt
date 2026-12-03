@@ -484,6 +484,18 @@ target_link_libraries(tst_cancelregistry
 
 add_test(NAME CancelRegistry.Unit COMMAND tst_cancelregistry)
 
+qt_add_executable(tst_serverprofiles
+    unit/tst_serverprofiles.cpp
+)
+
+target_link_libraries(tst_serverprofiles
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::Test
+)
+
+add_test(NAME ServerProfiles.Unit COMMAND tst_serverprofiles)
+
 qt_add_executable(tst_serverstudioclone
     unit/tst_serverstudioclone.cpp
 )
