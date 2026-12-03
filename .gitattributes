@@ -32,3 +32,4 @@ CMakePresets.json text eol=lf
 *.pem binary
 *.key binary
 *.pfx binary
+*.patch text eol=lf
