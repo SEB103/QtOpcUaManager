@@ -611,7 +611,8 @@ int runTwin(const QStringList &arguments)
  * \brief Runs the MCP server over stdio until stdin closes.
  * \param arguments Program name and the options of the command.
  *
- * stdout carries only MCP messages. Log lines go to stderr and to the log
+ * stdout carries only MCP messages; a startup error goes to stderr with exit
+ * code 2. Log lines go to stderr and to the log
  * file (\c --log, by default \c mcp-<date>.log in the log directory). The
  * server profiles come from \c --config or servers.json in the configuration
  * directory; a missing file allows snapshot sources only.
@@ -634,9 +635,14 @@ int runMcp(const QStringList &arguments)
     parser.addOptions({config, log});
     if (const int code = parse(parser, arguments, command); code >= 0)
         return code;
+    // stdout belongs to the MCP client: a startup error goes to stderr only.
+    const auto failStartup = [](const QString &error) {
+        qWarning().noquote() << "error:" << error;
+        return Cli::ExitError;
+    };
     if (parser.isSet(log)) {
         if (const QString error = openLog(parser, log); !error.isEmpty())
-            return fail(command, error);
+            return failStartup(error);
     } else {
         AppPaths::instance().initialize();
         const QString path = QDir(AppPaths::instance().logDir())
@@ -656,7 +662,7 @@ int runMcp(const QStringList &arguments)
         parser.isSet(config) ? parser.value(config) : Agent::defaultProfilesPath();
     Agent::ProfileSet profiles;
     if (QString error; !Agent::loadProfiles(profilesPath, &profiles, &error))
-        return fail(command, error);
+        return failStartup(error);
 
     Agent::McpServer server;
     Agent::AgentTools tools(profiles);

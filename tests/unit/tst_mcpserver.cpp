@@ -58,9 +58,9 @@ private slots:
     void outputHasNoNewlines();
 
 private:
-    /** Sends \a message as one line and returns the lines sent in reply. */
+    /*! Sends \a message as one line and returns the lines sent in reply. */
     QList<QJsonObject> send(const QJsonObject &message);
-    /** Returns a request \a method with \a id and \a params. */
+    /*! Returns a request \a method with \a id and \a params. */
     static QJsonObject request(int id, const QString &method, const QJsonObject &params = {});
 
     std::unique_ptr<McpServer> m_server;            //!< Server under test.

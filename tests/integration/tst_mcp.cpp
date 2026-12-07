@@ -33,8 +33,12 @@ public:
     bool start(const QStringList &arguments,
                const QProcessEnvironment &environment = QProcessEnvironment::systemEnvironment())
     {
+        QStringList all = QStringList{QStringLiteral("mcp")} + arguments;
+        // Keep the log out of the user's log directory.
+        if (!arguments.contains(QStringLiteral("--log")))
+            all << QStringLiteral("--log") << m_logDir.filePath(QStringLiteral("mcp.log"));
         m_process.setProcessEnvironment(environment);
-        m_process.start(QStringLiteral(OPCUA_CLI_PATH), QStringList{QStringLiteral("mcp")} + arguments);
+        m_process.start(QStringLiteral(OPCUA_CLI_PATH), all);
         return m_process.waitForStarted(5000);
     }
 
@@ -106,6 +110,7 @@ private:
         }
     }
 
+    QTemporaryDir m_logDir;        //!< Log directory of a process started without --log.
     QProcess m_process;            //!< The server process.
     QByteArray m_buffer;           //!< stdout not yet split into lines.
     QByteArray m_stderr;           //!< stderr of the process.
@@ -155,21 +160,23 @@ private slots:
     void revision20260728Session();
     /*! connect to a server that is not in the profiles file is refused. */
     void unknownServerRefused();
+    /*! An unreadable profiles file ends mcp with exit code 2, the reason on stderr and nothing on stdout. */
+    void startupErrorKeepsStdoutEmpty();
     /*! A profile password never reaches stdout, stderr or the log; the log names the tools called. */
     void secretsNeverOnStdoutOrLog();
     /*! A cancelled index gets no response; the server keeps answering. */
     void cancelFind();
 
 private:
-    /** Writes the profiles of the live fixture (port 48470) and returns the file. */
+    /*! Writes the profiles of the live fixture (port 48470) and returns the file. */
     QString liveProfiles();
-    /** Calls \a tool with \a arguments as request \a id and returns the response (30 s timeout). */
+    /*! Calls \a tool with \a arguments as request \a id and returns the response (30 s timeout). */
     static QJsonObject callTool(McpProcess &mcp, int id, const QString &tool, const QJsonObject &arguments,
                                 const QJsonObject &meta = {});
-    /** Sends initialize with \a version as request 1 and initialized. */
+    /*! Sends initialize with \a version as request 1 and initialized. */
     static bool initialize(McpProcess &mcp, const QString &version = QStringLiteral("2025-06-18"));
 
-    /** Returns the arguments that keep the test away from the user's servers.json. */
+    /*! Returns the arguments that keep the test away from the user's servers.json. */
     QStringList isolatedArguments() const;
 
     QTemporaryDir m_dir; //!< Holds the profiles file and logs.
@@ -288,6 +295,8 @@ void McpTest::stdoutCleanDuringDirectBrowse()
         QVERIFY2(document.isObject(), line.constData());
         QCOMPARE(document.object().value(QStringLiteral("jsonrpc")).toString(), QStringLiteral("2.0"));
     }
+    // The find really went through the direct open62541 Browse, whose log stays off stdout.
+    QVERIFY2(mcp.standardError().contains("direct browse session open"), mcp.standardError().right(3000).constData());
 }
 
 namespace {
@@ -441,6 +450,20 @@ void McpTest::unknownServerRefused()
     QVERIFY2(text.contains("unknown server"), text.constData());
     QVERIFY2(text.contains("profiles file"), text.constData());
     QCOMPARE(mcp.closeAndWait(10000), 0);
+}
+
+void McpTest::startupErrorKeepsStdoutEmpty()
+{
+    const QString path = m_dir.filePath(QStringLiteral("broken-servers.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write("{ not json");
+    file.close();
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), path}));
+    QCOMPARE(mcp.closeAndWait(10000), 2);
+    QVERIFY2(mcp.lines().isEmpty(), mcp.lines().join('\n').constData());
+    QVERIFY2(mcp.standardError().contains("broken-servers.json"), mcp.standardError().constData());
 }
 
 void McpTest::secretsNeverOnStdoutOrLog()
