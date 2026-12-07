@@ -116,6 +116,12 @@ private slots:
     void unknownNodeIdIsNotFound();
     /*! The event loop keeps running while a traversal of 20 000 nodes is turned into the cache. */
     void largeTraversalKeepsEventLoopResponsive();
+    /*! A profile root in the nsu= form is the same root as its ns= form. */
+    void profileRootInNsuForm();
+    /*! describe_node tells when the value it shows was read. */
+    void describeNodeValueHasCaptureTime();
+    /*! read decodes an array of structures element by element. */
+    void readDecodesArrayOfStructures();
 
     /*! export writes a loadable v2 snapshot of the subtree below the data directory. */
     void exportWritesSnapshot();
@@ -169,6 +175,10 @@ void AgentLiveTest::init()
     fixture.role = QStringLiteral("test-plc");
     fixture.root = kRoot;
     profiles.profiles.append(fixture);
+    ServerProfile byUri = fixture;
+    byUri.name = QStringLiteral("fixture-nsu");
+    byUri.root = QStringLiteral("nsu=urn:fixture:vars;s=V_HMI");
+    profiles.profiles.append(byUri);
     ServerProfile locked = fixture;
     locked.name = QStringLiteral("locked");
     locked.auth = QStringLiteral("username");
@@ -623,6 +633,41 @@ void AgentLiveTest::largeTraversalKeepsEventLoopResponsive()
              QJsonDocument(indexed.result).toJson().left(2000).constData());
     qInfo() << "longest event-loop gap during the index:" << maxGapMs << "ms";
     QVERIFY2(maxGapMs < 1000, qPrintable(QStringLiteral("the event loop was blocked for %1 ms").arg(maxGapMs)));
+}
+
+void AgentLiveTest::profileRootInNsuForm()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture-nsu")}});
+    const QJsonObject browsed = ok(QStringLiteral("browse"));
+    QVERIFY2(browsed.value(QStringLiteral("children")).toArray().size() >= 6,
+             QJsonDocument(browsed).toJson().left(2000).constData());
+    const QJsonObject found = ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Count")}});
+    QVERIFY2(QJsonDocument(found).toJson().contains("V_HMI.Count"), QJsonDocument(found).toJson().left(2000).constData());
+}
+
+void AgentLiveTest::describeNodeValueHasCaptureTime()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QDateTime before = QDateTime::currentDateTimeUtc().addSecs(-1);
+    const QJsonObject described = ok(QStringLiteral("describe_node"), {{QStringLiteral("node"), QStringLiteral("/Count")}});
+    QVERIFY2(described.contains(QStringLiteral("value")), QJsonDocument(described).toJson().constData());
+    const QDateTime captured =
+        QDateTime::fromString(described.value(QStringLiteral("valueCapturedAt")).toString(), Qt::ISODateWithMs);
+    QVERIFY2(captured.isValid(), QJsonDocument(described).toJson().constData());
+    QVERIFY(captured >= before);
+    QVERIFY(captured <= QDateTime::currentDateTimeUtc().addSecs(1));
+}
+
+void AgentLiveTest::readDecodesArrayOfStructures()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QList<QJsonObject> entries =
+        readEntries(ok(QStringLiteral("read"), {{QStringLiteral("nodes"), QJsonArray{QStringLiteral("/Panels")}}}));
+    QCOMPARE(entries.size(), 1);
+    const QJsonArray decoded = entries.first().value(QStringLiteral("decoded")).toArray();
+    QVERIFY2(decoded.size() == 2, QJsonDocument(entries.first()).toJson().constData());
+    QCOMPARE(decoded.at(0).toObject().value(QStringLiteral("iValue")).toInt(), 1);
+    QCOMPARE(decoded.at(1).toObject().value(QStringLiteral("iValue")).toInt(), 2);
 }
 
 void AgentLiveTest::exportWritesSnapshot()

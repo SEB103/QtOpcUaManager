@@ -178,6 +178,9 @@ private:
     QTimer m_connectTimer;                //!< Limits discovery and connection.
     Reply m_connectReply;                 //!< Reply of the running connect call.
     QJsonObject m_facts;                  //!< Server facts read after connecting.
+    QString m_rootNodeId;                 //!< The profile root in the server's ns= spelling, once connected.
+    quint64 m_session = 0;                //!< Counts connects and losses; stale callbacks compare it.
+    QHash<QString, QDateTime> m_valueCapturedAt; //!< When each cached value was read.
     QStringList m_namespaces;             //!< NamespaceArray of the server.
     QHash<quint64, Pending> m_pending;    //!< Calls waiting for the server.
     quint64 m_nextPending = 0;            //!< Key of the next pending call.

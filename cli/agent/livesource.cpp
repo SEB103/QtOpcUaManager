@@ -311,6 +311,8 @@ QJsonObject LiveSource::status() const
 */
 QString LiveSource::rootNodeId() const
 {
+    if (!m_rootNodeId.isEmpty())
+        return m_rootNodeId;
     return m_profile.root.isEmpty() ? kObjectsFolder : m_profile.root;
 }
 
@@ -488,7 +490,10 @@ void LiveSource::connectToServer(Reply reply)
     m_namespaces.clear();
     m_cache = {};
     m_coveredRoots.clear();
+    m_valueCapturedAt.clear();
+    m_rootNodeId.clear();
     m_traversals = 0;
+    ++m_session;
     m_connectReply = guard(std::move(reply));
 
     qCInfo(lcAgent).noquote() << "connecting" << name() << "to" << m_connection.endpointUrl
@@ -587,6 +592,7 @@ void LiveSource::dropSession(State next, const QString &error, const QString &de
 {
     m_connectTimer.stop();
     m_state = next;
+    ++m_session;
     if (m_service) {
         m_service->disconnect(this);
         m_service->deleteLater();
@@ -662,7 +668,11 @@ void LiveSource::readServerFacts()
     QList<QOpcUaReadItem> items{QOpcUaReadItem(kNamespaceArray, QOpcUa::NodeAttribute::Value)};
     for (const FactVariable &variable : kFactVariables)
         items.append(QOpcUaReadItem(QLatin1String(variable.nodeId), QOpcUa::NodeAttribute::Value));
-    readItems(client, this, items, [this](bool ok, const QList<QOpcUaReadResult> &results) {
+    const quint64 session = m_session;
+    readItems(client, this, items, [this, session](bool ok, const QList<QOpcUaReadResult> &results) {
+        // The answer (or timeout) of an earlier session must not touch a newer one.
+        if (session != m_session)
+            return;
         QJsonObject server;
         QJsonObject limits;
         QJsonObject capabilities;
@@ -686,6 +696,13 @@ void LiveSource::readServerFacts()
         if (!ok)
             qCWarning(lcAgent).noquote() << "server facts of" << name() << "were not read";
         m_cache.namespaceUris = m_namespaces;
+        // A root given in the nsu= form is used in the server's ns= spelling.
+        if (!m_profile.root.isEmpty()) {
+            QString rootError;
+            m_rootNodeId = normalizedNodeId(m_profile.root, &rootError);
+            if (m_rootNodeId.isEmpty())
+                qCWarning(lcAgent).noquote() << "profile root of" << name() << "kept as written:" << rootError;
+        }
         m_cache.rootNodeId = rootNodeId();
         m_facts = {{QStringLiteral("server"), server},
                    {QStringLiteral("operationLimits"), limits},
@@ -898,7 +915,9 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
     // The thread object goes away even when this source is closed first.
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     const QString root = m_traversalRoot;
-    connect(worker, &QThread::finished, this, [this, serial, cancelled, done, result, converted, root]() {
+    const QDateTime captured = m_traversalStarted;
+    connect(worker, &QThread::finished, this,
+            [this, serial, cancelled, done, result, converted, root, captured]() {
         // A session loss or close in the meantime already ended the job.
         if (!m_busy || serial != m_jobSerial || m_state != State::Connected)
             return;
@@ -907,6 +926,10 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
         if (converted->ok) {
             mergeModel(&m_cache, converted->piece);
             m_layoutsDirty = true;
+            for (const Twin::TwinNode &node : std::as_const(converted->piece.nodes)) {
+                if (node.hasValue)
+                    m_valueCapturedAt.insert(node.nodeId, captured);
+            }
         } else {
             qCWarning(lcAgent).noquote() << "traversal of" << root << "not merged:" << converted->error;
         }
@@ -1336,6 +1359,10 @@ void LiveSource::describeNode(const QString &ref, CancelToken cancel, Reply repl
                 }
                 QJsonObject description = Agent::describeNode(m_cache, index);
                 description.insert(QStringLiteral("source"), name());
+                // The value comes from the traversal that captured it; read gives a current one.
+                if (const QDateTime captured = m_valueCapturedAt.value(nodeId); captured.isValid()
+                    && description.contains(QStringLiteral("value")))
+                    description.insert(QStringLiteral("valueCapturedAt"), captured.toString(Qt::ISODateWithMs));
                 done(description, {}, {});
             };
             const qsizetype index = m_cache.indexOf(nodeId);
@@ -1576,7 +1603,48 @@ void LiveSource::finishRead(const std::shared_ptr<ReadCall> &call)
         entry.insert(QStringLiteral("value"),
                      QJsonObject{{QStringLiteral("variantType"), SnapshotValueCodec::variantTypeName(value)},
                                  {QStringLiteral("data"), SnapshotValueCodec::encode(value)}});
-        if (call->decode && value.metaType() == QMetaType::fromType<QOpcUaExtensionObject>()) {
+        // An array of structures decodes element by element, like a single structure.
+        const auto isStructure = [](const QVariant &element) {
+            return element.metaType() == QMetaType::fromType<QOpcUaExtensionObject>();
+        };
+        const QVariantList elements = value.metaType() == QMetaType::fromType<QVariantList>()
+                                          ? value.toList()
+                                          : QVariantList();
+        if (call->decode && !elements.isEmpty() && std::all_of(elements.cbegin(), elements.cend(), isStructure)) {
+            QJsonArray decodedElements;
+            QString failure;
+            QString missing;
+            bool verified = true;
+            for (const QVariant &element : elements) {
+                const auto object = element.value<QOpcUaExtensionObject>();
+                const Twin::Layout *layout = layoutForEncoding(object.encodingTypeId());
+                if (!layout || !layout->encodable) {
+                    missing = object.encodingTypeId();
+                    failure = layout && !layout->reason.isEmpty()
+                                  ? layout->reason
+                                  : QStringLiteral("no layout for encoding %1").arg(missing);
+                    break;
+                }
+                bool decoded = false;
+                decodedElements.append(
+                    decodeStructure(m_cache, layouts(), layout->dataTypeId, object.encodedBody(), &decoded));
+                verified = verified && layout->verified;
+                if (!decoded) {
+                    failure = QStringLiteral("element %1 does not match the derived layout")
+                                  .arg(decodedElements.size() - 1);
+                    break;
+                }
+            }
+            if (!missing.isEmpty() && !call->learned) {
+                if (!toLearn.contains(missing))
+                    toLearn.insert(missing, nodeId);
+            } else if (!failure.isEmpty()) {
+                entry.insert(QStringLiteral("decodeError"), failure);
+            } else {
+                entry.insert(QStringLiteral("decoded"), decodedElements);
+                entry.insert(QStringLiteral("layoutVerified"), verified);
+            }
+        } else if (call->decode && isStructure(value)) {
             const auto object = value.value<QOpcUaExtensionObject>();
             const Twin::Layout *layout = layoutForEncoding(object.encodingTypeId());
             if (layout && layout->encodable) {
