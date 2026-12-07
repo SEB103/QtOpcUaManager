@@ -7,6 +7,7 @@
 #include "core/snapshotvaluecodec.h"
 #include "typequeries.h"
 
+#include <algorithm>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -798,7 +799,8 @@ void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progr
     \param completion How the traversal ended.
 
     The captured nodes go into the cache whatever the outcome, so even an
-    incomplete or cancelled traversal is not browsed again. A session loss
+    incomplete or cancelled traversal is not browsed again; only a root the
+    server does not know is dropped and reported as missing. A session loss
     ends every pending call instead.
 */
 void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nodes,
@@ -818,7 +820,17 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
 
     TraversalResult result;
     result.elapsedMs = m_traversalClock.elapsed();
-    if (!nodes.isEmpty()) {
+    // The browser captures the root even when the server does not know it;
+    // such a root is not found, and it never enters the cache.
+    const bool unknownRoot =
+        !nodes.isEmpty()
+        && std::any_of(nodes.first().attributeErrors.cbegin(), nodes.first().attributeErrors.cend(),
+                       [](const QString &error) {
+                           return error.startsWith(QLatin1String("NodeClass:"))
+                                  && (error.contains(QLatin1String("BadNodeIdUnknown"))
+                                      || error.contains(QLatin1String("BadNodeIdInvalid")));
+                       });
+    if (!nodes.isEmpty() && !unknownRoot) {
         SnapshotInput &input = result.input;
         input.application = QStringLiteral("opcuamanager-cli");
         input.applicationVersion = QCoreApplication::applicationVersion();
@@ -841,11 +853,13 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
         ++m_traversals;
     }
     const CompletenessReport report = assessCompleteness(completion, nodes);
-    result.ok = !nodes.isEmpty();
+    result.ok = !nodes.isEmpty() && !unknownRoot;
     result.complete = report.complete;
     result.reasons = report.reasons;
-    result.nodes = int(nodes.size());
-    if (!result.ok)
+    result.nodes = result.ok ? int(nodes.size()) : 0;
+    if (unknownRoot)
+        result.error = QStringLiteral("the server has no node %1").arg(m_traversalRoot);
+    else if (!result.ok)
         result.error = QStringLiteral("the server could not browse %1").arg(m_traversalRoot);
     qCInfo(lcAgent).noquote() << "traversal done" << name() << m_traversalRoot << result.nodes << "nodes"
                               << result.elapsedMs << "ms complete" << result.complete

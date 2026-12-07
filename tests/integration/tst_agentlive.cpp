@@ -112,6 +112,8 @@ private slots:
     void readBatchesAboveServerLimit();
     /*! An unknown node is a per-node status, not a failed call. */
     void readUnknownNodeIsPerNodeError();
+    /*! describe_node, browse and find on a NodeId the server does not have answer "node not found". */
+    void unknownNodeIdIsNotFound();
 
     /*! export writes a loadable v2 snapshot of the subtree below the data directory. */
     void exportWritesSnapshot();
@@ -552,6 +554,23 @@ void AgentLiveTest::readUnknownNodeIsPerNodeError()
     QCOMPARE(entries.at(0).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
     QCOMPARE(entries.at(1).value(QStringLiteral("status")).toString(), QStringLiteral("BadNodeIdUnknown"));
     QCOMPARE(entries.at(2).value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+}
+
+void AgentLiveTest::unknownNodeIdIsNotFound()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    const QString missing = QStringLiteral("ns=3;s=V_HMI.DoesNotExist");
+    for (const auto &[tool, arguments] :
+         {std::pair{QStringLiteral("describe_node"), QJsonObject{{QStringLiteral("node"), missing}}},
+          std::pair{QStringLiteral("browse"), QJsonObject{{QStringLiteral("node"), missing}}},
+          std::pair{QStringLiteral("find"),
+                    QJsonObject{{QStringLiteral("root"), missing}, {QStringLiteral("pattern"), QStringLiteral("*")}}}}) {
+        const Outcome outcome = run(tool, arguments);
+        QVERIFY2(outcome.error == QStringLiteral("node not found"),
+                 qPrintable(tool + QStringLiteral(": ") + outcome.error + QStringLiteral(" / ")
+                            + QString::fromUtf8(QJsonDocument(outcome.result).toJson())));
+        QVERIFY2(outcome.detail.contains(missing), qPrintable(outcome.detail));
+    }
 }
 
 void AgentLiveTest::exportWritesSnapshot()
