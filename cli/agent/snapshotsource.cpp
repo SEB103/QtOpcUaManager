@@ -369,8 +369,9 @@ void SnapshotSource::describeType(const QString &ref, CancelToken cancel, Reply 
     \param reply Receives one entry per reference.
 
     Every entry carries \c captured and \c capturedAt (the snapshot's
-    creation time). A reference that does not resolve gets an \c error entry
-    instead of failing the whole call. A structure body is decoded when its
+    creation time). A reference that does not resolve gets an entry with
+    \c error "node not found" and the reason in \c detail, as a live read
+    reports it, instead of failing the whole call. A structure body is decoded when its
     layout is encodable; \c layoutVerified tells whether the layout
     reproduced a captured body.
 */
@@ -384,7 +385,9 @@ void SnapshotSource::read(const QStringList &refs, bool decode, CancelToken canc
         QString error;
         const qsizetype index = resolve(ref, &error);
         if (index < 0) {
-            values.append(QJsonObject{{QStringLiteral("ref"), ref}, {QStringLiteral("error"), error}});
+            values.append(QJsonObject{{QStringLiteral("ref"), ref},
+                                      {QStringLiteral("error"), QStringLiteral("node not found")},
+                                      {QStringLiteral("detail"), error}});
             continue;
         }
         const Twin::TwinNode &node = m_model.nodes.at(index);

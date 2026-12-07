@@ -334,7 +334,10 @@ void AgentToolsTest::readReturnsCapturedValues()
     const QJsonObject s = values.at(1).toObject().value(QStringLiteral("decoded")).toObject();
     QCOMPARE(s.value(QStringLiteral("a")).toBool(), true);
     QCOMPARE(s.value(QStringLiteral("b")).toInt(), 5);
-    QVERIFY(values.at(2).toObject().contains(QStringLiteral("error")));
+    const QJsonObject missing = values.at(2).toObject();
+    QCOMPARE(missing.value(QStringLiteral("error")).toString(), QStringLiteral("node not found"));
+    QVERIFY2(missing.value(QStringLiteral("detail")).toString().contains(QStringLiteral("Nope")),
+             QJsonDocument(missing).toJson().constData());
 }
 
 void AgentToolsTest::readOverLimitIsError()
