@@ -73,3 +73,15 @@ target_link_libraries(opcuamanager-cli
     PRIVATE
         OpcUaAgentCore
 )
+
+# Product name, version and publisher metadata for the Windows .exe; required
+# by the code-signing service for every signed executable.
+opcua_add_windows_version_info(opcuamanager-cli
+    DESCRIPTION "${PRODUCT_DISPLAY_NAME} Command Line"
+)
+
+# Installed next to the application, which already deploys the Qt, OpenSSL and
+# OPC UA backend runtime the console executable needs.
+install(TARGETS opcuamanager-cli
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)

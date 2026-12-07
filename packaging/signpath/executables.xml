@@ -3,7 +3,7 @@
   SignPath artifact configuration "executables" (signing round 1).
 
   Reference copy of the configuration stored in the SignPath project; the
-  release workflow uploads the two project executables as one GitHub Actions
+  release workflow uploads the project executables as one GitHub Actions
   artifact (a ZIP with the files at its root) and SignPath signs them in place.
   Only binaries built from this repository are listed; Qt, OpenSSL, the VC++
   redistributable and the Qt Installer Framework tools are signed by their
@@ -15,6 +15,9 @@
       <authenticode-sign/>
     </pe-file>
     <pe-file path="OpcUaServerRuntime.exe">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="opcuamanager-cli.exe">
       <authenticode-sign/>
     </pe-file>
   </zip-file>

@@ -21,8 +21,8 @@
     true because the application uses secure OPC UA connections.
 
 .PARAMETER RequireSignature
-    When set, every project executable (the main executable and the server
-    runtime) must carry a valid Authenticode signature. Off by default: local
+    When set, every project executable (the main executable, the server
+    runtime and the command-line client) must carry a valid Authenticode signature. Off by default: local
     builds are unsigned; the release workflow enables it after the signing step.
 #>
 [CmdletBinding()]
@@ -91,8 +91,9 @@ if (-not (Test-Path $DeploymentDir)) {
 #    the VC++ redistributable are third-party and signed by their vendors.
 Test-Item "$ExeName.exe" 'Main executable'
 Test-Item 'OpcUaServerRuntime.exe' 'Server runtime executable'
+Test-Item 'opcuamanager-cli.exe' 'Command-line executable'
 
-$projectExes = @("$ExeName.exe", 'OpcUaServerRuntime.exe') |
+$projectExes = @("$ExeName.exe", 'OpcUaServerRuntime.exe', 'opcuamanager-cli.exe') |
     ForEach-Object { Join-Path $DeploymentDir $_ } |
     Where-Object { Test-Path $_ }
 foreach ($exe in $projectExes) {

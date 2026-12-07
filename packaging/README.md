@@ -387,7 +387,7 @@ prerequisites automatically. Use `01 Full Release - Light` or
 -NoProfile -ExecutionPolicy Bypass -File "%{ActiveProject:Path}/packaging/release.ps1" -Stage Build
 ```
 
-Configures and builds the Release application and server runtime under
+Configures and builds the Release application, server runtime and command-line client under
 `build/release`, then builds the `docs` target. The generated offline site is
 placed under `build/release/doc/site`. This stage does not create the canonical
 deployment, installer, ZIP, or update repository.
@@ -632,7 +632,7 @@ fails a release: the artifacts are published unsigned with a warning in the log.
 
 **What is signed.** Two signing requests per release, both in the `build` job:
 
-1. *executables* — `appOpcUaManager.exe` and `OpcUaServerRuntime.exe` from the
+1. *executables* — `appOpcUaManager.exe`, `OpcUaServerRuntime.exe` and `opcuamanager-cli.exe` from the
    canonical deployment, **before** packaging, so the installer, the portable
    ZIP and the update repository all contain the signed binaries. The
    deployment is then re-verified with `verify-deployment.ps1 -RequireSignature`.
