@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <QCoreApplication>
 #include <QDir>
+#include <QThread>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QLoggingCategory>
@@ -801,7 +802,8 @@ void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progr
     The captured nodes go into the cache whatever the outcome, so even an
     incomplete or cancelled traversal is not browsed again; only a root the
     server does not know is dropped and reported as missing. A session loss
-    ends every pending call instead.
+    ends every pending call instead. The captured nodes are converted to a
+    model on a worker thread; the merge and the answer follow on this thread.
 */
 void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nodes,
                                   const QStringList &namespaceUris, const CloneCompletion &completion)
@@ -842,15 +844,6 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
         input.nodes = nodes;
         input.namespaceUris = namespaceUris;
         input.completion = completion;
-        Twin::TwinModel piece;
-        QString error;
-        if (Twin::parseModel(AddressSpaceSnapshot::toJson(input), &piece, &error)) {
-            mergeModel(&m_cache, piece);
-            m_layoutsDirty = true;
-        }
-        else
-            qCWarning(lcAgent).noquote() << "traversal of" << m_traversalRoot << "not merged:" << error;
-        ++m_traversals;
     }
     const CompletenessReport report = assessCompleteness(completion, nodes);
     result.ok = !nodes.isEmpty() && !unknownRoot;
@@ -864,20 +857,69 @@ void LiveSource::handleCloneReady(quint64 requestId, const QList<CloneNode> &nod
     qCInfo(lcAgent).noquote() << "traversal done" << name() << m_traversalRoot << result.nodes << "nodes"
                               << result.elapsedMs << "ms complete" << result.complete
                               << result.reasons.join(QLatin1Char(','));
-    if (completion.state == CloneCompletion::State::Cancelled || jobCancelled()) {
-        dropCancelledJob();
+    const bool cancelled = completion.state == CloneCompletion::State::Cancelled;
+    const quint64 serial = m_jobSerial;
+    if (!result.ok) {
+        if (cancelled || jobCancelled()) {
+            dropCancelledJob();
+            return;
+        }
+        // The service releases its browser only after this signal returns; the
+        // call continues (possibly with the next traversal) from the event loop.
+        QMetaObject::invokeMethod(
+            this,
+            [this, serial, done, result]() {
+                if (m_busy && serial == m_jobSerial && m_state == State::Connected)
+                    done(result);
+            },
+            Qt::QueuedConnection);
         return;
     }
-    // The service releases its browser only after this signal returns; the
-    // call continues (possibly with the next traversal) from the event loop.
-    const quint64 serial = m_jobSerial;
-    QMetaObject::invokeMethod(
-        this,
-        [this, serial, done, result]() {
-            if (m_busy && serial == m_jobSerial && m_state == State::Connected)
-                done(result);
-        },
-        Qt::QueuedConnection);
+
+    // Turning a large traversal into a model takes seconds (about 5 s for
+    // 20 000 nodes in a debug build), so it runs on a worker thread and the
+    // event loop keeps answering ping, cancellations and other sources. Only
+    // the merge into the cache runs here; one job at a time owns the cache.
+    struct Converted
+    {
+        Twin::TwinModel piece;
+        QString error;
+        bool ok = false;
+        qint64 elapsedMs = 0;
+    };
+    auto converted = std::make_shared<Converted>();
+    const SnapshotInput input = result.input;
+    QThread *worker = QThread::create([input, converted]() {
+        QElapsedTimer timer;
+        timer.start();
+        converted->ok = Twin::parseModel(AddressSpaceSnapshot::toJson(input), &converted->piece, &converted->error);
+        converted->elapsedMs = timer.elapsed();
+    });
+    // The thread object goes away even when this source is closed first.
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    const QString root = m_traversalRoot;
+    connect(worker, &QThread::finished, this, [this, serial, cancelled, done, result, converted, root]() {
+        // A session loss or close in the meantime already ended the job.
+        if (!m_busy || serial != m_jobSerial || m_state != State::Connected)
+            return;
+        QElapsedTimer timer;
+        timer.start();
+        if (converted->ok) {
+            mergeModel(&m_cache, converted->piece);
+            m_layoutsDirty = true;
+        } else {
+            qCWarning(lcAgent).noquote() << "traversal of" << root << "not merged:" << converted->error;
+        }
+        ++m_traversals;
+        qCInfo(lcAgent).noquote() << "traversal of" << root << "converted in" << converted->elapsedMs
+                                  << "ms on a worker, merged in" << timer.elapsed() << "ms";
+        if (cancelled || jobCancelled()) {
+            dropCancelledJob();
+            return;
+        }
+        done(result);
+    });
+    worker->start();
 }
 
 /*!

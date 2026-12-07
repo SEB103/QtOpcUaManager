@@ -114,6 +114,8 @@ private slots:
     void readUnknownNodeIsPerNodeError();
     /*! describe_node, browse and find on a NodeId the server does not have answer "node not found". */
     void unknownNodeIdIsNotFound();
+    /*! The event loop keeps running while a traversal of 20 000 nodes is turned into the cache. */
+    void largeTraversalKeepsEventLoopResponsive();
 
     /*! export writes a loadable v2 snapshot of the subtree below the data directory. */
     void exportWritesSnapshot();
@@ -571,6 +573,56 @@ void AgentLiveTest::unknownNodeIdIsNotFound()
                             + QString::fromUtf8(QJsonDocument(outcome.result).toJson())));
         QVERIFY2(outcome.detail.contains(missing), qPrintable(outcome.detail));
     }
+}
+
+void AgentLiveTest::largeTraversalKeepsEventLoopResponsive()
+{
+    constexpr UA_UInt16 bulkPort = 48466;
+    PlcFixture bulkServer(bulkPort, 100);
+    bulkServer.setBulkNodes(20000);
+    QVERIFY(bulkServer.start());
+    ProfileSet profiles;
+    ServerProfile bulk;
+    bulk.name = QStringLiteral("bulk");
+    bulk.endpoint = QStringLiteral("opc.tcp://127.0.0.1:%1").arg(bulkPort);
+    bulk.role = QStringLiteral("test-plc");
+    bulk.root = QStringLiteral("ns=3;s=V_HMI.Bulk");
+    profiles.profiles.append(bulk);
+    AgentTools tools(profiles);
+
+    const auto call = [&tools](const QString &tool, const QJsonObject &arguments, int timeoutMs,
+                               qint64 *maxGapMs) {
+        auto outcome = std::make_shared<Outcome>();
+        tools.call(tool, arguments, [outcome](const QJsonObject &result, const QString &error, const QString &detail) {
+            outcome->answered = true;
+            outcome->result = result;
+            outcome->error = error;
+            outcome->detail = detail;
+        });
+        // A 10 ms ticker: the longest gap between two ticks is how long the loop was blocked.
+        QElapsedTimer sinceTick;
+        sinceTick.start();
+        qint64 maxGap = 0;
+        QTimer ticker;
+        QObject::connect(&ticker, &QTimer::timeout, [&sinceTick, &maxGap]() {
+            maxGap = (std::max)(maxGap, sinceTick.restart());
+        });
+        ticker.start(10);
+        [[maybe_unused]] const bool answered = QTest::qWaitFor([outcome]() { return outcome->answered; }, timeoutMs);
+        ticker.stop();
+        if (maxGapMs)
+            *maxGapMs = (std::max)(maxGap, sinceTick.elapsed());
+        return *outcome;
+    };
+    const Outcome connected = call(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("bulk")}}, 30000, nullptr);
+    QVERIFY2(connected.error.isEmpty(), qPrintable(connected.error + QLatin1Char(' ') + connected.detail));
+    qint64 maxGapMs = 0;
+    const Outcome indexed = call(QStringLiteral("index"), {{QStringLiteral("maxNodes"), 30000}}, 300000, &maxGapMs);
+    QVERIFY2(indexed.error.isEmpty(), qPrintable(indexed.error + QLatin1Char(' ') + indexed.detail));
+    QVERIFY2(indexed.result.value(QStringLiteral("nodes")).toInt() > 20000,
+             QJsonDocument(indexed.result).toJson().left(2000).constData());
+    qInfo() << "longest event-loop gap during the index:" << maxGapMs << "ms";
+    QVERIFY2(maxGapMs < 1000, qPrintable(QStringLiteral("the event loop was blocked for %1 ms").arg(maxGapMs)));
 }
 
 void AgentLiveTest::exportWritesSnapshot()

@@ -131,6 +131,12 @@ public:
      */
     void setPaused(bool paused) { m_paused = paused; }
 
+    /**
+     * Adds a folder V_HMI.Bulk with \a count Int32 variables (v1..vN) when
+     * the server starts; call before start().
+     */
+    void setBulkNodes(int count) { m_bulkNodes = count; }
+
 private:
     static UA_LocalizedText text(const char *value)
     {
@@ -391,6 +397,24 @@ private:
         ok = ok && addVariable(opaque, root, hasComponent, "ByOpaque",
                                UA_TYPES[UA_TYPES_INT32].typeId, v, rw);
         UA_NodeId_clear(&opaque);
+
+        if (ok && m_bulkNodes > 0) {
+            const UA_NodeId bulk = UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Bulk"));
+            UA_ObjectAttributes folder = UA_ObjectAttributes_default;
+            folder.displayName = text("Bulk");
+            ok = UA_Server_addObjectNode(m_server, bulk, root, hasComponent,
+                                         UA_QUALIFIEDNAME(3, const_cast<char *>("Bulk")),
+                                         UA_NODEID_NUMERIC(0, UA_NS0ID_FOLDERTYPE), folder, nullptr, nullptr)
+                 == UA_STATUSCODE_GOOD;
+            for (int i = 1; ok && i <= m_bulkNodes; ++i) {
+                const QByteArray id = "V_HMI.Bulk.v" + QByteArray::number(i);
+                const QByteArray name = "v" + QByteArray::number(i);
+                UA_Int32 number = i;
+                UA_Variant_setScalar(&v, &number, &UA_TYPES[UA_TYPES_INT32]);
+                ok = addVariable(UA_NODEID_STRING(3, const_cast<char *>(id.constData())), bulk, hasComponent,
+                                 name.constData(), UA_TYPES[UA_TYPES_INT32].typeId, v, UA_ACCESSLEVELMASK_READ);
+            }
+        }
         return ok;
     }
 
@@ -399,6 +423,7 @@ private:
     UA_Server *m_server = nullptr;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
+    int m_bulkNodes = 0; //!< Variables of the V_HMI.Bulk folder; 0 means no folder.
     std::thread m_thread;
 };
 
