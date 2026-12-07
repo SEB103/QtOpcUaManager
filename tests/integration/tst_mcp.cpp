@@ -469,6 +469,7 @@ void McpTest::startupErrorKeepsStdoutEmpty()
 void McpTest::secretsNeverOnStdoutOrLog()
 {
     PlcFixture fixture(kLivePort);
+    fixture.setLogin("hmi", kPassword);
     QVERIFY(fixture.start());
     const QString log = m_dir.filePath(QStringLiteral("secrets.log"));
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
@@ -476,15 +477,20 @@ void McpTest::secretsNeverOnStdoutOrLog()
     McpProcess mcp;
     QVERIFY(mcp.start({QStringLiteral("--config"), liveProfiles(), QStringLiteral("--log"), log}, environment));
     QVERIFY(initialize(mcp));
-    // The fixture offers no user-name login; the attempt fails, and its text carries no password.
+    // The fixture accepts the profile's user name login, so the password is really sent.
     const QJsonObject locked = callTool(mcp, 2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("locked")}});
-    QVERIFY(!locked.isEmpty());
+    QVERIFY2(!isError(locked), QJsonDocument(locked).toJson().constData());
     const QJsonObject servers = callTool(mcp, 3, QStringLiteral("servers"), {});
     QVERIFY(!servers.isEmpty());
     const QJsonObject connected = callTool(mcp, 4, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
     QVERIFY2(!isError(connected), QJsonDocument(connected).toJson().constData());
-    QVERIFY(!callTool(mcp, 5, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Count")}}).isEmpty());
-    QCOMPARE(mcp.closeAndWait(10000), 0);
+    const QJsonObject found = callTool(mcp, 5, QStringLiteral("find"),
+                                       {{QStringLiteral("pattern"), QStringLiteral("Count")},
+                                        {QStringLiteral("source"), QStringLiteral("locked")}});
+    QVERIFY2(!isError(found), QJsonDocument(found).toJson().constData());
+    // Two live sessions are open; the process still exits cleanly.
+    const int exitCode = mcp.closeAndWait(10000);
+    QVERIFY2(exitCode == 0, mcp.standardError().right(3000).constData());
 
     for (const QByteArray &line : mcp.lines())
         QVERIFY2(!line.contains(kPassword), line.constData());

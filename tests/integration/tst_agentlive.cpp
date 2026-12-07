@@ -74,7 +74,7 @@ private slots:
     void connectRefusesUnknownProfile();
     /*! server_info reports the server's operation limits. */
     void serverInfoHasLimits();
-    /*! A refused login reports neither the password in results nor in the log. */
+    /*! A refused and an accepted login report the password neither in results nor in the log. */
     void passwordNeverInResults();
     /*! A stopped server marks the source lost; connect works again after a restart. */
     void sessionLossMarksSourceLost();
@@ -99,6 +99,8 @@ private slots:
     void sessionLossEndsPendingCall();
     /*! describe_node and browse of cached nodes answer while a long traversal runs. */
     void cachedCallsAnswerDuringTraversal();
+    /*! Two sessions open at once close one after the other, and a new one opens after them. */
+    void twoSessionsCloseInTurn();
 
     /*! describe of Panel lists its members in browse order. */
     void describeNodeOfPanel();
@@ -160,6 +162,7 @@ void AgentLiveTest::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
     m_fixture = std::make_unique<PlcFixture>(kPort);
+    m_fixture->setLogin("hmi", kSecretValue);
     QVERIFY(m_fixture->start());
 }
 
@@ -252,27 +255,37 @@ void AgentLiveTest::serverInfoHasLimits()
 
 void AgentLiveTest::passwordNeverInResults()
 {
-    qputenv(kSecretVariable.constData(), kSecretValue);
+    // The fixture accepts "hmi" with kSecretValue; a wrong password is refused.
+    const QByteArray wrong = "pw-wrong-guess-17";
     {
         QMutexLocker locker(&g_logMutex);
         g_log.clear();
     }
     g_previousHandler = qInstallMessageHandler(captureLog);
-    const Outcome outcome = run(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("locked")}});
+    qputenv(kSecretVariable.constData(), wrong);
+    const Outcome refused = run(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("locked")}});
+    qputenv(kSecretVariable.constData(), kSecretValue);
+    const Outcome accepted = run(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("locked")}});
+    const Outcome browsed = run(QStringLiteral("browse"), {{QStringLiteral("source"), QStringLiteral("locked")}});
     const QJsonObject servers = ok(QStringLiteral("servers"));
     qInstallMessageHandler(g_previousHandler);
     qunsetenv(kSecretVariable.constData());
 
-    QVERIFY(outcome.answered);
-    QVERIFY2(!outcome.error.isEmpty(), "the fixture accepts no user logins");
-    const QString secret = QString::fromLatin1(kSecretValue);
-    const QString reported = QString::fromUtf8(QJsonDocument(outcome.result).toJson()) + outcome.error
-                             + outcome.detail + QString::fromUtf8(QJsonDocument(servers).toJson());
-    QVERIFY2(!reported.contains(secret), qPrintable(reported));
-    QMutexLocker locker(&g_logMutex);
-    QVERIFY(!g_log.isEmpty());
-    for (const QString &line : std::as_const(g_log))
-        QVERIFY2(!line.contains(secret), qPrintable(line));
+    QVERIFY(refused.answered);
+    QVERIFY2(!refused.error.isEmpty(), "a wrong password must be refused");
+    QVERIFY(accepted.answered);
+    QVERIFY2(accepted.error.isEmpty(), qPrintable(accepted.error + QLatin1Char(' ') + accepted.detail));
+    QVERIFY2(browsed.error.isEmpty(), qPrintable(browsed.error + QLatin1Char(' ') + browsed.detail));
+    QString reported = QString::fromUtf8(QJsonDocument(servers).toJson());
+    for (const Outcome *outcome : {&refused, &accepted, &browsed})
+        reported += QString::fromUtf8(QJsonDocument(outcome->result).toJson()) + outcome->error + outcome->detail;
+    for (const QString secret : {QString::fromLatin1(kSecretValue), QString::fromLatin1(wrong)}) {
+        QVERIFY2(!reported.contains(secret), qPrintable(reported));
+        QMutexLocker locker(&g_logMutex);
+        QVERIFY(!g_log.isEmpty());
+        for (const QString &line : std::as_const(g_log))
+            QVERIFY2(!line.contains(secret), qPrintable(line));
+    }
 }
 
 void AgentLiveTest::sessionLossMarksSourceLost()
@@ -457,6 +470,21 @@ void AgentLiveTest::sessionLossEndsPendingCall()
     ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
     QCOMPARE(matchIds(ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}})),
              QStringList{kCount});
+}
+
+void AgentLiveTest::twoSessionsCloseInTurn()
+{
+    qputenv(kSecretVariable.constData(), kSecretValue);
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("locked")}});
+    qunsetenv(kSecretVariable.constData());
+    ok(QStringLiteral("disconnect"), {{QStringLiteral("source"), QStringLiteral("fixture")}});
+    QTest::qWait(200);
+    ok(QStringLiteral("browse"), {{QStringLiteral("source"), QStringLiteral("locked")}});
+    ok(QStringLiteral("disconnect"), {{QStringLiteral("source"), QStringLiteral("locked")}});
+    QTest::qWait(200);
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    QVERIFY(!ok(QStringLiteral("browse")).value(QStringLiteral("children")).toArray().isEmpty());
 }
 
 void AgentLiveTest::cachedCallsAnswerDuringTraversal()

@@ -86,11 +86,11 @@ NetworkScanner::NetworkScanner(QObject *parent)
  *
  * The provider is intentionally never deleted. QOpcUaProvider deletes the
  * backend plugins it used, but a plugin is one process-wide instance shared by
- * every provider in the process. The OPC UA service owns another provider that
- * is destroyed first at application exit, so deleting this one as well would
- * delete the plugin a second time. The service's provider cannot be used
- * instead: it lives in the service's worker thread, and
- * QOpcUaProvider::createClient() updates its plugin table without locking. The
+ * every provider in the process, so deleting more than one provider deletes
+ * the plugin twice; the OPC UA services never delete theirs either. The
+ * service's provider cannot be used instead: it lives in the service's worker
+ * thread, and QOpcUaProvider::createClient() updates its plugin table without
+ * locking. The
  * provider is a small object and stays alive until the process ends.
  */
 NetworkScanner::~NetworkScanner()

@@ -279,7 +279,7 @@ private:
     QString m_initialUrl;
     /** Last user-visible OPC UA error text. */
     QString m_lastError;
-    /** Provider used to enumerate and create Qt OPC UA backend clients. */
+    /** Provider used to enumerate and create Qt OPC UA backend clients; shared by the thread, not owned. */
     QOpcUaProvider *m_provider {nullptr};
     /** Active Qt OPC UA client owned by this service. */
     QOpcUaClient *m_client {nullptr};

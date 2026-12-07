@@ -51,6 +51,26 @@ Q_LOGGING_CATEGORY(lcOpcUaStruct, "opcua.struct")
 
 /*!
  * \internal
+ * \brief Returns the OPC UA provider shared by the services of the calling thread.
+ *
+ * QOpcUaProvider deletes the backend plugins it loaded in its destructor, but a
+ * plugin is one process-wide instance shared by every provider. Services that
+ * each deleted their own provider deleted the plugin twice as soon as two of
+ * them had existed at once (closing the second of two concurrent sessions
+ * crashed). The provider is therefore never deleted. It is not shared across
+ * threads because QOpcUaProvider::createClient() updates its plugin table
+ * without locking.
+ */
+static QOpcUaProvider *threadProvider()
+{
+    thread_local QOpcUaProvider *provider = nullptr;
+    if (!provider)
+        provider = new QOpcUaProvider;
+    return provider;
+}
+
+/*!
+ * \internal
  * \brief Returns whether \a node or any descendant failed to decode.
  *
  * A decode error marks an ExtensionObject the generic struct handler could not
@@ -262,8 +282,9 @@ QOpcUaClient *OpcUaService::client() const
 
 /*!
  * \brief Releases OPC UA runtime objects owned by the service.
- * Timers, QOpcUaClient, QOpcUaProvider, and protocol helper objects
- * are created and destroyed in the same thread as the service.
+ * Timers, QOpcUaClient, and protocol helper objects are created and destroyed
+ * in the same thread as the service. The QOpcUaProvider is shared by the
+ * thread's services and is never deleted (see threadProvider()).
  */
 OpcUaService::~OpcUaService()
 {
@@ -288,7 +309,6 @@ OpcUaService::~OpcUaService()
         m_client = nullptr;
     }
 
-    delete m_provider;
     m_provider = nullptr;
 }
 
@@ -316,7 +336,7 @@ void OpcUaService::initialize()
 
     qInfo() << "OpcUaService initialization started in OpcUaThread.";
 
-    m_provider = new QOpcUaProvider;
+    m_provider = threadProvider();
     m_availableBackends = m_provider->availableBackends();
     qInfo() << "Available OPC UA backends:" << m_availableBackends;
     emit availableBackendsChanged(m_availableBackends);

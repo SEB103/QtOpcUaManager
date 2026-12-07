@@ -7,6 +7,7 @@
 #include <QString>
 #include <QUuid>
 
+#include <open62541/plugin/accesscontrol_default.h>
 #include <open62541/plugin/log_stdout.h>
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
@@ -87,6 +88,16 @@ public:
         config.allowEmptyVariables = UA_RULEHANDLING_ACCEPT;
         config.maxNodesPerRead = m_maxNodesPerRead;
         config.maxNodesPerBrowse = 100;
+        if (!m_loginUser.isEmpty()) {
+            // A user name token on SecurityPolicy None, like the CODESYS PLC;
+            // anonymous login stays allowed. The login list is copied.
+            config.allowNonePolicyPassword = true;
+            UA_UsernamePasswordLogin login;
+            login.username = UA_STRING(m_loginUser.data());
+            login.password = UA_STRING(m_loginPassword.data());
+            if (UA_AccessControl_default(&config, true, nullptr, 1, &login) != UA_STATUSCODE_GOOD)
+                return false;
+        }
         m_server = UA_Server_newWithConfig(&config);
         if (!m_server)
             return false;
@@ -136,6 +147,13 @@ public:
      * the server starts; call before start().
      */
     void setBulkNodes(int count) { m_bulkNodes = count; }
+
+    /** Accepts the user name \a user with \a password besides anonymous logins; call before start(). */
+    void setLogin(const QByteArray &user, const QByteArray &password)
+    {
+        m_loginUser = user;
+        m_loginPassword = password;
+    }
 
 private:
     static UA_LocalizedText text(const char *value)
@@ -424,6 +442,8 @@ private:
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
     int m_bulkNodes = 0; //!< Variables of the V_HMI.Bulk folder; 0 means no folder.
+    QByteArray m_loginUser;     //!< Accepted user name; empty for anonymous logins only.
+    QByteArray m_loginPassword; //!< Password of m_loginUser.
     std::thread m_thread;
 };
 
