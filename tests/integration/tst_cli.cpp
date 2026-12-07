@@ -9,8 +9,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #include <QOpcUaProvider>
 
@@ -125,6 +131,8 @@ private slots:
     void oneShotPasswordNotInOutput();
     /*! The endpoints result keeps its members. */
     void existingCommandsUnchanged();
+    /*! Ctrl+C (sent as Ctrl+Break) while a one-shot live command waits for the server ends it with exit code 3. */
+    void ctrlCDuringLiveCommandIsCancelled();
 
     /*! Stops the runtime. */
     void cleanupTestCase();
@@ -582,6 +590,59 @@ void CliTest::oneShotPasswordNotInOutput()
     QVERIFY(!result.out.isEmpty());
     QVERIFY(!result.out.contains(password));
     QVERIFY(!result.err.contains(password));
+}
+
+void CliTest::ctrlCDuringLiveCommandIsCancelled()
+{
+#ifndef Q_OS_WIN
+    QSKIP("The console control event is Windows-specific.");
+#else
+    // A TCP server that accepts and never answers keeps the connect pending.
+    QTcpServer silent;
+    QVERIFY(silent.listen(QHostAddress::LocalHost));
+    QList<QTcpSocket *> accepted;
+    connect(&silent, &QTcpServer::newConnection, this, [&silent, &accepted] {
+        while (QTcpSocket *socket = silent.nextPendingConnection())
+            accepted.append(socket);
+    });
+
+    QProcess process;
+    // An invisible console and a process group of its own, so the event reaches only the CLI.
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *arguments) {
+        arguments->flags |= CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+    });
+    process.start(QStringLiteral(OPCUA_CLI_PATH),
+                  {QStringLiteral("find"), QStringLiteral("--endpoint"),
+                   QStringLiteral("opc.tcp://127.0.0.1:%1").arg(silent.serverPort()), QStringLiteral("--pattern"),
+                   QStringLiteral("*"), QStringLiteral("--connect-timeout"), QStringLiteral("60")});
+    QVERIFY(process.waitForStarted(5000));
+    process.closeWriteChannel();
+    QTRY_VERIFY_WITH_TIMEOUT(!accepted.isEmpty(), 20000);
+    QTest::qWait(500);
+
+    // Ctrl+Break is handled like Ctrl+C. It is sent on the CLI's console to the
+    // CLI's process group only; this process then returns to its own console.
+    const DWORD pid = DWORD(process.processId());
+    FreeConsole();
+    const bool attached = AttachConsole(pid);
+    const bool sent = attached && GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
+    FreeConsole();
+    AttachConsole(ATTACH_PARENT_PROCESS);
+    QVERIFY(attached);
+    QVERIFY(sent);
+
+    QVERIFY(process.waitForFinished(30000));
+    const QByteArray out = process.readAllStandardOutput();
+    const QByteArray err = process.readAllStandardError();
+    QVERIFY2(process.exitStatus() == QProcess::NormalExit && process.exitCode() == 3,
+             qPrintable(QStringLiteral("exit %1 status %2\n%3\n%4")
+                            .arg(process.exitCode())
+                            .arg(int(process.exitStatus()))
+                            .arg(QString::fromUtf8(out), QString::fromUtf8(err.right(2000)))));
+    QCOMPARE(QJsonDocument::fromJson(out).object().value(QStringLiteral("outcome")).toString(),
+             QStringLiteral("Cancelled"));
+    qDeleteAll(accepted);
+#endif
 }
 
 void CliTest::existingCommandsUnchanged()

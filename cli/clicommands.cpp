@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QEventLoop>
+#include <QPointer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -794,28 +795,35 @@ int runAgentCommand(const QString &command, const QCommandLineParser &parser, co
         cancelled = true;
         loop.quit();
     });
-    QJsonObject result;
-    QString error;
-    QString detail;
+    // A reply can still arrive while the tools are destroyed after a cancel,
+    // when these locals are gone: it writes only to shared state.
+    struct Answer
+    {
+        QJsonObject result;
+        QString error;
+        QString detail;
+    };
+    const auto last = std::make_shared<Answer>();
+    const QPointer<QEventLoop> loopGuard(&loop);
     const auto call = [&](const ToolCall &toolCall, bool withSource) {
         QJsonObject arguments = toolCall.arguments;
         if (withSource)
             arguments.insert(QStringLiteral("source"), source);
-        bool answered = false;
+        const auto answered = std::make_shared<bool>(false);
         tools.call(toolCall.tool, arguments, cancel,
                    [](double done, double total, const QString &message) {
                        qInfo().noquote() << QStringLiteral("progress: %1 of %2 %3").arg(done).arg(total).arg(message);
                    },
-                   [&](const QJsonObject &reply, const QString &replyError, const QString &replyDetail) {
-                       answered = true;
-                       result = reply;
-                       error = replyError;
-                       detail = replyDetail;
-                       loop.quit();
+                   [answered, last, loopGuard](const QJsonObject &reply, const QString &replyError,
+                                               const QString &replyDetail) {
+                       *answered = true;
+                       *last = {reply, replyError, replyDetail};
+                       if (loopGuard)
+                           loopGuard->quit();
                    });
-        if (!answered && !cancelled)
+        if (!*answered && !cancelled)
             loop.exec();
-        return answered && error.isEmpty();
+        return *answered && last->error.isEmpty();
     };
     bool ok = call(open, false);
     for (const ToolCall &toolCall : calls) {
@@ -824,9 +832,9 @@ int runAgentCommand(const QString &command, const QCommandLineParser &parser, co
         ok = call(toolCall, true);
     }
     CancelRegistry::clearTarget();
-    const QJsonObject printed = result;
-    const QString printedError = error;
-    const QString printedDetail = detail;
+    const QJsonObject printed = last->result;
+    const QString printedError = last->error;
+    const QString printedDetail = last->detail;
     if (live && !cancelled) {
         // Close the session cleanly; its answer does not change the result.
         call({QStringLiteral("disconnect"), {}}, true);

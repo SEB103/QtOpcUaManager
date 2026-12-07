@@ -659,6 +659,7 @@ qt_add_executable(tst_cli
 target_link_libraries(tst_cli
     PRIVATE
         ServerProjectCore
+        Qt6::Network
         Qt6::OpcUa
         Qt6::Test
 )
