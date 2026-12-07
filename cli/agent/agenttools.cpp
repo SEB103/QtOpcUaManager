@@ -259,12 +259,18 @@ QList<ToolDefinition> definitions()
                         "Case-insensitive. The result's coverage tells how much was searched."),
          schema({{QStringLiteral("source"), sourceProperty()},
                  {QStringLiteral("pattern"),
-                  property(QStringLiteral("string"), QStringLiteral("Glob, e.g. *Button* or afb[1]/*."))},
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Glob, e.g. *Button*, or *afb[1]/* for the members of array "
+                                          "element afb[1] at any depth."))},
                  {QStringLiteral("root"), node},
                  {QStringLiteral("nodeClass"),
                   property(QStringLiteral("string"), QStringLiteral("Variable, Object, Method, ..."))},
                  {QStringLiteral("dataType"),
                   property(QStringLiteral("string"), QStringLiteral("DataType NodeId or name of variables."))},
+                 {QStringLiteral("typeDefinition"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("TypeDefinition NodeId or type name, e.g. FB_Axis: finds the "
+                                          "instances of a function block or ObjectType."))},
                  {QStringLiteral("writable"),
                   property(QStringLiteral("boolean"),
                            QStringLiteral("Only variables this session's user may (true) or may not "
@@ -580,6 +586,7 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
             || !stringArgument(arguments, QStringLiteral("root"), &root, &detail)
             || !stringArgument(arguments, QStringLiteral("nodeClass"), &filter.nodeClass, &detail)
             || !stringArgument(arguments, QStringLiteral("dataType"), &filter.dataType, &detail)
+            || !stringArgument(arguments, QStringLiteral("typeDefinition"), &filter.typeDefinition, &detail)
             || !stringArgument(arguments, QStringLiteral("type"), &type, &detail)
             || !boolArgument(arguments, QStringLiteral("writable"), false, &writable, &detail)
             || !intArgument(arguments, QStringLiteral("limit"), 200, &filter.limit, &detail)

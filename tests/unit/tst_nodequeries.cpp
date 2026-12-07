@@ -129,6 +129,8 @@ private slots:
     void findIsCaseInsensitive();
     /*! writable selects variables the session's user may write. */
     void findFiltersWritable();
+    /*! The typeDefinition filter takes a NodeId, a CODESYS type name or its dotted tail. */
+    void findFiltersTypeDefinition();
     /*! The examined node count is reported and the match list is cut at the limit. */
     void findCountsSearchedAndTruncates();
     /*! Children come in browse order. */
@@ -214,6 +216,20 @@ void NodeQueriesTest::findFiltersWritable()
     filter.nodeClass = QStringLiteral("variable");
     filter.dataType = QStringLiteral("Int16");
     QCOMPARE(idsOf(findNodes(m, m.indexOf(kV), filter).matches), (QStringList{kAfb1X, kAfb1Y}));
+}
+
+void NodeQueriesTest::findFiltersTypeDefinition()
+{
+    Twin::TwinModel m = model();
+    const QString axis = QStringLiteral("ns=2;s=|type|PLC 1.App.FB_Axis");
+    m.nodes[m.indexOf(kAfb1)].typeDefinitionId = axis;
+    FindFilter filter;
+    for (const QString &wanted : {axis, QStringLiteral("FB_Axis"), QStringLiteral("app.fb_axis")}) {
+        filter.typeDefinition = wanted;
+        QCOMPARE(idsOf(findNodes(m, m.indexOf(kV), filter).matches), QStringList{kAfb1});
+    }
+    filter.typeDefinition = QStringLiteral("Axis");
+    QVERIFY(findNodes(m, m.indexOf(kV), filter).matches.isEmpty());
 }
 
 void NodeQueriesTest::findCountsSearchedAndTruncates()

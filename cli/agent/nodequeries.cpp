@@ -168,6 +168,31 @@ QString relativePath(const Twin::TwinModel &model, qsizetype index, qsizetype ro
 
 /*!
  * \internal
+ * \brief Returns whether the type definition \a typeId is the one \a wanted names.
+ * \param model The model; a captured type node supplies its BrowseName.
+ * \param typeId TypeDefinition NodeId of a node.
+ * \param wanted A NodeId, a type name, or the dotted tail of a CODESYS type
+ *        identifier ("FB_Axis", "App.FB_Axis"); names ignore case.
+ */
+bool typeDefinitionMatches(const Twin::TwinModel &model, const QString &typeId, const QString &wanted)
+{
+    if (typeId.isEmpty())
+        return false;
+    if (typeId == wanted)
+        return true;
+    const qsizetype typeIndex = model.indexOf(typeId);
+    if (typeIndex >= 0 && model.nodes.at(typeIndex).browseName.compare(wanted, Qt::CaseInsensitive) == 0)
+        return true;
+    // CODESYS spells types as ns=<n>;s=|type|<device>.<application>.<name>.
+    const qsizetype bar = typeId.lastIndexOf(QLatin1Char('|'));
+    const QString identifier = bar >= 0 ? typeId.mid(bar + 1) : typeId.section(QLatin1String(";s="), 1);
+    return !identifier.isEmpty()
+           && (identifier.compare(wanted, Qt::CaseInsensitive) == 0
+               || identifier.endsWith(QLatin1Char('.') + wanted, Qt::CaseInsensitive));
+}
+
+/*!
+ * \internal
  * \brief Returns whether the node at \a index passes the non-name criteria of \a filter.
  * \param model The model.
  * \param index The node.
@@ -188,6 +213,10 @@ bool passesFilter(const Twin::TwinModel &model, qsizetype index, const FindFilte
             && name.compare(filter.dataType, Qt::CaseInsensitive) != 0) {
             return false;
         }
+    }
+    if (!filter.typeDefinition.isEmpty()
+        && !typeDefinitionMatches(model, node.typeDefinitionId, filter.typeDefinition)) {
+        return false;
     }
     if (filter.writable.has_value()) {
         // Writability is a property of variable values only.

@@ -53,6 +53,8 @@ struct FindFilter
     QString nodeClass;
     /** DataType NodeId or name; empty matches all. */
     QString dataType;
+    /** TypeDefinition NodeId, type name or its dotted tail (e.g. FB_Axis); empty matches all. */
+    QString typeDefinition;
     /** Whether the session's user may (true) or may not (false) write the value; unset matches all. */
     std::optional<bool> writable;
     /** Most matches returned. */
