@@ -1,7 +1,7 @@
 /*!
     \page architecture.html
     \title Architettura
-    \previouspage Configurazione
+    \previouspage Riga di comando e accesso degli agenti
     \nextpage Struttura del progetto
 
     Questo capitolo offre a un nuovo sviluppatore un rapido modello mentale del programma: i

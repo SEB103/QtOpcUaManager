@@ -2,7 +2,7 @@
     \page configuration.html
     \title Configurazione
     \previouspage Utilizzo di un server
-    \nextpage Architettura
+    \nextpage Riga di comando e accesso degli agenti
 
     Questo capitolo descrive cosa memorizza l’applicazione, dove lo memorizza e le
     impostazioni che ne influenzano il comportamento. La politica di posizione è implementata

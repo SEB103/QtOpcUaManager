@@ -25,6 +25,7 @@
         \li \l {Server OPC UA} — progettare, configurare, eseguire, proteggere e simulare un server.
         \li \l {Utilizzo di un server} — scenari end-to-end all’interno del programma.
         \li \l {Configurazione} — impostazioni dell’applicazione, del client e del server.
+        \li \l {Riga di comando e accesso degli agenti} — client da console e server MCP per gli assistenti IA.
         \li \l {Risoluzione dei problemi} — problemi di connessione, avvio e configurazione.
     \endlist
 

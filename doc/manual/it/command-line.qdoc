@@ -1,0 +1,353 @@
+/*!
+    \page command-line.html
+    \title Riga di comando e accesso degli agenti
+    \previouspage Configurazione
+    \nextpage Architettura
+
+    \c opcuamanager-cli.exe è il client da console di OPC UA Manager. Risponde a domande
+    su un server OPC UA, o su un file di snapshot, senza interfaccia grafica: da uno
+    script, da una pipeline di build o per un assistente IA tramite il Model Context
+    Protocol (MCP). Non scrive mai valori su un server e non vi chiama mai metodi.
+
+    \section1 Dove viene installato
+
+    Il client da riga di comando viene installato accanto all’applicazione:
+
+    \list
+        \li \b Installato — \c{C:\Program Files\OPC UA Manager\opcuamanager-cli.exe}
+            (o la cartella scelta durante l’installazione).
+        \li \b Portabile — \c opcuamanager-cli.exe nella cartella estratta, accanto a
+            \c portable.ini.
+    \endlist
+
+    Usa le stesse posizioni dei dati dell’applicazione (vedi \l {Configurazione}):
+
+    \table
+        \header
+            \li File
+            \li Installato
+            \li Portabile
+        \row
+            \li Profili dei server (\c servers.json)
+            \li \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\servers.json}
+            \li \c{<folder>\config\servers.json}
+        \row
+            \li Log MCP (\c{mcp-<date>.log})
+            \li \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\log}
+            \li \c{<folder>\logs}
+        \row
+            \li Snapshot esportati
+            \li \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\exports}
+            \li \c{<folder>\data\exports}
+    \endtable
+
+    I percorsi della versione installata contengono spazi: racchiudili tra virgolette
+    sulla riga di comando.
+
+    \section1 Comandi
+
+    Ogni comando stampa un oggetto JSON sull’output standard e scrive le righe di log
+    sull’errore standard. \c{opcuamanager-cli <command> --help} elenca le opzioni di un
+    comando.
+
+    \table
+        \header
+            \li Comando
+            \li Scopo
+        \row
+            \li \c endpoints
+            \li Elencare gli endpoint di un server.
+        \row
+            \li \c snapshot
+            \li Scrivere uno snapshot dello spazio degli indirizzi
+                (\c{*.uasnapshot.json}) di un server.
+        \row
+            \li \c diff
+            \li Confrontare due file di snapshot per URI del namespace e identificatore.
+        \row
+            \li \c twin
+            \li Scrivere un progetto di gemello statico (\c{*.uaserver}) che serve uno
+                snapshot.
+        \row
+            \li \c find
+            \li Cercare nodi per modello di nome o di percorso (\c * e \c ?).
+        \row
+            \li \c describe
+            \li Descrivere un nodo: attributi, membri e proprietà.
+        \row
+            \li \c describe-type
+            \li Descrivere un DataType: campi, layout e istanze.
+        \row
+            \li \c read
+            \li Leggere i valori attuali; le strutture vengono decodificate.
+        \row
+            \li \c export
+            \li Scrivere uno snapshot di un sottoalbero di un server in funzione.
+        \row
+            \li \c mcp
+            \li Avviare il server MCP in sola lettura su input e output standard.
+    \endtable
+
+    \c find, \c describe, \c describe-type, \c read ed \c export ricevono il server in
+    uno di tre modi: \c{--endpoint <url>}, \c{--server <name>} (un profilo di
+    \c servers.json, vedi sotto) o \c{--snapshot <file>} (una risposta offline da un file
+    di snapshot). I nodi si indicano come NodeId (\c{ns=4;s=...}), nella forma con URI
+    del namespace (\c{nsu=<uri>;s=...}) o come \c{/path} sotto la radice del profilo.
+
+    Per un accesso con nome utente passa \c{--user <name>} insieme a
+    \c --password-stdin e digita la password, o inviala tramite pipe, come prima riga
+    dell’input standard. La password non è mai accettata come opzione, quindi non compare
+    né nell’elenco dei processi né nella cronologia della shell.
+
+    \badcode
+    opcuamanager-cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
+    opcuamanager-cli read --server plant-plc --node /Line1/stMotor
+    opcuamanager-cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
+    \endcode
+
+    \section2 Codici di uscita
+
+    \table
+        \header
+            \li Codice
+            \li Significato
+        \row
+            \li 0
+            \li Completato; per \c diff: nessuna differenza.
+        \row
+            \li 1
+            \li È stato scritto uno snapshot, ma è incompleto; per \c diff: trovate
+                differenze.
+        \row
+            \li 2
+            \li L’operazione è fallita o gli argomenti non erano validi. Il motivo è nel
+                risultato JSON e sull’errore standard.
+        \row
+            \li 3
+            \li Annullato con Ctrl+C; non è stato scritto nulla.
+    \endtable
+
+    \section1 Server MCP per gli assistenti IA
+
+    \c{opcuamanager-cli mcp} esegue un server MCP che un assistente IA avvia come
+    processo locale e con cui comunica tramite input e output standard (il trasporto MCP
+    \e stdio). L’output standard contiene solo messaggi del protocollo; il log va in un
+    file (\c{--log <file>}, per impostazione predefinita \c{mcp-<date>.log} nella cartella
+    dei log). \c{--config <file>} seleziona un altro file di profili.
+
+    L’assistente raggiunge solo i server elencati nel file di profili, e solo in
+    lettura. Dispone di questi strumenti:
+
+    \table
+        \header
+            \li Strumento
+            \li Scopo
+        \row
+            \li \c servers
+            \li I server configurati e le sorgenti aperte.
+        \row
+            \li \c connect, \c disconnect
+            \li Aprire o chiudere una sessione verso un server configurato.
+        \row
+            \li \c snapshot_open
+            \li Aprire un file di snapshot come sorgente offline.
+        \row
+            \li \c server_info
+            \li Namespace, informazioni di build, limiti operativi e capacità.
+        \row
+            \li \c browse
+            \li Figli di un nodo, nell’ordine di browse.
+        \row
+            \li \c find, \c index
+            \li Cercare nodi; indicizzare un sottoalbero perché le ricerche successive
+                rispondano dalla memoria.
+        \row
+            \li \c describe_node, \c describe_type
+            \li Descrivere un nodo o un DataType.
+        \row
+            \li \c read
+            \li Valori attuali con stato e timestamp; strutture decodificate.
+        \row
+            \li \c export
+            \li Salvare un sottoalbero di un server in funzione come file di snapshot.
+    \endtable
+
+    Le risposte di \c find e \c index contengono un oggetto \c coverage. Quando indica
+    \c{"complete": false}, la ricerca si è fermata a un limite di nodi, e il suo \c hint
+    dice all’assistente quale chiamata \c index la completa. Attraversare un grande spazio
+    degli indirizzi di un PLC richiede minuti, quindi dai all’assistente un timeout
+    degli strumenti generoso (vedi gli esempi sotto). L’apertura di uno snapshot grande
+    richiede, durante il caricamento, circa tre volte e mezza la dimensione del file in
+    memoria.
+
+    \section2 Profili dei server
+
+    \c servers.json elenca i server che l’assistente può usare. Un file mancante
+    significa nessun server; i file di snapshot si possono comunque aprire.
+
+    \badcode
+    {
+      "servers": [
+        {
+          "name": "plant-plc",
+          "endpoint": "opc.tcp://192.0.2.10:4840",
+          "role": "plc",
+          "root": "ns=4;s=|var|PLC.Application.GVL"
+        },
+        {
+          "name": "test-plc",
+          "endpoint": "opc.tcp://192.0.2.20:4840",
+          "role": "test-plc",
+          "auth": "username",
+          "user": "operator",
+          "passwordEnv": "OPCUA_TEST_PLC_PASSWORD",
+          "limits": { "findBudget": 50000 }
+        }
+      ],
+      "writeDirs": [ "D:/opcua-exports" ]
+    }
+    \endcode
+
+    \table
+        \header
+            \li Campo
+            \li Significato
+        \row
+            \li \c name
+            \li Nome univoco usato dall’assistente (obbligatorio).
+        \row
+            \li \c endpoint
+            \li URL di discovery del server (obbligatorio).
+        \row
+            \li \c securityMode
+            \li \c None (predefinito), \c Sign o \c SignAndEncrypt.
+        \row
+            \li \c securityPolicy
+            \li Suffisso della policy come \c Basic256Sha256; vuoto accetta qualsiasi.
+        \row
+            \li \c auth
+            \li \c anonymous (predefinito) o \c username.
+        \row
+            \li \c user, \c passwordEnv
+            \li Per \c username: il nome utente e il \e nome della variabile d’ambiente
+                che contiene la password. La password stessa non viene mai salvata nel
+                file.
+        \row
+            \li \c role
+            \li \c plc (predefinito), \c test-plc o \c twin; dice all’assistente di che
+                tipo di server si tratta.
+        \row
+            \li \c root
+            \li Nodo da cui partono i \c{/paths} e le ricerche; per impostazione
+                predefinita la cartella Objects.
+        \row
+            \li \c limits
+            \li Sostituzioni: \c findBudget (nodi che una ricerca può attraversare,
+                predefinito 20000, al massimo 200000), \c indexNodes ed \c exportNodes
+                (predefinito 200000, al massimo 1000000), \c connectTimeoutMs.
+        \row
+            \li \c writeDirs
+            \li Cartelle in cui \c export può scrivere oltre alla cartella delle
+                esportazioni.
+    \endtable
+
+    Imposta la variabile della password nell’ambiente dell’assistente prima di
+    avviarlo, per esempio in PowerShell:
+
+    \badcode
+    $env:OPCUA_TEST_PLC_PASSWORD = Read-Host "Test PLC password"
+    \endcode
+
+    \section2 Registrare il server in un client MCP
+
+    Qualsiasi client MCP che avvia server stdio locali può usare il client da riga di
+    comando. Gli servono il programma e i suoi argomenti:
+
+    \badcode
+    "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp
+    \endcode
+
+    Aggiungi \c{--config <file>} per un file di profili in un’altra posizione. Gli
+    esempi seguenti mostrano tre client; i nomi delle opzioni possono cambiare tra le
+    versioni del client, quindi consulta la documentazione del client se un comando
+    viene rifiutato.
+
+    \b{Claude Code} — registrare il server per tutti i tuoi progetti:
+
+    \badcode
+    claude mcp add --scope user opcua-manager -- "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp
+    \endcode
+
+    Claude Code passa il proprio ambiente al server. Non salvare la password con
+    \c{-e}: verrebbe scritta in chiaro nelle impostazioni del client.
+
+    \b{Codex} — aggiungere il server in \c{~/.codex/config.toml}:
+
+    \badcode
+    [mcp_servers.opcua-manager]
+    command = 'C:\Program Files\OPC UA Manager\opcuamanager-cli.exe'
+    args = ["mcp"]
+    env_vars = ["OPCUA_TEST_PLC_PASSWORD"]
+    tool_timeout_sec = 900
+    \endcode
+
+    Per impostazione predefinita Codex interrompe una chiamata di strumento dopo 60
+    secondi, troppo poco per una ricerca su un PLC grande; \c tool_timeout_sec aumenta il
+    limite. \c env_vars inoltra la variabile della password dall’ambiente; non mettere la
+    password in una tabella \c env. Le virgolette singole mantengono letterali le barre
+    rovesciate del percorso Windows.
+
+    \b{OpenCode} — aggiungere il server in \c opencode.jsonc (progetto) o nella
+    configurazione globale:
+
+    \badcode
+    {
+      "mcp": {
+        "servers": {
+          "opcua-manager": {
+            "type": "local",
+            "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
+          }
+        }
+      }
+    }
+    \endcode
+
+    OpenCode passa il proprio ambiente al server. Le versioni meno recenti di OpenCode si
+    aspettano la voce del server direttamente sotto \c mcp invece che sotto
+    \c{mcp.servers}. Il comando
+    \c{opencode mcp add opcua-manager -- "<path>\opcuamanager-cli.exe" mcp} scrive la
+    voce al posto tuo.
+
+    \section2 Sicurezza
+
+    \list
+        \li Il server non scrive mai valori e non chiama mai metodi, qualunque cosa
+            chieda l’assistente.
+        \li Sono raggiungibili solo i server del file di profili; l’assistente non può
+            aggiungere endpoint.
+        \li Le password provengono solo da variabili d’ambiente; non compaiono mai nei
+            risultati degli strumenti, sull’output standard o nel log.
+        \li \c export scrive solo nella cartella delle esportazioni o in una cartella
+            \c writeDirs.
+        \li Ciò che l’assistente legge (nomi, valori, struttura) viene inviato al modello
+            di IA che usa. Collega solo server i cui dati puoi condividere con quel
+            servizio.
+    \endlist
+
+    \section2 Risoluzione dei problemi
+
+    \list
+        \li \b{Il client segnala che il server non si è avviato.} Esegui
+            \c{opcuamanager-cli.exe mcp} in una console: un file di profili difettoso
+            viene segnalato sull’errore standard e il programma termina con il codice 2.
+        \li \b{Una ricerca termina senza tutti i risultati.} Leggi l’\c hint di
+            \c coverage; aumenta \c findBudget o lascia che l’assistente chiami
+            \c index.
+        \li \b{L’aggiornamento non riesce a sostituire il programma.} Un assistente in
+            esecuzione tiene aperto \c opcuamanager-cli.exe. Chiudi l’assistente prima
+            di aggiornare OPC UA Manager.
+        \li \b{Dettagli.} Il log MCP elenca ogni chiamata di strumento con la sua durata,
+            senza password.
+    \endlist
+*/

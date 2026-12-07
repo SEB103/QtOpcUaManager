@@ -2,7 +2,7 @@
     \page configuration.html
     \title Konfiguration
     \previouspage Arbeiten mit einem Server
-    \nextpage Architektur
+    \nextpage Kommandozeile und Agentenzugriff
 
     Dieses Kapitel beschreibt, was die Anwendung speichert, wo sie es speichert und welche
     Einstellungen ihr Verhalten beeinflussen. Die Ortsrichtlinie ist einmalig in \l AppPaths

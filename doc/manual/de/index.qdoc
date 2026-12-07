@@ -25,6 +25,7 @@
         \li \l {OPC UA Server} — Server entwerfen, konfigurieren, ausführen, absichern, simulieren.
         \li \l {Arbeiten mit einem Server} — durchgängige Abläufe im Programm.
         \li \l {Konfiguration} — Einstellungen für Anwendung, Client und Server.
+        \li \l {Kommandozeile und Agentenzugriff} — Konsolenclient und MCP-Server für KI-Assistenten.
         \li \l {Fehlerbehebung} — Verbindungs-, Start- und Konfigurationsprobleme.
     \endlist
 

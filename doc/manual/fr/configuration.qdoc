@@ -2,7 +2,7 @@
     \page configuration.html
     \title Configuration
     \previouspage Utiliser un serveur
-    \nextpage Architecture
+    \nextpage Ligne de commande et accès des agents
 
     Ce chapitre décrit ce que l’application enregistre, où elle l’enregistre et les réglages
     qui influent sur son comportement. La politique d’emplacement est implémentée une seule

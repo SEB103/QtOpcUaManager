@@ -25,6 +25,7 @@
         \li \l {Serveur OPC UA} — concevoir, configurer, exécuter, sécuriser et simuler un serveur.
         \li \l {Utiliser un serveur} — scénarios de bout en bout dans le programme.
         \li \l {Configuration} — réglages de l’application, du client et du serveur.
+        \li \l {Ligne de commande et accès des agents} — client console et serveur MCP pour les assistants IA.
         \li \l {Dépannage} — problèmes de connexion, de démarrage et de configuration.
     \endlist
 
