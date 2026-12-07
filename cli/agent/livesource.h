@@ -114,6 +114,12 @@ private:
     void locate(const QString &ref, Progress progress, Located done, int attempts = -1);
     /** Returns the server spelling of the NodeId \a ref, or an empty string with \a error. */
     QString normalizedNodeId(const QString &ref, QString *error) const;
+    /** Returns the cache index of \a ref resolved without the server, or -1. */
+    qsizetype cachedIndex(const QString &ref) const;
+    /** Returns whether describe_node can answer the cached node at \a index without browsing. */
+    bool describable(qsizetype index) const;
+    /** Returns the description of the cached node at \a index. */
+    QJsonObject cachedDescription(qsizetype index) const;
     /** Returns whether a complete traversal covered \a nodeId. */
     bool covered(const QString &nodeId) const;
     /** Returns whether the cache knows \a index and its descendants down to \a depth levels. */

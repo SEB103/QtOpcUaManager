@@ -97,6 +97,8 @@ private slots:
     void cancelDuringTraversal();
     /*! A call pending on a hanging server ends with "session lost" when the server goes. */
     void sessionLossEndsPendingCall();
+    /*! describe_node and browse of cached nodes answer while a long traversal runs. */
+    void cachedCallsAnswerDuringTraversal();
 
     /*! describe of Panel lists its members in browse order. */
     void describeNodeOfPanel();
@@ -455,6 +457,46 @@ void AgentLiveTest::sessionLossEndsPendingCall()
     ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
     QCOMPARE(matchIds(ok(QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Count*")}})),
              QStringList{kCount});
+}
+
+void AgentLiveTest::cachedCallsAnswerDuringTraversal()
+{
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    ok(QStringLiteral("browse"), {});
+    ok(QStringLiteral("describe_node"), {{QStringLiteral("node"), kCount}});
+    m_fixture->setPaused(true);
+    auto index = std::make_shared<Outcome>();
+    m_tools->call(QStringLiteral("index"), {}, [index](const QJsonObject &, const QString &error, const QString &) {
+        index->answered = true;
+        index->error = error;
+    });
+    QTest::qWait(200);
+    QVERIFY(!index->answered);
+
+    auto described = std::make_shared<Outcome>();
+    m_tools->call(QStringLiteral("describe_node"), {{QStringLiteral("node"), kCount}},
+                  [described](const QJsonObject &result, const QString &error, const QString &) {
+                      described->answered = true;
+                      described->result = result;
+                      described->error = error;
+                  });
+    auto browsed = std::make_shared<Outcome>();
+    m_tools->call(QStringLiteral("browse"), {},
+                  [browsed](const QJsonObject &result, const QString &error, const QString &) {
+                      browsed->answered = true;
+                      browsed->result = result;
+                      browsed->error = error;
+                  });
+    QTRY_VERIFY_WITH_TIMEOUT(described->answered && browsed->answered, 2000);
+    QVERIFY(!index->answered);
+    QCOMPARE(described->error, QString());
+    QCOMPARE(described->result.value(QStringLiteral("nodeId")).toString(), kCount);
+    QCOMPARE(browsed->error, QString());
+    QVERIFY(browsed->result.value(QStringLiteral("children")).toArray().size() >= 6);
+
+    m_fixture->setPaused(false);
+    QTRY_VERIFY_WITH_TIMEOUT(index->answered, 30000);
+    QCOMPARE(index->error, QString());
 }
 
 /*!

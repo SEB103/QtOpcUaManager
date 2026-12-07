@@ -1200,12 +1200,21 @@ void LiveSource::answerIndex(const QString &rootNodeId, const TraversalResult &r
     \param cancel Cancellation of the call.
     \param reply Receives the result.
 
-    Levels the cache does not know are browsed first, at most \a limit nodes.
+    While another call runs, levels the cache knows are answered at once
+    instead of waiting for it. Levels the cache does not know are browsed first, at most \a limit nodes.
 */
 void LiveSource::browse(const QString &ref, int depth, int limit, CancelToken cancel, Reply reply)
 {
     if (!ensureConnected(reply))
         return;
+    // While a long call runs, levels the cache already knows are answered at once.
+    if (m_busy && !(cancel && cancel->load())) {
+        const qsizetype index = cachedIndex(ref);
+        if (index >= 0 && knownToDepth(index, depth)) {
+            answerBrowse(m_cache.nodes.at(index).nodeId, depth, limit, reply);
+            return;
+        }
+    }
     enqueue(std::move(cancel), std::move(reply), [this, ref, depth, limit](Reply done) {
         locate(ref, {}, [this, depth, limit, done](const QString &nodeId, const QString &error,
                                                    const QString &detail) {
@@ -1333,18 +1342,77 @@ const QHash<QString, Twin::Layout> &LiveSource::layouts() const
 }
 
 /*!
+    \brief Returns the cache index of \a ref, resolved without asking the server.
+    \param ref Empty for the root, a NodeId, its nsu= form, or a /path below the root.
+
+    Returns -1 when the cache does not hold the node.
+*/
+qsizetype LiveSource::cachedIndex(const QString &ref) const
+{
+    const QString trimmed = ref.trimmed();
+    QString error;
+    if (trimmed.isEmpty())
+        return m_cache.indexOf(rootNodeId());
+    if (!trimmed.startsWith(QLatin1Char('/'))) {
+        const QString nodeId = normalizedNodeId(trimmed, &error);
+        return nodeId.isEmpty() ? -1 : m_cache.indexOf(nodeId);
+    }
+    return resolveNode(m_cache, rootNodeId(), trimmed, &error);
+}
+
+/*!
+    \brief Returns whether the cached node at \a index can be described without browsing.
+    \param index Cache index; -1 is never describable.
+
+    Its children must be known and, for a variable, its value.
+*/
+bool LiveSource::describable(qsizetype index) const
+{
+    if (index < 0)
+        return false;
+    const Twin::TwinNode &node = m_cache.nodes.at(index);
+    return node.browseComplete && (node.nodeClass != kVariableClass || node.hasValue);
+}
+
+/*!
+    \brief Returns the description of the cached node at \a index.
+    \param index Cache index of the node.
+
+    A value carries \c valueCapturedAt, the start of the traversal that read
+    it; read gives a current value.
+*/
+QJsonObject LiveSource::cachedDescription(qsizetype index) const
+{
+    QJsonObject description = Agent::describeNode(m_cache, index);
+    description.insert(QStringLiteral("source"), name());
+    const QDateTime captured = m_valueCapturedAt.value(m_cache.nodes.at(index).nodeId);
+    if (captured.isValid() && description.contains(QStringLiteral("value")))
+        description.insert(QStringLiteral("valueCapturedAt"), captured.toString(Qt::ISODateWithMs));
+    return description;
+}
+
+/*!
     \brief Answers everything the session knows about \a ref.
     \param ref Node reference.
     \param cancel Cancellation of the call.
     \param reply Receives the description.
 
     A node that is not cached, whose children are unknown, or a variable
-    without a value is browsed one level with values first.
+    without a value is browsed one level with values first. While another
+    call runs, a node the cache knows is answered at once instead of waiting.
 */
 void LiveSource::describeNode(const QString &ref, CancelToken cancel, Reply reply)
 {
     if (!ensureConnected(reply))
         return;
+    // While a long call runs, a node the cache already knows is answered at once.
+    if (m_busy && !(cancel && cancel->load())) {
+        const qsizetype index = cachedIndex(ref);
+        if (index >= 0 && describable(index)) {
+            reply(cachedDescription(index), {}, {});
+            return;
+        }
+    }
     enqueue(std::move(cancel), std::move(reply), [this, ref](Reply done) {
         locate(ref, {}, [this, done](const QString &nodeId, const QString &error, const QString &detail) {
             if (!error.isEmpty()) {
@@ -1357,19 +1425,9 @@ void LiveSource::describeNode(const QString &ref, CancelToken cancel, Reply repl
                     done({}, QStringLiteral("node not found"), QStringLiteral("the server has no node %1").arg(nodeId));
                     return;
                 }
-                QJsonObject description = Agent::describeNode(m_cache, index);
-                description.insert(QStringLiteral("source"), name());
-                // The value comes from the traversal that captured it; read gives a current one.
-                if (const QDateTime captured = m_valueCapturedAt.value(nodeId); captured.isValid()
-                    && description.contains(QStringLiteral("value")))
-                    description.insert(QStringLiteral("valueCapturedAt"), captured.toString(Qt::ISODateWithMs));
-                done(description, {}, {});
+                done(cachedDescription(index), {}, {});
             };
-            const qsizetype index = m_cache.indexOf(nodeId);
-            const bool known = index >= 0 && m_cache.nodes.at(index).browseComplete
-                               && (m_cache.nodes.at(index).nodeClass != kVariableClass
-                                   || m_cache.nodes.at(index).hasValue);
-            if (known) {
+            if (describable(m_cache.indexOf(nodeId))) {
                 answer();
                 return;
             }
