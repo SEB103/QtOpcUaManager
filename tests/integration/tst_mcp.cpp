@@ -28,9 +28,12 @@ public:
     /*!
      * \brief Starts the server with \a arguments after "mcp".
      * \param arguments Further arguments, e.g. --config and --log.
+     * \param environment Environment of the process.
      */
-    bool start(const QStringList &arguments)
+    bool start(const QStringList &arguments,
+               const QProcessEnvironment &environment = QProcessEnvironment::systemEnvironment())
     {
+        m_process.setProcessEnvironment(environment);
         m_process.start(QStringLiteral(OPCUA_CLI_PATH), QStringList{QStringLiteral("mcp")} + arguments);
         return m_process.waitForStarted(5000);
     }
@@ -146,7 +149,26 @@ private slots:
     /*! stdout stays JSON-RPC only while a live find browses the fixture server directly. */
     void stdoutCleanDuringDirectBrowse();
 
+    /*! A 2025-06-18 session: connect, find, describe_type, decoded read, disconnect. */
+    void legacySession();
+    /*! A 2026-07-28 session: server/discover, then tools/call with _meta gets resultType. */
+    void revision20260728Session();
+    /*! connect to a server that is not in the profiles file is refused. */
+    void unknownServerRefused();
+    /*! A profile password never reaches stdout, stderr or the log; the log names the tools called. */
+    void secretsNeverOnStdoutOrLog();
+    /*! A cancelled index gets no response; the server keeps answering. */
+    void cancelFind();
+
 private:
+    /** Writes the profiles of the live fixture (port 48470) and returns the file. */
+    QString liveProfiles();
+    /** Calls \a tool with \a arguments as request \a id and returns the response (30 s timeout). */
+    static QJsonObject callTool(McpProcess &mcp, int id, const QString &tool, const QJsonObject &arguments,
+                                const QJsonObject &meta = {});
+    /** Sends initialize with \a version as request 1 and initialized. */
+    static bool initialize(McpProcess &mcp, const QString &version = QStringLiteral("2025-06-18"));
+
     /** Returns the arguments that keep the test away from the user's servers.json. */
     QStringList isolatedArguments() const;
 
@@ -266,6 +288,220 @@ void McpTest::stdoutCleanDuringDirectBrowse()
         QVERIFY2(document.isObject(), line.constData());
         QCOMPARE(document.object().value(QStringLiteral("jsonrpc")).toString(), QStringLiteral("2.0"));
     }
+}
+
+namespace {
+
+//! Port of the live fixture of the end-to-end sessions.
+constexpr UA_UInt16 kLivePort = 48470;
+//! Environment variable of the "locked" profile's password.
+const QByteArray kPasswordVariable = "M4_MCP_TEST_PW";
+//! The password; it must never appear anywhere.
+const QByteArray kPassword = "mcp-pw-4e1b7c-never-shown";
+
+/*!
+ * \internal
+ * \brief Returns the structured result of a tools/call response.
+ * \param response The JSON-RPC response.
+ */
+QJsonObject structured(const QJsonObject &response)
+{
+    return response.value(QStringLiteral("result")).toObject().value(QStringLiteral("structuredContent")).toObject();
+}
+
+/*!
+ * \internal
+ * \brief Returns whether a tools/call response is a tool error.
+ * \param response The JSON-RPC response.
+ */
+bool isError(const QJsonObject &response)
+{
+    return response.value(QStringLiteral("result")).toObject().value(QStringLiteral("isError")).toBool(true);
+}
+
+} // namespace
+
+QString McpTest::liveProfiles()
+{
+    const QString path = m_dir.filePath(QStringLiteral("e2e-servers.json"));
+    const QString endpoint = QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kLivePort);
+    const QJsonArray servers{
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("fixture")},
+                    {QStringLiteral("endpoint"), endpoint},
+                    {QStringLiteral("role"), QStringLiteral("test-plc")},
+                    {QStringLiteral("root"), kRoot}},
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("locked")},
+                    {QStringLiteral("endpoint"), endpoint},
+                    {QStringLiteral("role"), QStringLiteral("test-plc")},
+                    {QStringLiteral("auth"), QStringLiteral("username")},
+                    {QStringLiteral("user"), QStringLiteral("hmi")},
+                    {QStringLiteral("passwordEnv"), QString::fromLatin1(kPasswordVariable)}}};
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        file.write(QJsonDocument(QJsonObject{{QStringLiteral("servers"), servers}}).toJson());
+    return path;
+}
+
+QJsonObject McpTest::callTool(McpProcess &mcp, int id, const QString &tool, const QJsonObject &arguments,
+                              const QJsonObject &meta)
+{
+    QJsonObject params{{QStringLiteral("name"), tool}, {QStringLiteral("arguments"), arguments}};
+    if (!meta.isEmpty())
+        params.insert(QStringLiteral("_meta"), meta);
+    mcp.send(request(id, QStringLiteral("tools/call"), params));
+    return mcp.waitFor(id, 30000);
+}
+
+bool McpTest::initialize(McpProcess &mcp, const QString &version)
+{
+    mcp.send(request(1, QStringLiteral("initialize"),
+                     {{QStringLiteral("protocolVersion"), version},
+                      {QStringLiteral("capabilities"), QJsonObject()},
+                      {QStringLiteral("clientInfo"),
+                       QJsonObject{{QStringLiteral("name"), QStringLiteral("tst_mcp")},
+                                   {QStringLiteral("version"), QStringLiteral("1")}}}}));
+    if (mcp.waitFor(1).isEmpty())
+        return false;
+    mcp.send({{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+              {QStringLiteral("method"), QStringLiteral("notifications/initialized")}});
+    return true;
+}
+
+void McpTest::legacySession()
+{
+    PlcFixture fixture(kLivePort);
+    QVERIFY(fixture.start());
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), liveProfiles()}));
+    QVERIFY(initialize(mcp));
+
+    const QJsonObject connected = callTool(mcp, 2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    QVERIFY2(!isError(connected), QJsonDocument(connected).toJson().constData());
+    QVERIFY(structured(connected).value(QStringLiteral("operationLimits")).toObject().contains(QStringLiteral("MaxNodesPerRead")));
+
+    const QJsonObject found = callTool(mcp, 3, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("*Panel*")}});
+    QVERIFY2(!isError(found), QJsonDocument(found).toJson().constData());
+    QStringList ids;
+    for (const QJsonValue &match : structured(found).value(QStringLiteral("matches")).toArray())
+        ids.append(match.toObject().value(QStringLiteral("nodeId")).toString());
+    QVERIFY2(ids.contains(kPanel), qPrintable(ids.join(QLatin1Char(','))));
+
+    const QJsonObject type = callTool(mcp, 4, QStringLiteral("describe_type"), {{QStringLiteral("type"), QStringLiteral("ST_Panel")}});
+    QVERIFY2(!isError(type), QJsonDocument(type).toJson().constData());
+    QCOMPARE(structured(type).value(QStringLiteral("name")).toString(), QStringLiteral("ST_Panel"));
+    QVERIFY(structured(type).value(QStringLiteral("layout")).toObject().value(QStringLiteral("verified")).toBool());
+
+    const QJsonObject read = callTool(mcp, 5, QStringLiteral("read"), {{QStringLiteral("nodes"), QJsonArray{QStringLiteral("/Panel")}}});
+    QVERIFY2(!isError(read), QJsonDocument(read).toJson().constData());
+    const QJsonObject decoded = structured(read).value(QStringLiteral("values")).toArray().first().toObject()
+                                    .value(QStringLiteral("decoded")).toObject();
+    QCOMPARE(decoded.value(QStringLiteral("xOn")).toBool(), true);
+    QCOMPARE(decoded.value(QStringLiteral("stInner")).toObject().value(QStringLiteral("iValue")).toInt(), 7);
+
+    const QJsonObject closed = callTool(mcp, 6, QStringLiteral("disconnect"), {{QStringLiteral("source"), QStringLiteral("fixture")}});
+    QVERIFY2(!isError(closed), QJsonDocument(closed).toJson().constData());
+    QCOMPARE(mcp.closeAndWait(10000), 0);
+}
+
+void McpTest::revision20260728Session()
+{
+    PlcFixture fixture(kLivePort);
+    QVERIFY(fixture.start());
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), liveProfiles()}));
+    const QJsonObject meta{{QStringLiteral("io.modelcontextprotocol/protocolVersion"), QStringLiteral("2026-07-28")},
+                           {QStringLiteral("io.modelcontextprotocol/clientCapabilities"), QJsonObject()}};
+    mcp.send(request(1, QStringLiteral("server/discover"), {{QStringLiteral("_meta"), meta}}));
+    const QJsonObject discovered = mcp.waitFor(1);
+    QCOMPARE(discovered.value(QStringLiteral("result")).toObject().value(QStringLiteral("resultType")).toString(),
+             QStringLiteral("complete"));
+
+    const QJsonObject connected =
+        callTool(mcp, 2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}}, meta);
+    QVERIFY2(!isError(connected), QJsonDocument(connected).toJson().constData());
+    const QJsonObject found =
+        callTool(mcp, 3, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Count")}}, meta);
+    QVERIFY2(!isError(found), QJsonDocument(found).toJson().constData());
+    QCOMPARE(found.value(QStringLiteral("result")).toObject().value(QStringLiteral("resultType")).toString(),
+             QStringLiteral("complete"));
+    QCOMPARE(structured(found).value(QStringLiteral("matches")).toArray().first().toObject()
+                 .value(QStringLiteral("nodeId")).toString(),
+             kCount);
+    QCOMPARE(mcp.closeAndWait(10000), 0);
+}
+
+void McpTest::unknownServerRefused()
+{
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), liveProfiles()}));
+    QVERIFY(initialize(mcp));
+    const QJsonObject refused = callTool(mcp, 2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("other")}});
+    QVERIFY(isError(refused));
+    const QByteArray text = QJsonDocument(refused).toJson();
+    QVERIFY2(text.contains("unknown server"), text.constData());
+    QVERIFY2(text.contains("profiles file"), text.constData());
+    QCOMPARE(mcp.closeAndWait(10000), 0);
+}
+
+void McpTest::secretsNeverOnStdoutOrLog()
+{
+    PlcFixture fixture(kLivePort);
+    QVERIFY(fixture.start());
+    const QString log = m_dir.filePath(QStringLiteral("secrets.log"));
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QString::fromLatin1(kPasswordVariable), QString::fromLatin1(kPassword));
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), liveProfiles(), QStringLiteral("--log"), log}, environment));
+    QVERIFY(initialize(mcp));
+    // The fixture offers no user-name login; the attempt fails, and its text carries no password.
+    const QJsonObject locked = callTool(mcp, 2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("locked")}});
+    QVERIFY(!locked.isEmpty());
+    const QJsonObject servers = callTool(mcp, 3, QStringLiteral("servers"), {});
+    QVERIFY(!servers.isEmpty());
+    const QJsonObject connected = callTool(mcp, 4, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}});
+    QVERIFY2(!isError(connected), QJsonDocument(connected).toJson().constData());
+    QVERIFY(!callTool(mcp, 5, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Count")}}).isEmpty());
+    QCOMPARE(mcp.closeAndWait(10000), 0);
+
+    for (const QByteArray &line : mcp.lines())
+        QVERIFY2(!line.contains(kPassword), line.constData());
+    QVERIFY(!mcp.standardError().contains(kPassword));
+    QFile file(log);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray logged = file.readAll();
+    QVERIFY(!logged.contains(kPassword));
+    QVERIFY2(logged.contains("call connect"), logged.right(2000).constData());
+    QVERIFY2(logged.contains("call find"), logged.right(2000).constData());
+}
+
+void McpTest::cancelFind()
+{
+    PlcFixture fixture(kLivePort);
+    QVERIFY(fixture.start());
+    McpProcess mcp;
+    QVERIFY(mcp.start({QStringLiteral("--config"), liveProfiles()}));
+    QVERIFY(initialize(mcp));
+    QVERIFY(!isError(callTool(mcp, 2, QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}})));
+    // A hanging server keeps the index running until it is cancelled.
+    fixture.setPaused(true);
+    mcp.send(request(3, QStringLiteral("tools/call"),
+                     {{QStringLiteral("name"), QStringLiteral("index")},
+                      {QStringLiteral("arguments"), QJsonObject{{QStringLiteral("maxNodes"), 200000}}}}));
+    const QJsonObject early = mcp.waitFor(3, 500);
+    QVERIFY2(early.isEmpty(), QJsonDocument(early).toJson().constData());
+    mcp.send({{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+              {QStringLiteral("method"), QStringLiteral("notifications/cancelled")},
+              {QStringLiteral("params"), QJsonObject{{QStringLiteral("requestId"), 3},
+                                                     {QStringLiteral("reason"), QStringLiteral("test")}}}});
+    QTest::qWait(500);
+    fixture.setPaused(false);
+    QVERIFY(mcp.waitFor(3, 2000).isEmpty());
+    mcp.send(request(4, QStringLiteral("ping")));
+    QVERIFY(!mcp.waitFor(4).isEmpty());
+    const QJsonObject found = callTool(mcp, 5, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Count")}});
+    QVERIFY2(!isError(found), QJsonDocument(found).toJson().constData());
+    QVERIFY(mcp.waitFor(3, 100).isEmpty());
+    QCOMPARE(mcp.closeAndWait(10000), 0);
 }
 
 QTEST_GUILESS_MAIN(McpTest)
