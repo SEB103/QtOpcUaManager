@@ -333,8 +333,9 @@ QList<ToolDefinition> definitions()
     \param error Receives why the path is refused.
 
     A relative path lands below \c{<data dir>/exports} and may not leave it.
-    An absolute path must lie inside the data directory or a \c writeDirs
-    entry. Nothing is created here.
+    An absolute path must lie inside that exports directory or a \c writeDirs
+    entry; the rest of the data directory (PKI, database, profiles) is never
+    written. Nothing is created here.
 */
 bool resolveWritePath(const ProfileSet &profiles, const QString &requested, bool overwrite,
                       QString *absolute, QString *error)
@@ -345,11 +346,11 @@ bool resolveWritePath(const ProfileSet &profiles, const QString &requested, bool
         return false;
     }
     const QString dataDir = QDir::cleanPath(QDir(AppPaths::instance().dataDir()).absolutePath());
+    const QString exports = dataDir + QStringLiteral("/exports");
     QString candidate;
     if (QDir::isAbsolutePath(text)) {
         candidate = QDir::cleanPath(text);
     } else {
-        const QString exports = dataDir + QStringLiteral("/exports");
         candidate = QDir::cleanPath(exports + QLatin1Char('/') + text);
         if (!isInside(candidate, exports)) {
             *error = QStringLiteral("the relative path %1 leaves the exports directory %2")
@@ -357,14 +358,14 @@ bool resolveWritePath(const ProfileSet &profiles, const QString &requested, bool
             return false;
         }
     }
-    bool allowed = isInside(candidate, dataDir);
+    bool allowed = isInside(candidate, exports);
     for (const QString &directory : profiles.writeDirs) {
         allowed = allowed || isInside(candidate, QDir::cleanPath(QDir(directory).absolutePath()));
     }
     if (!allowed) {
-        *error = QStringLiteral("%1 is outside the data directory %2 and the writeDirs of the "
+        *error = QStringLiteral("%1 is outside the exports directory %2 and the writeDirs of the "
                                 "server profiles file")
-                     .arg(QDir::toNativeSeparators(candidate), QDir::toNativeSeparators(dataDir));
+                     .arg(QDir::toNativeSeparators(candidate), QDir::toNativeSeparators(exports));
         return false;
     }
     const QFileInfo info(candidate);

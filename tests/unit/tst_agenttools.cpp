@@ -129,6 +129,8 @@ private slots:
     void exportRefusedForSnapshot();
     /*! Writing tools resolve file names under the data directory or writeDirs only. */
     void writePathPolicy();
+    /*! An absolute path in the data directory but outside exports/ is refused. */
+    void writePathRefusesDataDirOutsideExports();
     /*! servers lists the profiles without password values. */
     void serversListsProfilesWithoutSecrets();
 
@@ -421,6 +423,21 @@ void AgentToolsTest::writePathPolicy()
     QVERIFY(!resolveWritePath(profiles, inside, false, &absolute, &error));
     QVERIFY2(error.contains(QStringLiteral("overwrite")), qPrintable(error));
     QVERIFY(resolveWritePath(profiles, inside, true, &absolute, &error));
+}
+
+void AgentToolsTest::writePathRefusesDataDirOutsideExports()
+{
+    ProfileSet profiles;
+    QString absolute;
+    QString error;
+    const QString dataDir = AppPaths::instance().dataDir();
+    QVERIFY(!resolveWritePath(profiles, dataDir + QStringLiteral("/servers.json"), true, &absolute, &error));
+    QVERIFY2(error.contains(QStringLiteral("exports")), qPrintable(error));
+    QVERIFY(!resolveWritePath(profiles, dataDir + QStringLiteral("/pki/own/private/key.pem"), true, &absolute,
+                              &error));
+    const QString exported = dataDir + QStringLiteral("/exports/part.uasnapshot.json");
+    QVERIFY2(resolveWritePath(profiles, exported, true, &absolute, &error), qPrintable(error));
+    QCOMPARE(QDir::cleanPath(absolute), QDir::cleanPath(exported));
 }
 
 void AgentToolsTest::serversListsProfilesWithoutSecrets()
