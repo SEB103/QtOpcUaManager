@@ -1,7 +1,7 @@
 /*!
     \page architecture.html
     \title Architecture
-    \previouspage Configuration
+    \previouspage Command Line and Agent Access
     \nextpage Project Structure
 
     This chapter gives a new developer a fast mental model of the program: the major

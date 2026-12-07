@@ -25,6 +25,8 @@
         \li \l {OPC UA Server} — design, configure, run, secure, and simulate a server.
         \li \l {Working with a Server} — end-to-end scenarios through the program.
         \li \l {Configuration} — settings for the app, client, and server.
+        \li \l {Command Line and Agent Access} — console client and MCP server for AI
+            assistants.
         \li \l {Troubleshooting} — connection, startup, and configuration problems.
     \endlist
 

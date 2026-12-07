@@ -2,7 +2,7 @@
     \page configuration.html
     \title Configuration
     \previouspage Working with a Server
-    \nextpage Architecture
+    \nextpage Command Line and Agent Access
 
     This chapter describes what the application stores, where it stores it, and the
     settings that affect its behavior. The location policy is implemented once in
