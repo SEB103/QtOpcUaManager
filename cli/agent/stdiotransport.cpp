@@ -1,5 +1,6 @@
 #include "stdiotransport.h"
 
+#include <QCoreApplication>
 #include <QMetaObject>
 #include <QPointer>
 
@@ -68,8 +69,10 @@ void StdioTransport::start()
             const QByteArray bytes = QByteArray::fromStdString(line);
             if (!alive->load())
                 return;
+            // The application object outlives the transport; the QPointer is
+            // read only on the main thread, never on this one.
             QMetaObject::invokeMethod(
-                self.data(),
+                QCoreApplication::instance(),
                 [self, bytes]() {
                     if (self)
                         emit self->lineReceived(bytes);
@@ -79,7 +82,7 @@ void StdioTransport::start()
         if (!alive->load())
             return;
         QMetaObject::invokeMethod(
-            self.data(),
+            QCoreApplication::instance(),
             [self]() {
                 if (self)
                     emit self->endOfInput();

@@ -92,14 +92,22 @@ signals:
 private:
     friend class ToolCall;
 
+    /** Answers a JSON-RPC request (initialize, discover, ping, tools/list, tools/call). */
     void handleRequest(const QJsonObject &message);
+    /** Handles a notification such as notifications/cancelled; never answers. */
     void handleNotification(const QJsonObject &message);
+    /** Starts the tool named in \a params for request \a id. */
     void callTool(const QJsonValue &id, const QJsonObject &params, bool revision);
+    /** Sends the result of request \a id in the shape of the request's protocol revision. */
     void sendResult(const QJsonValue &id, QJsonObject result, bool revision);
+    /** Sends a JSON-RPC error for request \a id. */
     void sendError(const QJsonValue &id, int code, const QString &message,
                    const QJsonValue &data = QJsonValue());
+    /** Emits \a message as one compact line. */
     void send(const QJsonObject &message);
+    /** Drops the running call of request \a id. */
     void forget(const QJsonValue &id);
+    /** Returns the key of request id \a id in m_calls. */
     static QString keyOf(const QJsonValue &id);
 
     /** One registered tool. */
