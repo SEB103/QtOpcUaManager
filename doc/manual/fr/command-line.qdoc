@@ -104,10 +104,14 @@
     ligne de l’entrée standard. Le mot de passe n’est jamais accepté comme option ; il
     n’apparaît donc ni dans la liste des processus ni dans l’historique du shell.
 
+    Les exemples sont pour PowerShell : le chemin du programme est placé dans la
+    variable \c $cli et lancé avec l’opérateur d’appel \c{&}.
+
     \badcode
-    opcuamanager-cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
-    opcuamanager-cli read --server plant-plc --node /Line1/stMotor
-    opcuamanager-cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
+    & $cli read --server plant-plc --node /Line1/stMotor
+    & $cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
     \endcode
 
     \section2 Codes de sortie
@@ -121,7 +125,8 @@
             \li Terminé ; pour \c diff : aucune différence.
         \row
             \li 1
-            \li Un instantané a été écrit mais il est incomplet ; pour \c diff : des
+            \li Un instantané a été écrit mais il est incomplet, ou une réponse est incomplète
+                (par exemple, \c find s’est arrêté à son budget de nœuds) ; pour \c diff : des
                 différences ont été trouvées.
         \row
             \li 2
@@ -271,10 +276,12 @@
     de commande. Il lui faut le programme et ses arguments :
 
     \badcode
-    "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp
+    command: C:\Program Files\OPC UA Manager\opcuamanager-cli.exe
+    args:    mcp
     \endcode
 
-    Ajoutez \c{--config <file>} pour un fichier de profils placé ailleurs. Les exemples
+    Pour un fichier de profils placé ailleurs, ajoutez \c --config et le chemin du
+    fichier comme deux arguments supplémentaires. Les exemples
     ci-dessous montrent trois clients ; les noms d’options peuvent changer d’une version
     de client à l’autre, consultez donc la documentation du client si une commande est
     refusée.
@@ -310,20 +317,15 @@
     \badcode
     {
       "mcp": {
-        "servers": {
-          "opcua-manager": {
-            "type": "local",
-            "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
-          }
+        "opcua-manager": {
+          "type": "local",
+          "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
         }
       }
     }
     \endcode
 
-    OpenCode transmet son environnement au serveur. Les anciennes versions d’OpenCode
-    attendent l’entrée du serveur directement sous \c mcp au lieu de \c{mcp.servers}. La
-    commande \c{opencode mcp add opcua-manager -- "<path>\opcuamanager-cli.exe" mcp}
-    écrit l’entrée pour vous.
+    OpenCode transmet son environnement au serveur.
 
     \section2 Sécurité
 
@@ -346,7 +348,7 @@
 
     \list
         \li \b{Le client signale que le serveur n’a pas démarré.} Exécutez
-            \c{opcuamanager-cli.exe mcp} dans une console : un fichier de profils
+            \c{& "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp} dans une console : un fichier de profils
             défectueux est signalé sur la sortie d’erreur, et le programme se termine
             avec le code 2.
         \li \b{Une recherche se termine sans toutes les correspondances.} Lisez le

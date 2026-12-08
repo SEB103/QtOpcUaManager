@@ -97,10 +97,14 @@
     never accepted as an option, so it does not appear in the process list or the shell
     history.
 
+    The examples are for PowerShell: the program path is kept in the variable \c $cli
+    and started with the call operator \c{&}.
+
     \badcode
-    opcuamanager-cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
-    opcuamanager-cli read --server plant-plc --node /Line1/stMotor
-    opcuamanager-cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
+    & $cli read --server plant-plc --node /Line1/stMotor
+    & $cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
     \endcode
 
     \section2 Exit codes
@@ -114,7 +118,8 @@
             \li Completed; for \c diff: no differences.
         \row
             \li 1
-            \li A snapshot was written but is incomplete; for \c diff: differences found.
+            \li A snapshot was written but is incomplete, or an answer is incomplete (for
+                example, \c find stopped at its node budget); for \c diff: differences found.
         \row
             \li 2
             \li The operation failed or the arguments were invalid. The reason is in the
@@ -258,10 +263,12 @@
     needs the program and its arguments:
 
     \badcode
-    "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp
+    command: C:\Program Files\OPC UA Manager\opcuamanager-cli.exe
+    args:    mcp
     \endcode
 
-    Add \c{--config <file>} for a profiles file in another place. The examples below show
+    For a profiles file in another place, add \c --config and the file path as two
+    more arguments. The examples below show
     three clients; option names can change between client versions, so check the client's
     own documentation when a command is rejected.
 
@@ -295,20 +302,15 @@
     \badcode
     {
       "mcp": {
-        "servers": {
-          "opcua-manager": {
-            "type": "local",
-            "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
-          }
+        "opcua-manager": {
+          "type": "local",
+          "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
         }
       }
     }
     \endcode
 
-    OpenCode passes its environment to the server. Older OpenCode versions expect the
-    server entry directly under \c mcp instead of \c{mcp.servers}. The command
-    \c{opencode mcp add opcua-manager -- "<path>\opcuamanager-cli.exe" mcp} writes the
-    entry for you.
+    OpenCode passes its environment to the server.
 
     \section2 Security
 
@@ -328,7 +330,7 @@
 
     \list
         \li \b{The client reports that the server failed to start.} Run
-            \c{opcuamanager-cli.exe mcp} in a console: a broken profiles file is reported
+            \c{& "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp} in a console: a broken profiles file is reported
             on standard error, and the program exits with code 2.
         \li \b{A search ends without all matches.} Read the \c coverage \c hint; raise
             \c findBudget or let the assistant call \c index.

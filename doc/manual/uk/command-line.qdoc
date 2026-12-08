@@ -97,10 +97,14 @@
     його через конвеєр). Пароль ніколи не приймається як параметр, тому він не
     з’являється ні в списку процесів, ні в історії оболонки.
 
+    Приклади наведено для PowerShell: шлях до програми зберігається у змінній
+    \c $cli, а запускається вона оператором виклику \c{&}.
+
     \badcode
-    opcuamanager-cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
-    opcuamanager-cli read --server plant-plc --node /Line1/stMotor
-    opcuamanager-cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli find --endpoint opc.tcp://192.0.2.10:4840 --pattern "*Speed*"
+    & $cli read --server plant-plc --node /Line1/stMotor
+    & $cli snapshot --endpoint opc.tcp://192.0.2.10:4840 --output plant.uasnapshot.json --values
     \endcode
 
     \section2 Коди завершення
@@ -114,7 +118,8 @@
             \li Виконано; для \c diff: відмінностей немає.
         \row
             \li 1
-            \li Знімок записано, але він неповний; для \c diff: знайдено відмінності.
+            \li Знімок записано, але він неповний, або відповідь неповна (наприклад, \c find
+                зупинився на ліміті вузлів); для \c diff: знайдено відмінності.
         \row
             \li 2
             \li Операція не вдалася або аргументи неправильні. Причину вказано в
@@ -260,10 +265,12 @@
     stdio-сервери. Йому потрібні програма та її аргументи:
 
     \badcode
-    "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp
+    command: C:\Program Files\OPC UA Manager\opcuamanager-cli.exe
+    args:    mcp
     \endcode
 
-    Додайте \c{--config <file>}, якщо файл профілів лежить в іншому місці. Нижче наведено
+    Якщо файл профілів лежить в іншому місці, додайте \c --config і шлях до файлу
+    як два додаткові аргументи. Нижче наведено
     приклади для трьох клієнтів; назви параметрів можуть змінюватися від версії до версії
     клієнта, тому, якщо команду не прийнято, звіртеся з документацією клієнта.
 
@@ -297,20 +304,15 @@
     \badcode
     {
       "mcp": {
-        "servers": {
-          "opcua-manager": {
-            "type": "local",
-            "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
-          }
+        "opcua-manager": {
+          "type": "local",
+          "command": ["C:/Program Files/OPC UA Manager/opcuamanager-cli.exe", "mcp"]
         }
       }
     }
     \endcode
 
-    OpenCode передає серверу своє середовище. Старіші версії OpenCode очікують запис
-    сервера безпосередньо в \c mcp, а не в \c{mcp.servers}. Команда
-    \c{opencode mcp add opcua-manager -- "<path>\opcuamanager-cli.exe" mcp} створює запис
-    за вас.
+    OpenCode передає серверу своє середовище.
 
     \section2 Безпека
 
@@ -331,7 +333,7 @@
 
     \list
         \li \b{Клієнт повідомляє, що сервер не запустився.} Запустіть
-            \c{opcuamanager-cli.exe mcp} у консолі: помилку у файлі профілів буде
+            \c{& "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" mcp} у консолі: помилку у файлі профілів буде
             виведено в стандартний потік помилок, а програма завершиться з кодом 2.
         \li \b{Пошук завершився не з усіма збігами.} Прочитайте \c hint у \c coverage;
             збільште \c findBudget або дайте асистентові викликати \c index.
