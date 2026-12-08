@@ -70,7 +70,7 @@
                 snapshot.
         \row
             \li \c find
-            \li Cercare nodi per modello di nome o di percorso (\c * e \c ?).
+            \li Cercare nodi per modello di nome o di percorso (\c * e \c{?}).
         \row
             \li \c describe
             \li Descrivere un nodo: attributi, membri e proprietà.

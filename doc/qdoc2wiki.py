@@ -2,7 +2,8 @@
 """Convert the QDoc user manual (doc/manual/<lang>/*.qdoc) into GitHub Wiki pages.
 
 The manual uses a small, closed subset of QDoc markup (pages, sections, lists,
-tables, one image, and the inline commands \\l, \\c, \\b, \\e, \\appversion).
+tables, images, \\code / \\badcode blocks, and the inline commands \\l, \\c,
+\\b, \\e, \\appversion).
 This script maps that subset to GitHub-flavored Markdown and writes one wiki
 page per manual page plus the wiki's _Sidebar.md / _Footer.md.
 
@@ -107,6 +108,11 @@ class Image:
     alt: str
 
 
+@dataclass
+class CodeBlock:
+    lines: list[str]                # verbatim, common indentation removed
+
+
 # --------------------------------------------------------------------------
 # Parsing
 # --------------------------------------------------------------------------
@@ -177,6 +183,9 @@ class Parser:
                 flush()
                 parts = s[7:].strip().split(None, 1)
                 blocks.append(Image(parts[0], parts[1] if len(parts) > 1 else ""))
+            elif s in ("\\code", "\\badcode"):
+                flush()
+                blocks.append(self.parse_code())
             elif s.startswith("\\") and not re.match(r"\\([lcbe]|appversion)\b", s):
                 # Any other block-level command is unsupported in this subset.
                 raise ValueError(f"unsupported command at line {self.pos}: {s}")
@@ -203,6 +212,23 @@ class Parser:
             else:
                 raise ValueError(f"unexpected text in list at line {self.pos + 1}: {s}")
         raise ValueError("unterminated \\list")
+
+    def parse_code(self) -> CodeBlock:
+        """Collect the verbatim lines up to \\endcode; no inline markup applies."""
+        raw: list[str] = []
+        while (line := self.peek()) is not None:
+            self.pos += 1
+            if line.strip() == "\\endcode":
+                break
+            raw.append(line.rstrip())
+        else:
+            raise ValueError("unterminated \\code block")
+        while raw and not raw[0]:
+            raw.pop(0)
+        while raw and not raw[-1]:
+            raw.pop()
+        indent = min((len(l) - len(l.lstrip()) for l in raw if l), default=0)
+        return CodeBlock([l[indent:] for l in raw])
 
     def parse_table(self) -> Table:
         raw: list[str] = []
@@ -333,6 +359,11 @@ class Renderer:
                 out.append(indent + "#" * (b.level + 1) + " " + self.inline(b.text, lang))
             elif isinstance(b, Image):
                 out.append(f"{indent}![{b.alt}](images/{b.file})")
+            elif isinstance(b, CodeBlock):
+                fence = "~~~" if any(l.lstrip().startswith("```") for l in b.lines) else "```"
+                out.append(indent + fence)
+                out.extend((indent + l) if l else "" for l in b.lines)
+                out.append(indent + fence)
             elif isinstance(b, Table):
                 out.extend(self.table(b, lang, indent))
             elif isinstance(b, ListBlock):

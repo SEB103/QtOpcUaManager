@@ -73,7 +73,7 @@
                 instantané.
         \row
             \li \c find
-            \li Rechercher des nœuds par motif de nom ou de chemin (\c * et \c ?).
+            \li Rechercher des nœuds par motif de nom ou de chemin (\c * et \c{?}).
         \row
             \li \c describe
             \li Décrire un nœud : attributs, membres et propriétés.

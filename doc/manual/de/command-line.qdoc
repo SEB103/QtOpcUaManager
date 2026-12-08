@@ -70,7 +70,7 @@
                 bereitstellt.
         \row
             \li \c find
-            \li Knoten nach Namens- oder Pfadmuster suchen (\c * und \c ?).
+            \li Knoten nach Namens- oder Pfadmuster suchen (\c * und \c{?}).
         \row
             \li \c describe
             \li Einen Knoten beschreiben: Attribute, Mitglieder und Eigenschaften.

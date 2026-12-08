@@ -68,7 +68,7 @@
             \li Write a static twin project (\c{*.uaserver}) that serves a snapshot.
         \row
             \li \c find
-            \li Find nodes by name or path pattern (\c * and \c ?).
+            \li Find nodes by name or path pattern (\c * and \c{?}).
         \row
             \li \c describe
             \li Describe one node: attributes, members and properties.
