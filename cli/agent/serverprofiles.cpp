@@ -2,9 +2,12 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QSaveFile>
 #include <QSet>
+#include <QUrl>
 
 #include "core/apppaths.h"
 #include "snapshotrunner.h"
@@ -15,8 +18,10 @@
     \brief Agent access to OPC UA servers: the MCP server, its tools and sources.
 
     Everything in this namespace is read-only towards OPC UA servers. Live
-    servers are reached only through the profiles of \c servers.json, which the
-    user maintains; agents cannot add or change profiles.
+    servers are reached only through the profiles of \c servers.json or through
+    servers a \c discover call of the same session found. Agents can append a
+    discovered server as a new profile (\c remember); they cannot change or
+    remove existing profiles.
 */
 
 namespace Agent {
@@ -140,6 +145,7 @@ bool loadProfiles(const QString &path, ProfileSet *set, QString *error)
     QFile file(path);
     if (!file.exists()) {
         *set = ProfileSet();
+        set->path = path;
         return true;
     }
     if (!file.open(QIODevice::ReadOnly)) {
@@ -158,6 +164,7 @@ bool loadProfiles(const QString &path, ProfileSet *set, QString *error)
         *error = QStringLiteral("%1: %2").arg(QDir::toNativeSeparators(path), *error);
         return false;
     }
+    set->path = path;
     return true;
 }
 
@@ -227,6 +234,114 @@ bool toConnection(const ServerProfile &profile, RunnerConnection *connection, QS
         result.password = password;
     }
     *connection = result;
+    return true;
+}
+
+/*!
+    \brief Returns \a profile in the form stored in servers.json.
+    \param profile The profile.
+
+    Defaults are left out (\c securityMode \c None, empty policy and root);
+    \c user and \c passwordEnv are written only for username authentication.
+    The password is never written.
+*/
+QJsonObject profileFileJson(const ServerProfile &profile)
+{
+    QJsonObject json{{QStringLiteral("name"), profile.name},
+                     {QStringLiteral("endpoint"), profile.endpoint},
+                     {QStringLiteral("auth"), profile.auth},
+                     {QStringLiteral("role"), profile.role}};
+    if (profile.securityMode != QLatin1String("None"))
+        json.insert(QStringLiteral("securityMode"), profile.securityMode);
+    if (!profile.securityPolicy.isEmpty())
+        json.insert(QStringLiteral("securityPolicy"), profile.securityPolicy);
+    if (profile.auth == QLatin1String("username")) {
+        json.insert(QStringLiteral("user"), profile.user);
+        json.insert(QStringLiteral("passwordEnv"), profile.passwordEnv);
+    }
+    if (!profile.root.isEmpty())
+        json.insert(QStringLiteral("root"), profile.root);
+    return json;
+}
+
+/*!
+    \brief Returns whether the endpoint URLs \a a and \a b name the same server.
+    \param a First endpoint URL.
+    \param b Second endpoint URL.
+
+    Scheme and host compare case-insensitively, ports must be equal; paths
+    and a trailing slash are ignored. Unparsable URLs compare as trimmed text.
+*/
+bool sameEndpoint(const QString &a, const QString &b)
+{
+    const QUrl left(a.trimmed());
+    const QUrl right(b.trimmed());
+    if (!left.isValid() || !right.isValid() || left.host().isEmpty() || right.host().isEmpty())
+        return a.trimmed().compare(b.trimmed(), Qt::CaseInsensitive) == 0;
+    return left.scheme().compare(right.scheme(), Qt::CaseInsensitive) == 0
+           && left.host().compare(right.host(), Qt::CaseInsensitive) == 0
+           && left.port() == right.port();
+}
+
+/*!
+    \brief Appends \a profile to the profiles file \a path.
+    \param path Location of servers.json; a missing file and folder are created.
+    \param profile The profile to store; its password is never written.
+    \param error Receives the reason of a refusal or failure.
+
+    The file is read again as a JSON object, so keys and entries this program
+    does not know survive; the new profile goes to the end of \c servers. A
+    profile with the same name (\c {name in use: <name>}) or the same endpoint
+    (\c {already allowed: <name>}) is refused, and nothing is written. The file
+    is replaced atomically.
+*/
+bool appendProfile(const QString &path, const ServerProfile &profile, QString *error)
+{
+    QJsonObject document;
+    QFile existing(path);
+    if (existing.exists()) {
+        if (!existing.open(QIODevice::ReadOnly)) {
+            *error = QStringLiteral("cannot read %1: %2")
+                         .arg(QDir::toNativeSeparators(path), existing.errorString());
+            return false;
+        }
+        QJsonParseError parseError;
+        const QJsonDocument parsed = QJsonDocument::fromJson(existing.readAll(), &parseError);
+        existing.close();
+        if (!parsed.isObject()) {
+            *error = QStringLiteral("%1 is not a JSON object: %2")
+                         .arg(QDir::toNativeSeparators(path), parseError.errorString());
+            return false;
+        }
+        document = parsed.object();
+    }
+    QJsonArray servers = document.value(QStringLiteral("servers")).toArray();
+    for (const QJsonValue &entry : std::as_const(servers)) {
+        const QJsonObject object = entry.toObject();
+        const QString name = object.value(QStringLiteral("name")).toString().trimmed();
+        if (name == profile.name) {
+            *error = QStringLiteral("name in use: %1").arg(profile.name);
+            return false;
+        }
+        if (sameEndpoint(object.value(QStringLiteral("endpoint")).toString(), profile.endpoint)) {
+            *error = QStringLiteral("already allowed: %1").arg(name);
+            return false;
+        }
+    }
+    servers.append(profileFileJson(profile));
+    document.insert(QStringLiteral("servers"), servers);
+
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        *error = QStringLiteral("cannot create the folder of %1").arg(QDir::toNativeSeparators(path));
+        return false;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)
+        || file.write(QJsonDocument(document).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
+        *error = QStringLiteral("cannot write %1: %2")
+                     .arg(QDir::toNativeSeparators(path), file.errorString());
+        return false;
+    }
     return true;
 }
 

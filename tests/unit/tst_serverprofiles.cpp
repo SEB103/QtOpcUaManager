@@ -64,6 +64,20 @@ private slots:
     void profileJsonHasNoSecrets();
     /*! A password held in memory (one-shot CLI) is used instead of the environment and never printed. */
     void toConnectionUsesInMemoryPassword();
+    /*! Appending to a missing file creates it with the one profile. */
+    void appendCreatesMissingFile();
+    /*! Appending keeps unknown keys, other entries and their order. */
+    void appendKeepsUnknownKeysAndOrder();
+    /*! A profile name that is taken is refused and the file stays unchanged. */
+    void appendRefusesDuplicateName();
+    /*! A profile with the endpoint of an existing one is refused, naming that profile. */
+    void appendRefusesSameEndpoint();
+    /*! The stored profile holds the password variable name, never a password. */
+    void appendNeverStoresPassword();
+    /*! Loading records the file the set came from. */
+    void loadSetsPath();
+    /*! Endpoints compare by scheme, host (any case) and port only. */
+    void sameEndpointIgnoresCaseAndPath();
 };
 
 void ServerProfilesTest::parsesValidFile()
@@ -247,6 +261,150 @@ void ServerProfilesTest::toConnectionUsesInMemoryPassword()
     QCOMPARE(connection.password, QStringLiteral("in-memory-secret"));
     QVERIFY(!connection.rewriteEndpointUrl);
     QVERIFY(!QJsonDocument(profileJson(profile)).toJson().contains("in-memory-secret"));
+}
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Returns a profile named \a name at \a endpoint with defaults otherwise.
+ * \param name Profile name.
+ * \param endpoint Discovery URL.
+ */
+ServerProfile profileAt(const QString &name, const QString &endpoint)
+{
+    ServerProfile profile;
+    profile.name = name;
+    profile.endpoint = endpoint;
+    return profile;
+}
+
+/*!
+ * \internal
+ * \brief Returns the bytes of the file \a path, or an empty array when it cannot be read.
+ * \param path File to read.
+ */
+QByteArray fileBytes(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+/*!
+ * \internal
+ * \brief Writes \a bytes to the file \a path.
+ * \param path File to write.
+ * \param bytes Content.
+ */
+void writeFile(const QString &path, const QByteArray &bytes)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(bytes);
+}
+
+} // namespace
+
+void ServerProfilesTest::appendCreatesMissingFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("sub/servers.json"));
+    QString error;
+    QVERIFY2(appendProfile(path, profileAt(QStringLiteral("line-3"), QStringLiteral("opc.tcp://10.10.1.5:4840")),
+                           &error),
+             qPrintable(error));
+    ProfileSet set;
+    QVERIFY2(loadProfiles(path, &set, &error), qPrintable(error));
+    QCOMPARE(set.profiles.size(), 1);
+    QCOMPARE(set.profiles.first().name, QStringLiteral("line-3"));
+    QCOMPARE(set.profiles.first().endpoint, QStringLiteral("opc.tcp://10.10.1.5:4840"));
+}
+
+void ServerProfilesTest::appendKeepsUnknownKeysAndOrder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("servers.json"));
+    writeFile(path, R"({"servers":[{"name":"a","endpoint":"opc.tcp://h:1"}],"writeDirs":["C:/x"],"note":"keep"})");
+    QString error;
+    QVERIFY2(appendProfile(path, profileAt(QStringLiteral("b"), QStringLiteral("opc.tcp://h:2")), &error),
+             qPrintable(error));
+    const QJsonObject document = QJsonDocument::fromJson(fileBytes(path)).object();
+    QCOMPARE(document.value(QStringLiteral("note")).toString(), QStringLiteral("keep"));
+    QCOMPARE(document.value(QStringLiteral("writeDirs")).toArray(), QJsonArray{QStringLiteral("C:/x")});
+    const QJsonArray servers = document.value(QStringLiteral("servers")).toArray();
+    QCOMPARE(servers.size(), 2);
+    QCOMPARE(servers.at(0).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("a"));
+    QCOMPARE(servers.at(1).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("b"));
+}
+
+void ServerProfilesTest::appendRefusesDuplicateName()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("servers.json"));
+    writeFile(path, R"({"servers":[{"name":"a","endpoint":"opc.tcp://h:1"}]})");
+    const QByteArray before = fileBytes(path);
+    QString error;
+    QVERIFY(!appendProfile(path, profileAt(QStringLiteral("a"), QStringLiteral("opc.tcp://h:9")), &error));
+    QVERIFY2(error.startsWith(QStringLiteral("name in use")), qPrintable(error));
+    QCOMPARE(fileBytes(path), before);
+}
+
+void ServerProfilesTest::appendRefusesSameEndpoint()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("servers.json"));
+    writeFile(path, R"({"servers":[{"name":"a","endpoint":"opc.tcp://h:1"}]})");
+    const QByteArray before = fileBytes(path);
+    QString error;
+    QVERIFY(!appendProfile(path, profileAt(QStringLiteral("c"), QStringLiteral("opc.tcp://H:1/")), &error));
+    QCOMPARE(error, QStringLiteral("already allowed: a"));
+    QCOMPARE(fileBytes(path), before);
+}
+
+void ServerProfilesTest::appendNeverStoresPassword()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("servers.json"));
+    ServerProfile profile = profileAt(QStringLiteral("hmi-plc"), QStringLiteral("opc.tcp://10.10.1.2:4840"));
+    profile.auth = QStringLiteral("username");
+    profile.user = QStringLiteral("hmi");
+    profile.passwordEnv = QStringLiteral("PW");
+    profile.password = QStringLiteral("secret");
+    QString error;
+    QVERIFY2(appendProfile(path, profile, &error), qPrintable(error));
+    const QByteArray text = fileBytes(path);
+    QVERIFY(text.contains("\"passwordEnv\""));
+    QVERIFY(!text.contains("secret"));
+    ProfileSet set;
+    QVERIFY2(loadProfiles(path, &set, &error), qPrintable(error));
+    QCOMPARE(set.profiles.first().user, QStringLiteral("hmi"));
+}
+
+void ServerProfilesTest::loadSetsPath()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("servers.json"));
+    ProfileSet set;
+    QString error;
+    QVERIFY(loadProfiles(path, &set, &error));
+    QCOMPARE(set.path, path);
+    writeFile(path, R"({"servers":[]})");
+    ProfileSet loaded;
+    QVERIFY(loadProfiles(path, &loaded, &error));
+    QCOMPARE(loaded.path, path);
+}
+
+void ServerProfilesTest::sameEndpointIgnoresCaseAndPath()
+{
+    QVERIFY(sameEndpoint(QStringLiteral("opc.tcp://LOCALHOST:4840/"), QStringLiteral("opc.tcp://localhost:4840")));
+    QVERIFY(!sameEndpoint(QStringLiteral("opc.tcp://localhost:4840"), QStringLiteral("opc.tcp://localhost:4841")));
+    QVERIFY(!sameEndpoint(QStringLiteral("opc.tcp://a:4840"), QStringLiteral("opc.tcp://b:4840")));
 }
 
 QTEST_GUILESS_MAIN(ServerProfilesTest)
