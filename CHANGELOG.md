@@ -19,6 +19,41 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-08
+
+### Added
+- **Command-line client** `opcuamanager-cli.exe`, installed next to the application (installer
+  and portable ZIP). Commands: `endpoints`, `snapshot`, `diff` (compares two snapshots by
+  namespace URI and identifier), `twin`, `find`, `describe`, `describe-type`, `read` and
+  `export`. Every command prints one JSON object; exit codes 0 (done), 1 (incomplete or
+  differences), 2 (error), 3 (cancelled with Ctrl+C). Passwords are read from standard input
+  only.
+- **MCP server for AI assistants**: `opcuamanager-cli mcp` lets an assistant such as Claude
+  Code, Codex or OpenCode browse, search, describe and read OPC UA servers and snapshot files,
+  read-only. It reaches only the servers listed in `servers.json`, takes passwords only from
+  environment variables, never writes values or calls methods, and exports only into the
+  exports folder or a configured `writeDirs` folder.
+- **Static twin**: *Server Studio > New Twin…* builds a server project from a snapshot that
+  serves the captured address space with its original NodeIds, data types, structure layouts
+  and values.
+- **Manual**: new page *Command Line and Agent Access* in all six languages, with registration
+  examples for Claude Code, Codex and OpenCode; the GitHub Wiki mirror now renders code
+  blocks.
+
+### Changed
+- **Server snapshot**: format version 2 records the outcome of every requested attribute and
+  browse, the browse order, children cut by the node limit, ancestors, the server's operation
+  limits, the session identity and the type catalog of the referenced data types. A strict
+  traversal is the default in the GUI and on the command line, and a snapshot is complete only
+  when every node and attribute was captured.
+- Browsing uses open62541 directly when the session allows it and falls back to Qt OPC UA;
+  refused Browse requests are split instead of failing.
+
+### Fixed
+- A crash when two OPC UA sessions were open in one process and the second was closed (for
+  example two live sources of the MCP server): the shared backend plugin was deleted twice.
+- A failed browse is no longer recorded as a node without children.
+
 ## [1.5.0] - 2026-11-26
 
 ### Added
@@ -373,6 +408,7 @@ built-in server studio.
   `packaging/product.json`; installed-vs-portable data locations are handled by
   `AppPaths`.
 
+[1.6.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.6.0
 [1.5.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.5.0
 [1.4.1]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.4.1
 [1.4.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.4.0
