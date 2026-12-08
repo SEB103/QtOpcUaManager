@@ -13,6 +13,7 @@
 #include <QMutex>
 #include <QPointer>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -2381,13 +2382,19 @@ void CloneTraversalTest::directCancelEndsPromptly()
     QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
 
     // Cancel while direct Browse requests are running, then delete the
-    // browser: the session must close without blocking for long.
+    // browser: the session must close without blocking for long. The server
+    // is slowed down so the traversal is still running at the first progress
+    // tick (500 ms); an optimized build otherwise finishes Bulk before it.
+    m_server.setDelayMs(30);
+    const auto resetDelay = qScopeGuard([this] { m_server.setDelayMs(0); });
     auto *browser = new CloneBrowser(m_client, m_server.nodeId("Bulk"), 1, options);
     browser->setDirectBrowse(directConnection());
     QSignalSpy progressSpy(browser, &CloneBrowser::progress);
     QSignalSpy finishedSpy(browser, &CloneBrowser::finished);
     browser->start();
-    QVERIFY(progressSpy.wait(10000));
+    QVERIFY2(progressSpy.wait(10000), finishedSpy.isEmpty() ? "no progress within 10 s"
+                                                            : "finished before the first progress");
+    QVERIFY(finishedSpy.isEmpty());
     timer.restart();
     browser->cancel();
     QVERIFY(!finishedSpy.isEmpty() || finishedSpy.wait(5000));
