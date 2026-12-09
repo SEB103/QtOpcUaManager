@@ -126,6 +126,7 @@ void ServerRuntimeController::start(quint16 port, const QString &projectPath,
     m_pendingOutput.clear();
     m_controlBuffer.clear();
     m_stopRequested = false;
+    m_lastExitCode = 0;
     resetDiagnostics();
 
     QStringList arguments{QStringLiteral("--port"), QString::number(port)};

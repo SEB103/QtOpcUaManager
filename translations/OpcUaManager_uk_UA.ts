@@ -132,6 +132,144 @@
     </message>
 </context>
 <context>
+    <name>AutostartServerDialog</name>
+    <message>
+        <location filename="../qml/AutostartServerDialog.qml" line="+34"/>
+        <source>Autostart server</source>
+        <translation>Сервер автозапуску</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>State</source>
+        <translation>Стан</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Uptime</source>
+        <translation>Час роботи</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Project</source>
+        <translation>Проект</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1, deployed %2</source>
+        <translation>%1, розгорнуто %2</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Sessions</source>
+        <translation>Сеанси</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Source</source>
+        <translation>Джерело</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Endpoint</source>
+        <translation>Кінцева точка</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 (local: %2)</source>
+        <translation>%1 (локально: %2)</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Restarts</source>
+        <translation>Перезапуски</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Last error</source>
+        <translation>Остання помилка</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>Dismiss</source>
+        <translation>Закрити</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Deploy current project</source>
+        <translation>Розгорнути поточний проект</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Start</source>
+        <translation>Запуск</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Stop</source>
+        <translation>Стоп</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Restart</source>
+        <translation>Перезапуск</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Open in Client</source>
+        <translation>Відкрити в клієнті</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Trusted client certificates apply after a restart.</source>
+        <translation>Довірені сертифікати клієнтів застосовуються після перезапуску.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Start at logon</source>
+        <translation>Запускати під час входу</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Logs:</source>
+        <translation>Журнали:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Open folder</source>
+        <translation>Відкрити папку</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>The logon autostart is registered for another copy of the application or for a file that no longer exists.</source>
+        <translation>Автозапуск під час входу зареєстровано для іншої копії застосунку або для файлу, якого більше не існує.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Register this copy</source>
+        <translation>Зареєструвати цю копію</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Remote clients need a firewall rule for OpcUaServerRuntime.exe.</source>
+        <translation>Віддаленим клієнтам потрібне правило брандмауера для OpcUaServerRuntime.exe.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Hide command</source>
+        <translation>Сховати команду</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Show command</source>
+        <translation>Показати команду</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>Copy</source>
+        <translation>Копіювати</translation>
+    </message>
+</context>
+<context>
     <name>BrowseProgressText</name>
     <message>
         <location filename="../src/qmlapi/browseprogresstext.cpp" line="+20"/>
@@ -2070,6 +2208,165 @@
     </message>
 </context>
 <context>
+    <name>ServerHostController</name>
+    <message>
+        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+176"/>
+        <source>Not running</source>
+        <translation>Не запущено</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Running</source>
+        <translation>Працює</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Starting…</source>
+        <translation>Запуск…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Waiting to restart</source>
+        <translation>Очікування перезапуску</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Failed</source>
+        <translation>Збій</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Stopping…</source>
+        <translation>Зупинення…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Stopped</source>
+        <translation>Зупинено</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No project deployed</source>
+        <translation>Проект не розгорнуто</translation>
+    </message>
+    <message>
+        <location line="+71"/>
+        <source>Deploy of &quot;%1&quot; failed: %2. Running the previous project.</source>
+        <translation>Не вдалося розгорнути «%1»: %2. Продовжує працювати попередній проект.</translation>
+    </message>
+    <message>
+        <location line="+312"/>
+        <location line="+59"/>
+        <location line="+35"/>
+        <location line="+48"/>
+        <source>The running server host is a different version (%1); stop it and start this one.</source>
+        <translation>Запущений хост сервера має іншу версію (%1); зупиніть його та запустіть цей.</translation>
+    </message>
+    <message>
+        <location line="-141"/>
+        <location line="+59"/>
+        <location line="+35"/>
+        <location line="+48"/>
+        <source>unknown</source>
+        <translation>невідома</translation>
+    </message>
+    <message>
+        <location line="-135"/>
+        <location line="+261"/>
+        <source>OpcUaServerHost.exe was not found next to the application.</source>
+        <translation>OpcUaServerHost.exe не знайдено поруч із застосунком.</translation>
+    </message>
+    <message>
+        <location line="-257"/>
+        <source>Cannot start %1.</source>
+        <translation>Не вдалося запустити %1.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>The server host did not answer within 5 s.</source>
+        <translation>Хост сервера не відповів протягом 5 с.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>The running server host does not report its slot directory; stop it and start this one.</source>
+        <translation>Запущений хост сервера не повідомляє каталог свого слота; зупиніть його та запустіть цей.</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>The deploy failed.</source>
+        <translation>Не вдалося виконати розгортання.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The previous project keeps running.</source>
+        <translation>Попередній проект продовжує працювати.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Cannot take the deploy lock of %1.</source>
+        <translation>Не вдалося отримати блокування розгортання для %1.</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Cannot commit the project: %1</source>
+        <translation>Не вдалося зафіксувати проект: %1</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Create or open a server project first.</source>
+        <translation>Спочатку створіть або відкрийте проект сервера.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Stop the Studio server first: it uses port %1.</source>
+        <translation>Спочатку зупиніть сервер Studio: він використовує порт %1.</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Project &quot;%1&quot; deployed to the autostart server.</source>
+        <translation>Проект «%1» розгорнуто на сервері автозапуску.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <location line="+15"/>
+        <location line="+43"/>
+        <location line="+9"/>
+        <location line="+10"/>
+        <location line="+2"/>
+        <location line="+16"/>
+        <location line="+5"/>
+        <location line="+16"/>
+        <location line="+6"/>
+        <source>Autostart server: %1</source>
+        <translation>Сервер автозапуску: %1</translation>
+    </message>
+    <message>
+        <location line="-82"/>
+        <source>The host refused to stop.</source>
+        <translation>Хост відмовився зупинятися.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The server host did not stop within 8 s.</source>
+        <translation>Хост сервера не зупинився протягом 8 с.</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>The server host is not running.</source>
+        <translation>Хост сервера не запущено.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>The host refused the request.</source>
+        <translation>Хост відхилив запит.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Cannot clear the warning.</source>
+        <translation>Не вдалося скинути попередження.</translation>
+    </message>
+</context>
+<context>
     <name>ServerSnapshotController</name>
     <message>
         <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+58"/>
@@ -2176,7 +2473,7 @@
 <context>
     <name>ServerStudio</name>
     <message>
-        <location filename="../src/qmlapi/serverstudio.cpp" line="+358"/>
+        <location filename="../src/qmlapi/serverstudio.cpp" line="+362"/>
         <source>Stopped</source>
         <translation>Зупинено</translation>
     </message>
@@ -2196,7 +2493,12 @@
         <translation>Зупинення…</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
+        <source>Port %1 is already in use</source>
+        <translation>Порт %1 уже використовується</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Crashed</source>
         <translation>Аварійно завершено</translation>
     </message>
@@ -2339,12 +2641,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+711"/>
+        <location line="+750"/>
         <source>No OPC UA client is available.</source>
         <translation>Клієнт OPC UA недоступний.</translation>
     </message>
     <message>
-        <location line="-705"/>
+        <location line="-744"/>
         <source>A clone is already in progress.</source>
         <translation>Клонування вже виконується.</translation>
     </message>
@@ -2424,7 +2726,7 @@
         <translation>Спочатку створіть або відкрийте проект сервера.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+32"/>
         <source>Project is not valid: %1</source>
         <translation>Проект недійсний: %1</translation>
     </message>
@@ -2434,7 +2736,7 @@
         <translation>Не вдалося підготувати проект сервера.</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+42"/>
         <source>The certificate is no longer available.</source>
         <translation>Сертифікат більше недоступний.</translation>
     </message>
@@ -2450,6 +2752,7 @@
     </message>
     <message>
         <location line="+29"/>
+        <location line="+18"/>
         <source>Start the server runtime before opening it in the client.</source>
         <translation>Запустіть середовище виконання сервера перед відкриттям його в клієнті.</translation>
     </message>
@@ -2457,7 +2760,7 @@
 <context>
     <name>ServerStudioScreen</name>
     <message>
-        <location filename="../qml/ServerStudioScreen.qml" line="+469"/>
+        <location filename="../qml/ServerStudioScreen.qml" line="+476"/>
         <source>(none)</source>
         <translation>(немає)</translation>
     </message>
@@ -2519,12 +2822,12 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+901"/>
+        <location line="+905"/>
         <source>New Server Project</source>
         <translation>Новий проект сервера</translation>
     </message>
     <message>
-        <location line="-879"/>
+        <location line="-883"/>
         <source>Static twin</source>
         <translation>Статичний двійник</translation>
     </message>
@@ -2808,12 +3111,12 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+43"/>
+        <location line="+47"/>
         <source>Restart</source>
         <translation>Перезапуск</translation>
     </message>
     <message>
-        <location line="-38"/>
+        <location line="-42"/>
         <source>Kill</source>
         <translation>Завершити</translation>
     </message>
@@ -2823,7 +3126,13 @@
         <translation>Відкрити в клієнті</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+5"/>
+        <location line="+175"/>
+        <source>Autostart server...</source>
+        <translation>Сервер автозапуску…</translation>
+    </message>
+    <message>
+        <location line="-146"/>
         <source>Configuration changed — restart the server to apply the changes.</source>
         <translation>Конфігурацію змінено — перезапустіть сервер, щоб застосувати зміни.</translation>
     </message>
@@ -2893,7 +3202,27 @@
         <translation>Експорт NodeSet2</translation>
     </message>
     <message>
+        <location line="+26"/>
+        <source>Port in use</source>
+        <translation>Порт зайнято</translation>
+    </message>
+    <message>
         <location line="+14"/>
+        <source>Port %1 is used by the autostart server (project %2).</source>
+        <translation>Порт %1 використовується сервером автозапуску (проєкт %2).</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Stop autostart server and start</source>
+        <translation>Зупинити сервер автозапуску та запустити</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Cancel</source>
+        <translation>Скасувати</translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Unsaved changes</source>
         <translation>Незбережені зміни</translation>
     </message>

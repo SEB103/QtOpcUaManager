@@ -28,6 +28,7 @@
 #include "qmlapi/networkscancontroller.h"
 #include "qmlapi/opcuamanager.h"
 #include "qmlapi/projectmanager.h"
+#include "qmlapi/serverhostcontroller.h"
 #include "qmlapi/servernodemodel.h"
 #include "qmlapi/serversnapshotcontroller.h"
 #include "qmlapi/serverruntimecontroller.h"
@@ -275,6 +276,7 @@ AppEngine::AppEngine(const QString& initialUrl, QObject* parent)
     , m_opcUaManager(new OpcUaManager(initialUrl, this))
     , m_projectManager(new ProjectManager(this))
     , m_serverStudio(new ServerStudio(this))
+    , m_serverHost(new ServerHostController(m_serverStudio, this))
     , m_serverSnapshot(new ServerSnapshotController(this))
     , m_networkScanController(new NetworkScanController(this))
     , m_appInfo(new AppInfo(this))
@@ -317,6 +319,8 @@ AppEngine::AppEngine(const QString& initialUrl, QObject* parent)
     qmlRegisterUncreatableType<ServerNodeModel>("Cpp.ServerStudio", 1, 0, "ServerNodeModel", QStringLiteral("ServerNodeModel is exposed by ServerStudio::nodeModel."));
     m_serverStudio->setOpcUaManager(m_opcUaManager);
     rootContext()->setContextProperty("cppServerStudio", m_serverStudio);
+    // Drives the "Autostart server" dialog of Server Studio.
+    rootContext()->setContextProperty("cppServerHost", m_serverHost);
 
     // Address-space snapshots (*.uasnapshot.json) share the client's browse
     // slot with the Server Studio clone. Registered uncreatable so QML can name

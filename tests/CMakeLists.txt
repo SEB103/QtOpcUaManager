@@ -588,6 +588,28 @@ target_link_libraries(tst_serverstudioclone
 
 add_test(NAME ServerStudioClone.Unit COMMAND tst_serverstudioclone)
 
+# Server Studio host dialog controller and port-conflict handling; starts the real
+# OpcUaServerHost and OpcUaServerRuntime with private seams (slot, pipe, PKI, Run key).
+qt_add_executable(tst_serverhostcontroller
+    unit/tst_serverhostcontroller.cpp
+)
+
+target_link_libraries(tst_serverhostcontroller
+    PRIVATE
+        OpcUaQmlApi
+        Qt6::Test
+)
+
+target_compile_definitions(tst_serverhostcontroller
+    PRIVATE
+        OPCUA_SERVER_HOST_PATH="$<TARGET_FILE:OpcUaServerHost>"
+        OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+)
+
+add_dependencies(tst_serverhostcontroller OpcUaServerHost OpcUaServerRuntime)
+
+add_test(NAME ServerHostController.Unit COMMAND tst_serverhostcontroller)
+
 qt_add_executable(tst_opcuaintegration
     integration/tst_opcuaintegration.cpp
 )

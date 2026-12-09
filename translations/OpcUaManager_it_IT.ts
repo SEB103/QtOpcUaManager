@@ -131,6 +131,144 @@
     </message>
 </context>
 <context>
+    <name>AutostartServerDialog</name>
+    <message>
+        <location filename="../qml/AutostartServerDialog.qml" line="+34"/>
+        <source>Autostart server</source>
+        <translation>Server con avvio automatico</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>State</source>
+        <translation>Stato</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Uptime</source>
+        <translation>Tempo di attività</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Project</source>
+        <translation>Progetto</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1, deployed %2</source>
+        <translation>%1, distribuito il %2</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Sessions</source>
+        <translation>Sessioni</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Source</source>
+        <translation>Origine</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Endpoint</source>
+        <translation>Endpoint</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>%1 (local: %2)</source>
+        <translation>%1 (locale: %2)</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Restarts</source>
+        <translation>Riavvii</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Last error</source>
+        <translation>Ultimo errore</translation>
+    </message>
+    <message>
+        <location line="+31"/>
+        <source>Dismiss</source>
+        <translation>Ignora</translation>
+    </message>
+    <message>
+        <location line="+18"/>
+        <source>Deploy current project</source>
+        <translation>Distribuisci il progetto corrente</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Start</source>
+        <translation>Avvia</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Stop</source>
+        <translation>Arresta</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Restart</source>
+        <translation>Riavvia</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Open in Client</source>
+        <translation>Apri nel client</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Trusted client certificates apply after a restart.</source>
+        <translation>I certificati client attendibili vengono applicati dopo un riavvio.</translation>
+    </message>
+    <message>
+        <location line="+11"/>
+        <source>Start at logon</source>
+        <translation>Avvia all’accesso</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Logs:</source>
+        <translation>Log:</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Open folder</source>
+        <translation>Apri cartella</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>The logon autostart is registered for another copy of the application or for a file that no longer exists.</source>
+        <translation>L’avvio automatico all’accesso è registrato per un’altra copia dell’applicazione o per un file che non esiste più.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Register this copy</source>
+        <translation>Registra questa copia</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Remote clients need a firewall rule for OpcUaServerRuntime.exe.</source>
+        <translation>I client remoti richiedono una regola del firewall per OpcUaServerRuntime.exe.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Hide command</source>
+        <translation>Nascondi comando</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Show command</source>
+        <translation>Mostra comando</translation>
+    </message>
+    <message>
+        <location line="+28"/>
+        <source>Copy</source>
+        <translation>Copia</translation>
+    </message>
+</context>
+<context>
     <name>BrowseProgressText</name>
     <message>
         <location filename="../src/qmlapi/browseprogresstext.cpp" line="+20"/>
@@ -2064,6 +2202,165 @@
     </message>
 </context>
 <context>
+    <name>ServerHostController</name>
+    <message>
+        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+176"/>
+        <source>Not running</source>
+        <translation>Non in esecuzione</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Running</source>
+        <translation>In esecuzione</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Starting…</source>
+        <translation>Avvio…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Waiting to restart</source>
+        <translation>In attesa del riavvio</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Failed</source>
+        <translation>Non riuscito</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Stopping…</source>
+        <translation>Arresto…</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Stopped</source>
+        <translation>Arrestato</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>No project deployed</source>
+        <translation>Nessun progetto distribuito</translation>
+    </message>
+    <message>
+        <location line="+71"/>
+        <source>Deploy of &quot;%1&quot; failed: %2. Running the previous project.</source>
+        <translation>La distribuzione di “%1” non è riuscita: %2. Il progetto precedente resta in esecuzione.</translation>
+    </message>
+    <message>
+        <location line="+312"/>
+        <location line="+59"/>
+        <location line="+35"/>
+        <location line="+48"/>
+        <source>The running server host is a different version (%1); stop it and start this one.</source>
+        <translation>L’host del server in esecuzione è di un’altra versione (%1); arrestarlo e avviare questo.</translation>
+    </message>
+    <message>
+        <location line="-141"/>
+        <location line="+59"/>
+        <location line="+35"/>
+        <location line="+48"/>
+        <source>unknown</source>
+        <translation>sconosciuta</translation>
+    </message>
+    <message>
+        <location line="-135"/>
+        <location line="+261"/>
+        <source>OpcUaServerHost.exe was not found next to the application.</source>
+        <translation>OpcUaServerHost.exe non è stato trovato accanto all’applicazione.</translation>
+    </message>
+    <message>
+        <location line="-257"/>
+        <source>Cannot start %1.</source>
+        <translation>Impossibile avviare %1.</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>The server host did not answer within 5 s.</source>
+        <translation>L’host del server non ha risposto entro 5 s.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>The running server host does not report its slot directory; stop it and start this one.</source>
+        <translation>L’host del server in esecuzione non segnala la sua directory dello slot; arrestarlo e avviare questo.</translation>
+    </message>
+    <message>
+        <location line="+27"/>
+        <source>The deploy failed.</source>
+        <translation>La distribuzione non è riuscita.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The previous project keeps running.</source>
+        <translation>Il progetto precedente resta in esecuzione.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
+        <source>Cannot take the deploy lock of %1.</source>
+        <translation>Impossibile ottenere il blocco di distribuzione di %1.</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>Cannot commit the project: %1</source>
+        <translation>Impossibile applicare il progetto: %1</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Create or open a server project first.</source>
+        <translation>Crea o apri prima un progetto server.</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Stop the Studio server first: it uses port %1.</source>
+        <translation>Arresta prima il server di Studio: usa la porta %1.</translation>
+    </message>
+    <message>
+        <location line="+17"/>
+        <source>Project &quot;%1&quot; deployed to the autostart server.</source>
+        <translation>Progetto “%1” distribuito sul server con avvio automatico.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <location line="+15"/>
+        <location line="+43"/>
+        <location line="+9"/>
+        <location line="+10"/>
+        <location line="+2"/>
+        <location line="+16"/>
+        <location line="+5"/>
+        <location line="+16"/>
+        <location line="+6"/>
+        <source>Autostart server: %1</source>
+        <translation>Server con avvio automatico: %1</translation>
+    </message>
+    <message>
+        <location line="-82"/>
+        <source>The host refused to stop.</source>
+        <translation>L’host ha rifiutato di arrestarsi.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>The server host did not stop within 8 s.</source>
+        <translation>L’host del server non si è arrestato entro 8 s.</translation>
+    </message>
+    <message>
+        <location line="+25"/>
+        <source>The server host is not running.</source>
+        <translation>L’host del server non è in esecuzione.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>The host refused the request.</source>
+        <translation>L’host ha rifiutato la richiesta.</translation>
+    </message>
+    <message>
+        <location line="+20"/>
+        <source>Cannot clear the warning.</source>
+        <translation>Impossibile cancellare l’avviso.</translation>
+    </message>
+</context>
+<context>
     <name>ServerSnapshotController</name>
     <message>
         <location filename="../src/qmlapi/serversnapshotcontroller.cpp" line="+58"/>
@@ -2170,7 +2467,7 @@
 <context>
     <name>ServerStudio</name>
     <message>
-        <location filename="../src/qmlapi/serverstudio.cpp" line="+358"/>
+        <location filename="../src/qmlapi/serverstudio.cpp" line="+362"/>
         <source>Stopped</source>
         <translation>Arrestato</translation>
     </message>
@@ -2190,7 +2487,12 @@
         <translation>Arresto…</translation>
     </message>
     <message>
-        <location line="+2"/>
+        <location line="+4"/>
+        <source>Port %1 is already in use</source>
+        <translation>La porta %1 è già in uso</translation>
+    </message>
+    <message>
+        <location line="+1"/>
         <source>Crashed</source>
         <translation>Arresto anomalo</translation>
     </message>
@@ -2333,12 +2635,12 @@
     </message>
     <message>
         <location line="+10"/>
-        <location line="+711"/>
+        <location line="+750"/>
         <source>No OPC UA client is available.</source>
         <translation>Nessun client OPC UA disponibile.</translation>
     </message>
     <message>
-        <location line="-705"/>
+        <location line="-744"/>
         <source>A clone is already in progress.</source>
         <translation>Una clonazione è già in corso.</translation>
     </message>
@@ -2418,7 +2720,7 @@
         <translation>Crea o apri prima un progetto server.</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+32"/>
         <source>Project is not valid: %1</source>
         <translation>Il progetto non è valido: %1</translation>
     </message>
@@ -2428,7 +2730,7 @@
         <translation>Impossibile preparare il progetto server.</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+42"/>
         <source>The certificate is no longer available.</source>
         <translation>Il certificato non è più disponibile.</translation>
     </message>
@@ -2444,6 +2746,7 @@
     </message>
     <message>
         <location line="+29"/>
+        <location line="+18"/>
         <source>Start the server runtime before opening it in the client.</source>
         <translation>Avvia il runtime del server prima di aprirlo nel client.</translation>
     </message>
@@ -2451,7 +2754,7 @@
 <context>
     <name>ServerStudioScreen</name>
     <message>
-        <location filename="../qml/ServerStudioScreen.qml" line="+469"/>
+        <location filename="../qml/ServerStudioScreen.qml" line="+476"/>
         <source>(none)</source>
         <translation>(nessuno)</translation>
     </message>
@@ -2513,12 +2816,12 @@
     </message>
     <message>
         <location line="+8"/>
-        <location line="+901"/>
+        <location line="+905"/>
         <source>New Server Project</source>
         <translation>Nuovo progetto server</translation>
     </message>
     <message>
-        <location line="-879"/>
+        <location line="-883"/>
         <source>Static twin</source>
         <translation>Gemello statico</translation>
     </message>
@@ -2802,12 +3105,12 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+43"/>
+        <location line="+47"/>
         <source>Restart</source>
         <translation>Riavvia</translation>
     </message>
     <message>
-        <location line="-38"/>
+        <location line="-42"/>
         <source>Kill</source>
         <translation>Termina forzatamente</translation>
     </message>
@@ -2817,7 +3120,13 @@
         <translation>Apri nel client</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="+5"/>
+        <location line="+175"/>
+        <source>Autostart server...</source>
+        <translation>Server con avvio automatico…</translation>
+    </message>
+    <message>
+        <location line="-146"/>
         <source>Configuration changed — restart the server to apply the changes.</source>
         <translation>Configurazione modificata — riavvia il server per applicare le modifiche.</translation>
     </message>
@@ -2887,7 +3196,27 @@
         <translation>Esporta NodeSet2</translation>
     </message>
     <message>
+        <location line="+26"/>
+        <source>Port in use</source>
+        <translation>Porta in uso</translation>
+    </message>
+    <message>
         <location line="+14"/>
+        <source>Port %1 is used by the autostart server (project %2).</source>
+        <translation>La porta %1 è usata dal server con avvio automatico (progetto %2).</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Stop autostart server and start</source>
+        <translation>Arresta il server automatico e avvia</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Unsaved changes</source>
         <translation>Modifiche non salvate</translation>
     </message>

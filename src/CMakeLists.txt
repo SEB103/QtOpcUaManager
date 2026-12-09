@@ -223,6 +223,8 @@ target_sources(OpcUaQmlApi
         qmlapi/opcuamanager.h
         qmlapi/projectmanager.cpp
         qmlapi/projectmanager.h
+        qmlapi/serverhostcontroller.cpp
+        qmlapi/serverhostcontroller.h
         qmlapi/servernodemodel.cpp
         qmlapi/servernodemodel.h
         qmlapi/serversnapshotcontroller.cpp

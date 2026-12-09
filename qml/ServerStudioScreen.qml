@@ -91,6 +91,13 @@ Pane {
         function onSecurityChanged() {
             studio.rejectedCerts = cppServerStudio.rejectedCertificates()
         }
+
+        // The autostart host already serves this port: offer a way out instead of a bind error.
+        function onHostPortConflict(port, hostProject) {
+            hostConflictDialog.port = port
+            hostConflictDialog.hostProject = hostProject
+            hostConflictDialog.open()
+        }
     }
 
     Component.onCompleted: studio.rejectedCerts = cppServerStudio.rejectedCertificates()
@@ -1081,6 +1088,10 @@ Pane {
                         enabled: cppServerStudio.running
                         onClicked: cppServerStudio.openInClient()
                     }
+                    Button {
+                        text: qsTr("Autostart server...")
+                        onClicked: autostartDialog.open()
+                    }
                 }
 
                 // Pending-changes banner: a running server keeps serving the
@@ -1211,6 +1222,63 @@ Pane {
 
     // Guards operations that replace the current project (new, open, import)
     // when it has unsaved changes.
+    AutostartServerDialog {
+        id: autostartDialog
+
+        darkTheme: studio.darkTheme
+    }
+
+    // Shown when Studio's own server would collide with the autostart host's port.
+    Dialog {
+        id: hostConflictDialog
+
+        /*! The port both servers want. */
+        property int port: 0
+        /*! Name of the project the autostart server runs. */
+        property string hostProject: ""
+
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(studio.width - 80, 520)
+        title: qsTr("Port in use")
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+
+        // Stop the host (blocks until it is gone), then start Studio's own server.
+        onAccepted: {
+            cppServerHost.stop()
+            if (!cppServerHost.hostRunning)
+                cppServerStudio.startServer()
+        }
+
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: qsTr("Port %1 is used by the autostart server (project %2).")
+                      .arg(hostConflictDialog.port).arg(hostConflictDialog.hostProject)
+        }
+
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Stop autostart server and start")
+                highlighted: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+            Button {
+                text: qsTr("Autostart server...")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    hostConflictDialog.close()
+                    autostartDialog.open()
+                }
+            }
+            Button {
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+        }
+    }
+
     Dialog {
         id: unsavedDialog
 

@@ -15,6 +15,7 @@ class OpcUaManager;
 class OpcUaService;
 class ProjectManager;
 class ServerSnapshotController;
+class ServerHostController;
 class ServerStudio;
 class ThemeController;
 class UiLayoutController;
@@ -98,6 +99,9 @@ private:
 
     /** Server Studio facade exposed to QML as \c cppServerStudio; owned by this engine. */
     ServerStudio* m_serverStudio = nullptr;
+
+    /** Autostart server host controller exposed to QML as \c cppServerHost; owned by this engine. */
+    ServerHostController* m_serverHost = nullptr;
 
     /** Address-space snapshot controller exposed to QML as \c cppServerSnapshot; owned by this engine. */
     ServerSnapshotController* m_serverSnapshot = nullptr;

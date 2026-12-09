@@ -25,7 +25,9 @@
 #include "models/opcuamodel.h"
 #include "opcuamanager.h"
 #include "servernodemodel.h"
+#include "serverhost/hostclient.h"
 #include "serverhost/hostpaths.h"
+#include "serverhost/hostprotocol.h"
 #include "serverproject/clonedatatype.h"
 #include "serverproject/serverprojectnodeset.h"
 #include "serverproject/serverprojectserializer.h"
@@ -365,6 +367,9 @@ QString ServerStudio::stateText() const
     case ServerRuntimeController::State::Stopping:
         return tr("Stopping…");
     case ServerRuntimeController::State::Crashed:
+        // Exit code 5 is the runtime's "cannot bind the endpoint port" failure.
+        if (m_controller.lastExitCode() == 5)
+            return tr("Port %1 is already in use").arg(m_controller.port());
         return tr("Crashed");
     }
     return tr("Unknown");
@@ -1647,6 +1652,28 @@ void ServerStudio::startServer()
         return;
     }
 
+    // The autostart host owns its port exclusively: a second runtime on it would only
+    // fail with a bind error, so ask the host first and let the UI offer a way out.
+    {
+        ServerHost::HostClient client;
+        const std::optional<QJsonObject> answer = client.call(
+            QJsonObject{{QStringLiteral("protocol"), ServerHost::kProtocolVersion},
+                        {QStringLiteral("cmd"), QLatin1String(ServerHost::Command::Status)}},
+            500, nullptr);
+        if (answer && answer->value(QStringLiteral("ok")).toBool()) {
+            const QJsonObject status = answer->value(QStringLiteral("status")).toObject();
+            const QString hostState = status.value(QStringLiteral("hostState")).toString();
+            const QJsonObject hostProject = status.value(QStringLiteral("project")).toObject();
+            const int hostPort = hostProject.value(QStringLiteral("port")).toInt();
+            if ((hostState == QLatin1String("Running") || hostState == QLatin1String("Starting")
+                 || hostState == QLatin1String("Backoff"))
+                && hostPort == m_project.server.endpoint.port) {
+                emit hostPortConflict(hostPort, hostProject.value(QStringLiteral("name")).toString());
+                return;
+            }
+        }
+    }
+
     const ServerProject::Validator::Result validation =
         ServerProject::Validator::validate(m_project);
     if (!validation.ok) {
@@ -1751,14 +1778,43 @@ void ServerStudio::openInClient()
         });
         return;
     }
+    openEndpointInClient(m_controller.endpointUrl());
+}
+
+/*!
+ * \brief Connects the OPC UA client to the local endpoint \a url and asks the UI to switch to it.
+ *
+ * Used for Studio's own runtime and for the autostart host's endpoint alike.
+ *
+ * \param url The opc.tcp endpoint URL.
+ */
+void ServerStudio::openEndpointInClient(const QString &url)
+{
+    if (url.isEmpty()) {
+        notify(Diagnostics::Warning, [this] {
+            return tr("Start the server runtime before opening it in the client.");
+        });
+        return;
+    }
     if (!m_opcUaManager) {
         notify(Diagnostics::Error, [this] {
             return tr("No OPC UA client is available.");
         });
         return;
     }
-    m_opcUaManager->connectToLocalEndpoint(m_controller.endpointUrl());
+    m_opcUaManager->connectToLocalEndpoint(url);
     emit openInClientRequested();
+}
+
+/*!
+ * \brief Raises a notification at \a level on behalf of a helper such as the host controller.
+ *
+ * \param level The severity.
+ * \param render Builds the text; kept so the status bar can re-translate it.
+ */
+void ServerStudio::postNotification(Diagnostics::Level level, std::function<QString()> render)
+{
+    notify(level, std::move(render));
 }
 
 // --- Private helpers --------------------------------------------------------

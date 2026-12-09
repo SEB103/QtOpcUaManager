@@ -107,6 +107,8 @@ public:
     QString twinSummary() const { return isTwin() ? m_twinSummary : QString(); }
     QString projectName() const { return m_project.displayName; }
     QString projectPath() const { return m_projectPath; }
+    /** Returns a copy of the in-memory project (also with unsaved edits). */
+    ServerProject::ProjectData projectData() const { return m_project; }
     bool dirty() const { return m_dirty; }
     int port() const { return m_project.server.endpoint.port; }
 
@@ -277,6 +279,12 @@ public:
     /** Connects the existing OPC UA client to the running local endpoint. */
     Q_INVOKABLE void openInClient();
 
+    /** Connects the existing OPC UA client to the local endpoint  url (Studio's own runtime or the host's). */
+    void openEndpointInClient(const QString &url);
+
+    /** Raises a notification at  level;  render is re-run on a language switch. */
+    void postNotification(Diagnostics::Level level, std::function<QString()> render);
+
     /**
      * Rebuilds the last notification's text in the active language after a UI
      * language switch, so the persistent status bar re-translates live. Emits
@@ -307,6 +315,8 @@ signals:
      */
     void statusRetranslated(int level, const QString &message);
     void openInClientRequested();
+    /** Emitted instead of starting the runtime when the autostart host already serves  port with the project  hostProject. */
+    void hostPortConflict(int port, const QString &hostProject);
 
 private:
     /**
