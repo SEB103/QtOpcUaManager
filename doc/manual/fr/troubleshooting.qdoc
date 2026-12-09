@@ -74,7 +74,11 @@
         \li \b{Port déjà utilisé.} L'état est \e{En attente de redémarrage} et
             \e{Dernière erreur} nomme le port. Un autre programme, ou le serveur de Studio,
             occupe le port du projet déployé. Arrêtez ce programme ou déployez un projet
-            avec un autre port ; l'hôte démarre dès que le port est libre. Cela vaut pour un projet qui a déjà été prêt une fois. Si le port est occupé dès le premier déploiement d'un projet, le déploiement échoue : le projet précédent fonctionne de nouveau avec un avertissement, ou l'état est \e{Échec} s'il n'y en a pas (voir les entrées suivantes). Dans Studio, le
+            avec un autre port ; l'hôte démarre dès que le port est libre. Cela vaut pour un
+            projet qui a déjà été prêt une fois. Si le port est occupé dès le premier
+            déploiement d'un projet, le déploiement échoue : le projet précédent fonctionne
+            de nouveau avec un avertissement, ou l'état est \e{Échec} s'il n'y en a pas
+            (voir les entrées suivantes). Dans Studio, le
             message \e{Le port %1 est utilisé par le serveur à démarrage automatique}
             signifie le contraire : c'est le serveur à démarrage automatique qui occupe le
             port (voir \l {Utiliser un serveur}).

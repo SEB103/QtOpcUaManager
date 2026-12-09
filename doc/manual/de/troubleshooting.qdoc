@@ -68,7 +68,11 @@
             \e{Letzter Fehler} nennt den Port. Ein anderes Programm oder der Studio-Server
             belegt den Port des bereitgestellten Projekts. Beenden Sie dieses Programm oder
             stellen Sie ein Projekt mit einem anderen Port bereit; der Host startet, sobald
-            der Port frei ist. Das gilt für ein Projekt, das schon einmal bereit war. Ist der Port bereits bei der ersten Bereitstellung eines Projekts belegt, schlägt die Bereitstellung fehl: Das vorherige Projekt läuft wieder, mit einer Warnung, oder der Zustand ist \e Fehlgeschlagen, wenn es keines gibt (siehe die nächsten Einträge). Die Meldung \e{Port %1 wird vom Autostart-Server verwendet}
+            der Port frei ist. Das gilt für ein Projekt, das schon einmal bereit war. Ist
+            der Port bereits bei der ersten Bereitstellung eines Projekts belegt, schlägt
+            die Bereitstellung fehl: Das vorherige Projekt läuft wieder, mit einer Warnung,
+            oder der Zustand ist \e Fehlgeschlagen, wenn es keines gibt (siehe die nächsten
+            Einträge). Die Meldung \e{Port %1 wird vom Autostart-Server verwendet}
             in Studio bedeutet das Gegenteil: Der Autostart-Server belegt den Port (siehe
             \l {Arbeiten mit einem Server}).
         \li \b{Eine Warnung meldet, dass die Bereitstellung fehlgeschlagen ist.} Das neue

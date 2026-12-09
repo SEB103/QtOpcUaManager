@@ -1246,13 +1246,6 @@ Pane {
                 cppServerStudio.startServer()
         }
 
-        Label {
-            width: parent.width
-            wrapMode: Text.Wrap
-            text: qsTr("Port %1 is used by the autostart server (project %2).")
-                      .arg(hostConflictDialog.port).arg(hostConflictDialog.hostProject)
-        }
-
         footer: DialogButtonBox {
             Button {
                 text: qsTr("Stop autostart server and start")
@@ -1272,6 +1265,13 @@ Pane {
                 text: qsTr("Cancel")
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
+        }
+
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: qsTr("Port %1 is used by the autostart server (project %2).")
+                      .arg(hostConflictDialog.port).arg(hostConflictDialog.hostProject)
         }
     }
 
