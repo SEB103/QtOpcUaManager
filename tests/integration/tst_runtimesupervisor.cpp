@@ -44,7 +44,7 @@ constexpr int kWaitMs = 20000;
 class PortHolder
 {
 public:
-    /*! Starts a runtime on  port and waits for READY; returns whether the port is held. */
+    /*! Starts a runtime on \a port and waits for READY; returns whether the port is held. */
     bool hold(quint16 port)
     {
         m_process.setProcessChannelMode(QProcess::MergedChannels);

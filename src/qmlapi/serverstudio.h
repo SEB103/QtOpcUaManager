@@ -281,10 +281,10 @@ public:
     /** Connects the existing OPC UA client to the running local endpoint. */
     Q_INVOKABLE void openInClient();
 
-    /** Connects the existing OPC UA client to the local endpoint  url (Studio's own runtime or the host's). */
+    /** Connects the existing OPC UA client to the local endpoint \a url (Studio's own runtime or the host's). */
     void openEndpointInClient(const QString &url);
 
-    /** Raises a notification at  level;  render is re-run on a language switch. */
+    /** Raises a notification at \a level; \a render is re-run on a language switch. */
     void postNotification(Diagnostics::Level level, std::function<QString()> render);
 
     /**
@@ -317,7 +317,7 @@ signals:
      */
     void statusRetranslated(int level, const QString &message);
     void openInClientRequested();
-    /** Emitted instead of starting the runtime when the autostart host already serves  port with the project  hostProject. */
+    /** Emitted instead of starting the runtime when the autostart host already serves \a port with the project \a hostProject. */
     void hostPortConflict(int port, const QString &hostProject);
 
 private:
