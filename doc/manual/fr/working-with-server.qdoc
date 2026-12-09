@@ -102,4 +102,153 @@
     \l {Serveur OPC UA}). Cela émule les échanges qu’une IHM attend d’un automate, ce qui vous
     permet d’exercer une IHM ou un client face à un comportement requête/réponse réaliste
     qu’un espace d’adressage statique ne peut pas fournir.
+
+    \section1 Serveur à démarrage automatique
+
+    Le serveur de Server Studio ne fonctionne que tant que Studio est ouvert. Le
+    \e{serveur à démarrage automatique} maintient à la place un projet de serveur déployé
+    en arrière-plan : un processus hôte sans fenêtre, \c OpcUaServerHost.exe, lance le même
+    \c OpcUaServerRuntime.exe que Studio et le relance en cas de défaillance. Il convient à
+    un serveur qui doit être présent sans fenêtre : un remplaçant d'automate sur un PC de
+    test, ou un jumeau statique auquel d'autres outils se connectent.
+
+    L'hôte n'est pas un service Windows. Il y a un hôte par utilisateur Windows, et il ne
+    fonctionne que tant que cet utilisateur est connecté ; Windows l'arrête à la fermeture
+    de session ou à l'arrêt. Les valeurs des variables ne sont pas conservées : le serveur
+    démarre donc chaque fois avec les valeurs initiales du projet.
+
+    \section2 Déployer un projet
+
+    \list 1
+        \li Ouvrez le projet dans Server Studio et choisissez
+            \e{Serveur à démarrage automatique…}.
+        \li Choisissez \e{Déployer le projet actuel}. Le projet ouvert dans Studio est
+            déployé, y compris les modifications non enregistrées. Si l'hôte ne fonctionne
+            pas, il est démarré.
+        \li Surveillez \e État, \e Projet, \e{Point de terminaison}, \e{Redémarrages} et
+            \e{Dernière erreur} dans la boîte de dialogue. \e{Ouvrir dans le client}
+            connecte le client intégré au point de terminaison.
+    \endlist
+
+    Le projet est d'abord préparé et validé dans un dossier intermédiaire. Un projet qui
+    échoue à la validation est refusé et le projet en cours n'est pas modifié. Un jumeau
+    reçoit en outre une copie de son fichier d'instantané, de sorte que le jumeau déployé ne
+    dépend plus du fichier d'origine. Le projet précédent est conservé comme source de
+    repli. La même opération est possible depuis un script avec
+    \c{opcuamanager-cli host deploy} (voir \l {Ligne de commande et accès des agents}).
+
+    La boîte de dialogue affiche l'état de l'hôte : \e{Arrêté}, \e{Démarrage…},
+    \e{En cours d'exécution}, \e{En attente de redémarrage}, \e{Échec}, \e{Arrêt…} ou
+    \e{Aucun projet déployé}. \e Démarrer, \e Arrêter et \e Redémarrer
+    pilotent l'hôte. \e Arrêter n'est pas mémorisé : lorsque
+    \e{Démarrer à l'ouverture de session} est activé, l'hôte et son projet redémarrent à la
+    prochaine ouverture de session. Pour garder le serveur éteint, désactivez
+    \e{Démarrer à l'ouverture de session}.
+
+    Un certificat client que vous approuvez dans Studio s'applique au serveur à démarrage
+    automatique après un redémarrage.
+
+    \section2 Si un déploiement échoue
+
+    Lorsque le nouveau projet se termine avant d'indiquer qu'il est prêt, le déploiement a
+    échoué. L'hôte restaure alors le projet précédent, le démarre et affiche un
+    avertissement dans la boîte de dialogue : \e{Le déploiement de « %1 » a échoué :
+    %2. Le projet précédent reste en cours d'exécution.}
+    \c{opcuamanager-cli host deploy} se termine alors avec le code 2. S'il n'y a pas de
+    projet précédent, l'état est \e{Échec}.
+
+    L'avertissement est enregistré sur disque ; il survit donc à un redémarrage de l'hôte
+    et du PC. Il disparaît avec \e Ignorer, avec \c{opcuamanager-cli host clear-warning} ou
+    lors du prochain déploiement réussi.
+
+    \section2 Comportement de redémarrage
+
+    Une fois qu'un projet a été prêt une fois, l'hôte relance le runtime lorsqu'il plante ou
+    se termine avec les codes 2 à 5 (par exemple, le port est occupé). Il attend 1, 2, 5,
+    10, 30 puis 60 secondes, puis 60 secondes entre les tentatives suivantes ; l'état est
+    \e{En attente de redémarrage}. Le délai repart de zéro après 10 minutes sans
+    interruption. Si le port est occupé par le serveur de Studio, le serveur à démarrage
+    automatique le reprend dès que Studio le libère. Lorsque le runtime se termine avec un
+    code de 6 à 9 (le projet ne peut être ni chargé, ni validé, ni construit), l'état est
+    \e{Échec} et l'hôte ne réessaie pas.
+
+    \section2 Server Studio et le même port
+
+    Un port ne peut être utilisé que par un seul serveur. Si vous démarrez le serveur de
+    Studio sur un port que sert le serveur à démarrage automatique, Studio affiche
+    \e{Le port %1 est utilisé par le serveur à démarrage automatique (projet %2).} avec
+    les choix \e{Arrêter le serveur automatique et démarrer} et \e Annuler. Un déploiement
+    est refusé tant que le serveur de Studio utilise le même port, jusqu'à ce que vous
+    l'arrêtiez.
+
+    \section2 Démarrer à l'ouverture de session
+
+    Activez \e{Démarrer à l'ouverture de session} dans la boîte de dialogue, ou exécutez
+    \c{opcuamanager-cli host autostart on}. Cela écrit la valeur
+    \c OpcUaManagerServerHost sous
+    \c{HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run} ; elle contient le
+    chemin du \c OpcUaServerHost.exe de cette copie, suivi de \c{--autostart}. Elle ne
+    concerne que votre compte Windows et ne nécessite pas de droits d'administrateur.
+    L'activer ou la désactiver ne démarre ni n'arrête l'hôte.
+
+    Une copie portable enregistre son propre chemin. Si l'enregistrement pointe vers une
+    autre copie ou vers un fichier qui n'existe plus, la boîte de dialogue le signale et
+    propose \e{Enregistrer cette copie}.
+
+    \section2 Journaux
+
+    Le slot de l'hôte contient ses données :
+
+    \table
+        \header
+            \li
+            \li Installé
+            \li Portable
+        \row
+            \li Dossier du slot
+            \li \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\server-host}
+            \li \c{<dossier>\data\server-host}
+    \endtable
+
+    \c current contient le projet déployé, \c previous le précédent, et \c state.json les
+    métadonnées et l'avertissement enregistré. Le dossier \c logs contient \c host.log
+    (événements de l'hôte) et \c runtime.log (sortie du runtime du serveur). Chaque fichier
+    est limité à 1 Mio et trois fichiers archivés sont conservés (\c{host.log.1} à
+    \c{host.log.3}, de même pour \c{runtime.log}). \e{Ouvrir le dossier} dans la boîte de
+    dialogue ouvre le dossier des journaux.
+
+    \section2 Pare-feu pour les clients distants
+
+    Un client sur un autre PC ne peut se connecter que si le pare-feu Windows autorise les
+    connexions entrantes pour \c OpcUaServerRuntime.exe. Si la boîte de dialogue ne trouve
+    pas de règle, elle indique \e{Les clients distants ont besoin d'une règle de pare-feu
+    pour OpcUaServerRuntime.exe.} \e{Afficher la commande} montre une commande PowerShell
+    que vous pouvez copier et exécuter dans une console d'administrateur :
+
+    \badcode
+    New-NetFirewallRule -DisplayName "OpcUaManager OPC UA Server" -Direction Inbound -Action Allow -Program "C:\Program Files\OPC UA Manager\OpcUaServerRuntime.exe" -Profile Domain,Private
+    \endcode
+
+    La boîte de dialogue renseigne le chemin du runtime de votre copie. Lorsque
+    l'installateur s'exécute avec des droits d'administrateur, son option
+    \e{Allow the OPC UA server through Windows Firewall} (désactivée par défaut) crée la
+    même règle, \c{OpcUaManager OPC UA Server}, pour les profils Domain et Private, et la
+    supprime lors de la désinstallation.
+
+    \section2 Mise à jour et désinstallation
+
+    Avant une mise à jour ou une désinstallation, l'installateur arrête l'hôte et son
+    runtime, qui verrouilleraient sinon leurs fichiers. Après une mise à jour, l'installateur
+    ne redémarre pas l'hôte ; il revient à la prochaine ouverture de session, ou lorsque
+    vous choisissez \e Démarrer dans la boîte de dialogue ou exécutez
+    \c{opcuamanager-cli host start}. La boîte de dialogue indique alors le démarrage
+    automatique activé et l'hôte arrêté.
+
+    Le programme de désinstallation supprime la valeur d'ouverture de session du compte qui
+    l'exécute, et seulement si la valeur pointe vers le dossier d'installation. Il ne peut
+    pas atteindre les autres comptes Windows. Si d'autres utilisateurs ont activé
+    \e{Démarrer à l'ouverture de session}, demandez-leur d'exécuter
+    \c{opcuamanager-cli host autostart off} avant la désinstallation ; sinon une entrée
+    obsolète reste dans leur compte. Les données du slot de chaque utilisateur sont
+    conservées, comme les autres données utilisateur.
 */

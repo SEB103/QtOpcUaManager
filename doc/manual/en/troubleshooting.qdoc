@@ -60,6 +60,36 @@
             reports a typed error.
     \endlist
 
+    \section1 The autostart server
+
+    \list
+        \li \b{Port already in use.} The state is \e{Waiting to restart} and \e{Last error}
+            names the port. Another program, or the Studio server, holds the port of the
+            deployed project. Stop that program or deploy a project with another port; the
+            host starts as soon as the port is free. In Studio, the message \e{Port %1 is
+            used by the autostart server} means the opposite: the autostart server holds
+            the port (see \l {Working with a Server}).
+        \li \b{A warning says that the deploy failed.} The new project did not become ready
+            and the previous project runs again. Read the error in the dialog, or in the
+            member \c warning of \c{opcuamanager-cli host status}, and in \c runtime.log.
+            Correct the project and deploy it again. \e Dismiss or
+            \c{opcuamanager-cli host clear-warning} removes the warning.
+        \li \b{The state is Failed.} The runtime ended with a code from 6 to 9, or a new
+            project failed and there is no previous one. Deploy a valid project.
+        \li \b{The logon autostart points to another copy.} The dialog says that the
+            registration belongs to another copy or to a file that no longer exists, and
+            \c{host status} reports \c{"matches": false}. Choose \e{Register this copy}, or
+            run \c{opcuamanager-cli host autostart on} from the copy you want to use.
+        \li \b{The server is not running after an update or a reboot.} The installer does
+            not start the host again. Choose \e Start in the dialog or run
+            \c{opcuamanager-cli host start}; turn on \e{Start at logon} to start it at
+            every logon.
+        \li \b{Other PCs cannot connect.} Windows Firewall blocks incoming connections for
+            \c OpcUaServerRuntime.exe. Create the rule with the command from the dialog.
+        \li \b{Details.} Open the log folder from the dialog and read \c host.log and
+            \c runtime.log.
+    \endlist
+
     \section1 Collecting diagnostics
 
     When reporting a problem, include the application version (see

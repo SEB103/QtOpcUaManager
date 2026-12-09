@@ -86,6 +86,10 @@
         \row
             \li \c mcp
             \li Den schreibgeschützten MCP-Server über Standardein- und -ausgabe starten.
+        \row
+            \li \c host
+            \li Den Autostart-Server-Host steuern: status, deploy, start, stop, restart,
+                clear-warning und autostart.
     \endtable
 
     \c find, \c describe, \c describe-type, \c read und \c export erhalten den Server auf
@@ -131,6 +135,120 @@
         \row
             \li 3
             \li Mit Strg+C abgebrochen; nichts wurde geschrieben.
+    \endtable
+
+    \section1 Autostart-Server-Host
+
+    \c host steuert den Autostart-Server-Host des aktuellen Windows-Benutzers (siehe
+    \l {Arbeiten mit einem Server}). Anders als die übrigen Befehle fragt er keinen
+    OPC-UA-Server ab und funktioniert im installierten und im portablen Modus gleich. Jeder
+    Befehl gibt ein JSON-Objekt aus.
+
+    \table
+        \header
+            \li Befehl
+            \li Zweck
+        \row
+            \li \c{host status}
+            \li Der Zustand des Hosts. Läuft kein Host, meldet er
+                \c{"hostState": "notRunning"} sowie das Projekt im Slot, die gespeicherte
+                Warnung und die Autostart-Registrierung, gelesen von Datenträger und
+                Registrierung.
+        \row
+            \li \c{host deploy <Datei.uaserver> [--start] [--timeout <s>]}
+            \li Ein Projekt prüfen und bereitstellen. Ein laufender Host wechselt auf das
+                Projekt, und der Befehl wartet, bis das Projekt bereit ist, fehlgeschlagen
+                ist oder auf das vorherige zurückgefallen ist; \c --timeout begrenzt das
+                Warten in Sekunden. Läuft kein Host, wird das Projekt in den Slot dieser
+                Kopie übernommen und beim nächsten Start des Hosts gestartet;
+                \c --start startet den Host zusätzlich.
+        \row
+            \li \c{host start}
+            \li Den Host abgekoppelt starten und bis zu 5 Sekunden warten, bis er antwortet.
+                Läuft er bereits, geschieht nichts, und der Befehl ist erfolgreich.
+        \row
+            \li \c{host stop}
+            \li Runtime und Host stoppen und bis zu 8 Sekunden warten. Ein nicht laufender
+                Host gilt als gestoppt. Das Stoppen wird nicht gespeichert: Ein
+                eingeschalteter Autostart startet den Host bei der nächsten Anmeldung
+                erneut.
+        \row
+            \li \c{host restart}
+            \li Die Runtime des bereitgestellten Projekts neu starten. Schlägt fehl, wenn
+                kein Host läuft.
+        \row
+            \li \c{host clear-warning}
+            \li Die gespeicherte Bereitstellungswarnung entfernen. Funktioniert auch ohne
+                laufenden Host.
+        \row
+            \li \c{host autostart on|off}
+            \li Den Autostart bei Anmeldung für die \c OpcUaServerHost.exe neben diesem
+                Programm registrieren oder entfernen. Der Host wird dabei nicht gestartet
+                oder gestoppt.
+    \endtable
+
+    \badcode
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli host deploy D:\Projects\Line3_Twin.uaserver --start
+    & $cli host status
+    & $cli host autostart on
+    \endcode
+
+    Läuft bereits der Host einer anderen Kopie (zum Beispiel der installierte, während Sie
+    die portable Kopie verwenden), legt \c deploy das Projekt im Slot dieses Hosts ab und
+    fügt eine \c note hinzu, die die ausführbare Datei des Hosts nennt.
+
+    \section2 Ergebnisse und Exit-Codes des Hosts
+
+    Jedes Ergebnis enthält \c apiVersion, \c command (\c host), \c outcome (\c Ok oder
+    \c Error) und \c action. Der Hoststatus steht im Member \c status. Eine Bereitstellung
+    ohne laufenden Host fügt \c{"deployed": "slot"} und \c slotDir hinzu. Ein
+    fehlgeschlagener Befehl gibt \c error aus.
+
+    Der Exit-Code ist 0 bei Erfolg und 2, wenn der Befehl fehlschlägt oder seine Argumente
+    ungültig sind. Auch eine Bereitstellung, die auf das vorherige Projekt zurückgefallen
+    ist, endet mit 2: Ihr Ergebnis enthält \c{"fellBack": true}, den \c error und den Status
+    des laufenden Projekts. Ein laufender Host einer anderen Programmversion wird mit einer
+    Fehlermeldung abgelehnt, die zum Beenden auffordert.
+
+    \table
+        \header
+            \li Member von \c status
+            \li Bedeutung
+        \row
+            \li \c hostState
+            \li \c NoProject, \c Starting, \c Running, \c Backoff, \c Failed, \c Stopping,
+                \c Stopped oder \c notRunning, wenn kein Host antwortet.
+        \row
+            \li \c hostPid, \c hostExe, \c hostVersion, \c startedBy
+            \li Prozess-ID, ausführbare Datei und Version des Hosts sowie die Art des Starts
+                (\c autostart oder \c manual).
+        \row
+            \li \c project
+            \li \c name, \c sourcePath, \c deployedAt, \c port und \c isTwin des
+                bereitgestellten Projekts oder \c null.
+        \row
+            \li \c endpoints
+            \li Die lokale URL der Runtime und die URL mit dem Computernamen für entfernte
+                Clients, solange \c Running gilt.
+        \row
+            \li \c sessions, \c channels, \c uptimeMs
+            \li Laufende Kennzahlen des Servers; \c uptimeMs ist in Millisekunden.
+        \row
+            \li \c restartCount, \c nextRestartAt, \c lastError
+            \li Neustartzähler, Zeitpunkt des nächsten Versuchs im Zustand \c Backoff und
+                der letzte Fehlertext.
+        \row
+            \li \c warning
+            \li \c failedProject, \c sourcePath, \c error und \c at einer
+                zurückgefallenen Bereitstellung oder \c null.
+        \row
+            \li \c slotDir, \c logDir
+            \li Der Slot-Ordner des Hosts und sein Protokollordner.
+        \row
+            \li \c autostart
+            \li \c enabled, \c path und \c matches; \c matches ist false, wenn die
+                Registrierung auf eine fehlende Datei oder auf eine andere Kopie zeigt.
     \endtable
 
     \section1 MCP-Server für KI-Assistenten

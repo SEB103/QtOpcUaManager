@@ -86,6 +86,10 @@
         \row
             \li \c mcp
             \li Avviare il server MCP in sola lettura su input e output standard.
+        \row
+            \li \c host
+            \li Controllare l'host del server con avvio automatico: status, deploy, start,
+                stop, restart, clear-warning e autostart.
     \endtable
 
     \c find, \c describe, \c describe-type, \c read ed \c export ricevono il server in
@@ -130,6 +134,119 @@
         \row
             \li 3
             \li Annullato con Ctrl+C; non è stato scritto nulla.
+    \endtable
+
+    \section1 Host del server con avvio automatico
+
+    \c host controlla l'host del server con avvio automatico dell'utente Windows corrente
+    (vedere \l {Utilizzo di un server}). A differenza degli altri comandi, non interroga
+    alcun server OPC UA e funziona allo stesso modo in modalità installata e portabile.
+    Ogni comando stampa un oggetto JSON.
+
+    \table
+        \header
+            \li Comando
+            \li Scopo
+        \row
+            \li \c{host status}
+            \li Lo stato dell'host. Se nessun host è in esecuzione, riporta
+                \c{"hostState": "notRunning"} insieme al progetto nello slot, all'avviso
+                salvato e alla registrazione dell'avvio automatico, letti da disco e dal
+                registro.
+        \row
+            \li \c{host deploy <file.uaserver> [--start] [--timeout <s>]}
+            \li Convalidare un progetto e distribuirlo. Un host in esecuzione passa al
+                progetto e il comando attende finché il progetto è pronto, non è riuscito o
+                è tornato al precedente; \c --timeout limita l'attesa in secondi. Se nessun
+                host è in esecuzione, il progetto viene registrato nello slot di questa
+                copia e parte al successivo avvio dell'host; \c --start avvia anche
+                l'host.
+        \row
+            \li \c{host start}
+            \li Avviare l'host in modo distaccato e attendere fino a 5 secondi che risponda.
+                Se è già in esecuzione, non succede nulla e il comando ha successo.
+        \row
+            \li \c{host stop}
+            \li Arrestare runtime e host e attendere fino a 8 secondi. Un host non in
+                esecuzione conta come arrestato. L'arresto non viene memorizzato: un avvio
+                automatico attivo riavvia l'host al successivo accesso.
+        \row
+            \li \c{host restart}
+            \li Riavviare il runtime del progetto distribuito. Non riesce se nessun host è
+                in esecuzione.
+        \row
+            \li \c{host clear-warning}
+            \li Rimuovere l'avviso di distribuzione salvato. Funziona anche senza host in
+                esecuzione.
+        \row
+            \li \c{host autostart on|off}
+            \li Registrare o rimuovere l'avvio automatico all'accesso per
+                \c OpcUaServerHost.exe accanto a questo programma. L'host non viene
+                avviato né arrestato.
+    \endtable
+
+    \badcode
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli host deploy D:\Projects\Line3_Twin.uaserver --start
+    & $cli host status
+    & $cli host autostart on
+    \endcode
+
+    Se è già in esecuzione l'host di un'altra copia (ad esempio quella installata, mentre
+    usate quella portabile), \c deploy colloca il progetto nello slot di quell'host e
+    aggiunge una \c note che indica l'eseguibile dell'host.
+
+    \section2 Risultati e codici di uscita dell'host
+
+    Ogni risultato contiene \c apiVersion, \c command (\c host), \c outcome (\c Ok o
+    \c Error) e \c action. Lo stato dell'host si trova nel membro \c status. Una
+    distribuzione senza host in esecuzione aggiunge \c{"deployed": "slot"} e \c slotDir.
+    Un comando non riuscito stampa \c error.
+
+    Il codice di uscita è 0 in caso di successo e 2 quando il comando non riesce o i suoi
+    argomenti non sono validi. Anche una distribuzione tornata al progetto precedente
+    termina con 2: il suo risultato contiene \c{"fellBack": true}, l'\c error e lo stato del
+    progetto in esecuzione. Un host in esecuzione di un'altra versione del programma viene
+    rifiutato con un errore che chiede di arrestarlo.
+
+    \table
+        \header
+            \li Membro di \c status
+            \li Significato
+        \row
+            \li \c hostState
+            \li \c NoProject, \c Starting, \c Running, \c Backoff, \c Failed, \c Stopping,
+                \c Stopped, oppure \c notRunning quando nessun host risponde.
+        \row
+            \li \c hostPid, \c hostExe, \c hostVersion, \c startedBy
+            \li ID di processo, eseguibile e versione dell'host e modo di avvio
+                (\c autostart o \c manual).
+        \row
+            \li \c project
+            \li \c name, \c sourcePath, \c deployedAt, \c port e \c isTwin del progetto
+                distribuito, oppure \c null.
+        \row
+            \li \c endpoints
+            \li L'URL locale del runtime e l'URL con il nome del computer per i client
+                remoti, finché lo stato è \c Running.
+        \row
+            \li \c sessions, \c channels, \c uptimeMs
+            \li Valori in tempo reale del server; \c uptimeMs è in millisecondi.
+        \row
+            \li \c restartCount, \c nextRestartAt, \c lastError
+            \li Contatore dei riavvii, ora del prossimo tentativo nello stato \c Backoff e
+                ultimo testo di errore.
+        \row
+            \li \c warning
+            \li \c failedProject, \c sourcePath, \c error e \c at di una distribuzione
+                tornata indietro, oppure \c null.
+        \row
+            \li \c slotDir, \c logDir
+            \li La cartella dello slot dell'host e la sua cartella dei log.
+        \row
+            \li \c autostart
+            \li \c enabled, \c path e \c matches; \c matches è false quando la registrazione
+                punta a un file mancante o a un'altra copia.
     \endtable
 
     \section1 Server MCP per gli assistenti IA

@@ -61,6 +61,42 @@
             typisierten Fehler.
     \endlist
 
+    \section1 Der Autostart-Server
+
+    \list
+        \li \b{Port bereits belegt.} Der Zustand ist \e{Wartet auf Neustart}, und
+            \e{Letzter Fehler} nennt den Port. Ein anderes Programm oder der Studio-Server
+            belegt den Port des bereitgestellten Projekts. Beenden Sie dieses Programm oder
+            stellen Sie ein Projekt mit einem anderen Port bereit; der Host startet, sobald
+            der Port frei ist. Die Meldung \e{Port %1 wird vom Autostart-Server verwendet}
+            in Studio bedeutet das Gegenteil: Der Autostart-Server belegt den Port (siehe
+            \l {Arbeiten mit einem Server}).
+        \li \b{Eine Warnung meldet, dass die Bereitstellung fehlgeschlagen ist.} Das neue
+            Projekt wurde nicht bereit, und das vorherige Projekt läuft wieder. Lesen Sie
+            den Fehler im Dialog oder im Member \c warning von
+            \c{opcuamanager-cli host status} sowie in \c runtime.log. Korrigieren Sie das
+            Projekt und stellen Sie es erneut bereit. \e{Schließen} oder
+            \c{opcuamanager-cli host clear-warning} entfernt die Warnung.
+        \li \b{Der Zustand ist Fehlgeschlagen.} Die Runtime endete mit einem Code von 6 bis
+            9, oder ein neues Projekt ist fehlgeschlagen, und es gibt kein vorheriges.
+            Stellen Sie ein gültiges Projekt bereit.
+        \li \b{Der Autostart bei Anmeldung zeigt auf eine andere Kopie.} Der Dialog meldet,
+            dass die Registrierung zu einer anderen Kopie oder zu einer nicht mehr
+            vorhandenen Datei gehört, und \c{host status} meldet \c{"matches": false}.
+            Wählen Sie \e{Diese Kopie registrieren} oder führen Sie
+            \c{opcuamanager-cli host autostart on} aus der Kopie aus, die Sie verwenden
+            möchten.
+        \li \b{Der Server läuft nach einer Aktualisierung oder einem Neustart nicht.} Das
+            Installationsprogramm startet den Host nicht wieder. Wählen Sie im Dialog
+            \e Start oder führen Sie \c{opcuamanager-cli host start} aus; schalten Sie
+            \e{Bei Anmeldung starten} ein, damit er bei jeder Anmeldung startet.
+        \li \b{Andere PCs können sich nicht verbinden.} Die Windows-Firewall blockiert
+            eingehende Verbindungen für \c OpcUaServerRuntime.exe. Erstellen Sie die Regel
+            mit dem Befehl aus dem Dialog.
+        \li \b{Details.} Öffnen Sie den Protokollordner über den Dialog und lesen Sie
+            \c host.log und \c runtime.log.
+    \endlist
+
     \section1 Diagnose sammeln
 
     Geben Sie beim Melden eines Problems die Anwendungsversion an (siehe

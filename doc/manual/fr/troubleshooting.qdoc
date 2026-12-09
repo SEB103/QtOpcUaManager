@@ -68,6 +68,43 @@
             chargement ; le chargeur signale une erreur typée.
     \endlist
 
+    \section1 Le serveur à démarrage automatique
+
+    \list
+        \li \b{Port déjà utilisé.} L'état est \e{En attente de redémarrage} et
+            \e{Dernière erreur} nomme le port. Un autre programme, ou le serveur de Studio,
+            occupe le port du projet déployé. Arrêtez ce programme ou déployez un projet
+            avec un autre port ; l'hôte démarre dès que le port est libre. Dans Studio, le
+            message \e{Le port %1 est utilisé par le serveur à démarrage automatique}
+            signifie le contraire : c'est le serveur à démarrage automatique qui occupe le
+            port (voir \l {Utiliser un serveur}).
+        \li \b{Un avertissement indique que le déploiement a échoué.} Le nouveau projet
+            n'est pas devenu prêt et le projet précédent fonctionne de nouveau. Lisez
+            l'erreur dans la boîte de dialogue, ou dans le membre \c warning de
+            \c{opcuamanager-cli host status}, et dans \c runtime.log. Corrigez le projet et
+            déployez-le à nouveau. \e Ignorer ou \c{opcuamanager-cli host clear-warning}
+            supprime l'avertissement.
+        \li \b{L'état est Échec.} Le runtime s'est terminé avec un code de 6 à 9, ou un
+            nouveau projet a échoué et il n'y a pas de projet précédent. Déployez un projet
+            valide.
+        \li \b{Le démarrage automatique pointe vers une autre copie.} La boîte de dialogue
+            indique que l'enregistrement appartient à une autre copie ou à un fichier qui
+            n'existe plus, et \c{host status} indique \c{"matches": false}. Choisissez
+            \e{Enregistrer cette copie}, ou exécutez
+            \c{opcuamanager-cli host autostart on} depuis la copie que vous voulez
+            utiliser.
+        \li \b{Le serveur ne fonctionne pas après une mise à jour ou un redémarrage.}
+            L'installateur ne redémarre pas l'hôte. Choisissez \e Démarrer dans la boîte de
+            dialogue ou exécutez \c{opcuamanager-cli host start} ; activez
+            \e{Démarrer à l'ouverture de session} pour le lancer à chaque ouverture de
+            session.
+        \li \b{Les autres PC ne peuvent pas se connecter.} Le pare-feu Windows bloque les
+            connexions entrantes pour \c OpcUaServerRuntime.exe. Créez la règle avec la
+            commande de la boîte de dialogue.
+        \li \b{Détails.} Ouvrez le dossier des journaux depuis la boîte de dialogue et lisez
+            \c host.log et \c runtime.log.
+    \endlist
+
     \section1 Collecter des diagnostics
 
     Lorsque vous signalez un problème, incluez la version de l’application (voir

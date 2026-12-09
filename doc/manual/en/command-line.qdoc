@@ -84,6 +84,10 @@
         \row
             \li \c mcp
             \li Run the read-only MCP server over standard input and output.
+        \row
+            \li \c host
+            \li Control the autostart server host: status, deploy, start, stop, restart,
+                clear-warning and autostart.
     \endtable
 
     \c find, \c describe, \c describe-type, \c read and \c export take the server in one
@@ -127,6 +131,114 @@
         \row
             \li 3
             \li Cancelled with Ctrl+C; nothing was written.
+    \endtable
+
+    \section1 Autostart server host
+
+    \c host controls the autostart server host of the current Windows user (see
+    \l {Working with a Server}). Unlike the other commands, it does not query an OPC UA
+    server, and it works in installed and portable mode alike. Each command prints one JSON
+    object.
+
+    \table
+        \header
+            \li Command
+            \li Purpose
+        \row
+            \li \c{host status}
+            \li The state of the host. With no host running, it reports
+                \c{"hostState": "notRunning"} plus the project in the slot, the stored
+                warning and the autostart registration, read from disk and the registry.
+        \row
+            \li \c{host deploy <file.uaserver> [--start] [--timeout <s>]}
+            \li Validate a project and deploy it. A running host switches to it and the
+                command waits until the project is ready, has failed or has fallen back;
+                \c --timeout limits the wait in seconds. With no host running, the project
+                is committed to the slot of this copy and starts with the next host start;
+                \c --start starts the host as well.
+        \row
+            \li \c{host start}
+            \li Start the host detached and wait up to 5 seconds until it answers. If it
+                already runs, nothing happens and the command succeeds.
+        \row
+            \li \c{host stop}
+            \li Stop the runtime and the host, and wait up to 8 seconds. A host that is not
+                running counts as stopped. The stop is not stored: an enabled autostart
+                starts the host again at the next logon.
+        \row
+            \li \c{host restart}
+            \li Restart the runtime of the deployed project. It fails when no host runs.
+        \row
+            \li \c{host clear-warning}
+            \li Remove the stored deploy warning. It also works without a running host.
+        \row
+            \li \c{host autostart on|off}
+            \li Register or remove the logon autostart for the \c OpcUaServerHost.exe next
+                to this program. It does not start or stop the host.
+    \endtable
+
+    \badcode
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli host deploy D:\Projects\Line3_Twin.uaserver --start
+    & $cli host status
+    & $cli host autostart on
+    \endcode
+
+    If a host of another copy (for example the installed one, while you run the portable
+    one) is already running, \c deploy stages the project into that host's slot and adds
+    a \c note that names the host executable.
+
+    \section2 Host results and exit codes
+
+    Every result carries \c apiVersion, \c command (\c host), \c outcome (\c Ok or
+    \c Error) and \c action. The host status is in the member \c status. A deploy with no
+    running host adds \c{"deployed": "slot"} and \c slotDir. A failed command prints
+    \c error.
+
+    The exit code is 0 on success and 2 when the command fails or its arguments are
+    invalid. A deploy that fell back to the previous project also exits with 2: its result
+    has \c{"fellBack": true}, the \c error and the status of the project that is running.
+    A running host of another program version is refused with an error that asks you to
+    stop it.
+
+    \table
+        \header
+            \li Member of \c status
+            \li Meaning
+        \row
+            \li \c hostState
+            \li \c NoProject, \c Starting, \c Running, \c Backoff, \c Failed, \c Stopping,
+                \c Stopped, or \c notRunning when no host answers.
+        \row
+            \li \c hostPid, \c hostExe, \c hostVersion, \c startedBy
+            \li Process id, executable and version of the host, and how it was started
+                (\c autostart or \c manual).
+        \row
+            \li \c project
+            \li \c name, \c sourcePath, \c deployedAt, \c port and \c isTwin of the
+                deployed project, or \c null.
+        \row
+            \li \c endpoints
+            \li The local URL of the runtime and the URL with the computer name for remote
+                clients, while \c Running.
+        \row
+            \li \c sessions, \c channels, \c uptimeMs
+            \li Live figures of the server; \c uptimeMs is in milliseconds.
+        \row
+            \li \c restartCount, \c nextRestartAt, \c lastError
+            \li Restart counter, time of the next attempt in state \c Backoff, and the
+                last error text.
+        \row
+            \li \c warning
+            \li \c failedProject, \c sourcePath, \c error and \c at of a deploy that fell
+                back, or \c null.
+        \row
+            \li \c slotDir, \c logDir
+            \li The slot folder of the host and its log folder.
+        \row
+            \li \c autostart
+            \li \c enabled, \c path and \c matches; \c matches is false when the
+                registration points to a missing file or to another copy.
     \endtable
 
     \section1 MCP server for AI assistants

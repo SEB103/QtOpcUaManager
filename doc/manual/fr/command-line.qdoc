@@ -90,6 +90,10 @@
             \li \c mcp
             \li Lancer le serveur MCP en lecture seule sur l’entrée et la sortie
                 standard.
+        \row
+            \li \c host
+            \li Piloter l'hôte du serveur à démarrage automatique : status, deploy, start,
+                stop, restart, clear-warning et autostart.
     \endtable
 
     \c find, \c describe, \c describe-type, \c read et \c export reçoivent le serveur de
@@ -135,6 +139,119 @@
         \row
             \li 3
             \li Annulé par Ctrl+C ; rien n’a été écrit.
+    \endtable
+
+    \section1 Hôte du serveur à démarrage automatique
+
+    \c host pilote l'hôte du serveur à démarrage automatique de l'utilisateur Windows
+    actuel (voir \l {Utiliser un serveur}). Contrairement aux autres commandes, il
+    n'interroge aucun serveur OPC UA et fonctionne de la même façon en mode installé et en
+    mode portable. Chaque commande affiche un objet JSON.
+
+    \table
+        \header
+            \li Commande
+            \li Rôle
+        \row
+            \li \c{host status}
+            \li L'état de l'hôte. Si aucun hôte ne fonctionne, il indique
+                \c{"hostState": "notRunning"} ainsi que le projet du slot, l'avertissement
+                enregistré et l'enregistrement du démarrage automatique, lus sur disque et
+                dans le registre.
+        \row
+            \li \c{host deploy <fichier.uaserver> [--start] [--timeout <s>]}
+            \li Valider un projet et le déployer. Un hôte en cours d'exécution passe au
+                projet et la commande attend que le projet soit prêt, ait échoué ou soit
+                revenu au précédent ; \c --timeout limite l'attente en secondes. Sans hôte
+                en cours d'exécution, le projet est enregistré dans le slot de cette copie
+                et démarre au prochain démarrage de l'hôte ; \c --start démarre aussi
+                l'hôte.
+        \row
+            \li \c{host start}
+            \li Démarrer l'hôte de façon détachée et attendre jusqu'à 5 secondes qu'il
+                réponde. S'il fonctionne déjà, rien ne se passe et la commande réussit.
+        \row
+            \li \c{host stop}
+            \li Arrêter le runtime et l'hôte, et attendre jusqu'à 8 secondes. Un hôte qui ne
+                fonctionne pas est considéré comme arrêté. L'arrêt n'est pas mémorisé : un
+                démarrage automatique activé relance l'hôte à la prochaine ouverture de
+                session.
+        \row
+            \li \c{host restart}
+            \li Redémarrer le runtime du projet déployé. Échoue si aucun hôte ne fonctionne.
+        \row
+            \li \c{host clear-warning}
+            \li Supprimer l'avertissement de déploiement enregistré. Fonctionne aussi sans
+                hôte en cours d'exécution.
+        \row
+            \li \c{host autostart on|off}
+            \li Enregistrer ou supprimer le démarrage automatique à l'ouverture de session
+                pour le \c OpcUaServerHost.exe situé à côté de ce programme. L'hôte n'est
+                ni démarré ni arrêté.
+    \endtable
+
+    \badcode
+    $cli = "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe"
+    & $cli host deploy D:\Projects\Line3_Twin.uaserver --start
+    & $cli host status
+    & $cli host autostart on
+    \endcode
+
+    Si l'hôte d'une autre copie (par exemple la copie installée, alors que vous utilisez la
+    copie portable) fonctionne déjà, \c deploy place le projet dans le slot de cet hôte et
+    ajoute une \c note qui nomme l'exécutable de l'hôte.
+
+    \section2 Résultats et codes de sortie de l'hôte
+
+    Chaque résultat contient \c apiVersion, \c command (\c host), \c outcome (\c Ok ou
+    \c Error) et \c action. L'état de l'hôte se trouve dans le membre \c status. Un
+    déploiement sans hôte en cours d'exécution ajoute \c{"deployed": "slot"} et \c slotDir.
+    Une commande en échec affiche \c error.
+
+    Le code de sortie est 0 en cas de réussite et 2 lorsque la commande échoue ou que ses
+    arguments sont invalides. Un déploiement revenu au projet précédent se termine aussi
+    avec 2 : son résultat contient \c{"fellBack": true}, l'\c error et l'état du projet en
+    cours d'exécution. Un hôte en cours d'exécution d'une autre version du programme est
+    refusé avec une erreur qui demande de l'arrêter.
+
+    \table
+        \header
+            \li Membre de \c status
+            \li Signification
+        \row
+            \li \c hostState
+            \li \c NoProject, \c Starting, \c Running, \c Backoff, \c Failed, \c Stopping,
+                \c Stopped, ou \c notRunning lorsqu'aucun hôte ne répond.
+        \row
+            \li \c hostPid, \c hostExe, \c hostVersion, \c startedBy
+            \li Identifiant de processus, exécutable et version de l'hôte, et mode de
+                démarrage (\c autostart ou \c manual).
+        \row
+            \li \c project
+            \li \c name, \c sourcePath, \c deployedAt, \c port et \c isTwin du projet
+                déployé, ou \c null.
+        \row
+            \li \c endpoints
+            \li L'URL locale du runtime et l'URL avec le nom de l'ordinateur pour les
+                clients distants, tant que l'état est \c Running.
+        \row
+            \li \c sessions, \c channels, \c uptimeMs
+            \li Chiffres en direct du serveur ; \c uptimeMs est en millisecondes.
+        \row
+            \li \c restartCount, \c nextRestartAt, \c lastError
+            \li Compteur de redémarrages, heure de la prochaine tentative à l'état
+                \c Backoff et dernier texte d'erreur.
+        \row
+            \li \c warning
+            \li \c failedProject, \c sourcePath, \c error et \c at d'un déploiement revenu
+                en arrière, ou \c null.
+        \row
+            \li \c slotDir, \c logDir
+            \li Le dossier du slot de l'hôte et son dossier de journaux.
+        \row
+            \li \c autostart
+            \li \c enabled, \c path et \c matches ; \c matches vaut false lorsque
+                l'enregistrement pointe vers un fichier manquant ou vers une autre copie.
     \endtable
 
     \section1 Serveur MCP pour les assistants IA

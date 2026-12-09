@@ -65,6 +65,41 @@
             segnala un errore tipizzato.
     \endlist
 
+    \section1 Il server con avvio automatico
+
+    \list
+        \li \b{Porta già in uso.} Lo stato è \e{In attesa del riavvio} e \e{Ultimo errore}
+            indica la porta. Un altro programma, oppure il server di Studio, occupa la
+            porta del progetto distribuito. Arrestate quel programma o distribuite un
+            progetto con un'altra porta; l'host parte non appena la porta è libera. In
+            Studio il messaggio \e{La porta %1 è usata dal server con avvio automatico}
+            significa il contrario: è il server con avvio automatico a occupare la porta
+            (vedere \l {Utilizzo di un server}).
+        \li \b{Un avviso segnala che la distribuzione non è riuscita.} Il nuovo progetto
+            non è diventato pronto e il progetto precedente è di nuovo in esecuzione.
+            Leggete l'errore nella finestra, oppure nel membro \c warning di
+            \c{opcuamanager-cli host status}, e in \c runtime.log. Correggete il progetto e
+            distribuitelo di nuovo. \e Ignora o \c{opcuamanager-cli host clear-warning}
+            rimuove l'avviso.
+        \li \b{Lo stato è Non riuscito.} Il runtime è terminato con un codice da 6 a 9,
+            oppure un nuovo progetto non è riuscito e non esiste un progetto precedente.
+            Distribuite un progetto valido.
+        \li \b{L'avvio automatico all'accesso punta a un'altra copia.} La finestra indica
+            che la registrazione appartiene a un'altra copia o a un file che non esiste
+            più, e \c{host status} riporta \c{"matches": false}. Scegliete
+            \e{Registra questa copia} oppure eseguite
+            \c{opcuamanager-cli host autostart on} dalla copia che volete usare.
+        \li \b{Il server non è in esecuzione dopo un aggiornamento o un riavvio.} Il
+            programma di installazione non riavvia l'host. Scegliete \e Avvia nella finestra
+            o eseguite \c{opcuamanager-cli host start}; attivate \e{Avvia all'accesso} per
+            avviarlo a ogni accesso.
+        \li \b{Gli altri PC non riescono a collegarsi.} Windows Firewall blocca le
+            connessioni in ingresso per \c OpcUaServerRuntime.exe. Create la regola con il
+            comando mostrato nella finestra.
+        \li \b{Dettagli.} Aprite la cartella dei log dalla finestra e leggete \c host.log e
+            \c runtime.log.
+    \endlist
+
     \section1 Raccogliere diagnostiche
 
     Quando segnali un problema, includi la versione dell’applicazione (vedi

@@ -99,4 +99,150 @@
     (vedi \l {Server OPC UA}). Questo emula gli handshake che un’HMI si aspetta da un PLC,
     permettendoti di mettere alla prova un’HMI o un client con un comportamento
     richiesta/risposta realistico che uno spazio degli indirizzi statico non può fornire.
+
+    \section1 Server con avvio automatico
+
+    Il server di Server Studio funziona solo finché Studio è aperto. Il
+    \e{server con avvio automatico} mantiene invece in esecuzione in background un progetto
+    server distribuito: un processo host senza finestra, \c OpcUaServerHost.exe, avvia lo
+    stesso \c OpcUaServerRuntime.exe usato da Studio e lo riavvia quando si interrompe. Si
+    usa per un server che deve essere presente senza finestra: un sostituto di PLC su un PC
+    di prova, oppure un gemello statico a cui si collegano altri strumenti.
+
+    L'host non è un servizio di Windows. Esiste un host per utente Windows e funziona solo
+    finché quell'utente è connesso; Windows lo termina alla disconnessione o
+    all'arresto. I valori delle variabili non vengono salvati: il server parte quindi ogni
+    volta con i valori iniziali del progetto.
+
+    \section2 Distribuire un progetto
+
+    \list 1
+        \li Aprite il progetto in Server Studio e scegliete
+            \e{Server con avvio automatico…}.
+        \li Scegliete \e{Distribuisci il progetto corrente}. Viene distribuito il progetto
+            aperto in Studio, comprese le modifiche non ancora salvate. Se l'host non è in
+            esecuzione, viene avviato.
+        \li Osservate nella finestra \e Stato, \e Progetto, \e Endpoint, \e Riavvii e
+            \e{Ultimo errore}. \e{Apri nel client} collega il client integrato
+            all'endpoint.
+    \endlist
+
+    Il progetto viene prima preparato e convalidato in una cartella temporanea. Un progetto
+    che non supera la convalida viene rifiutato e il progetto in esecuzione non viene
+    toccato. Un gemello riceve inoltre una copia del proprio file di snapshot, così il
+    gemello distribuito non dipende più dal file originale. Il progetto precedente viene
+    conservato come origine di ripiego. La stessa operazione è possibile da uno script con
+    \c{opcuamanager-cli host deploy} (vedere \l {Riga di comando e accesso degli agenti}).
+
+    La finestra mostra lo stato dell'host: \e{Non in esecuzione}, \e{Avvio…},
+    \e{In esecuzione}, \e{In attesa del riavvio}, \e{Non riuscito}, \e{Arresto…},
+    \e{Arrestato} o \e{Nessun progetto distribuito}. \e Avvia, \e Arresta e \e Riavvia
+    controllano l'host. \e Arresta non viene memorizzato: se \e{Avvia all'accesso} è
+    attivo, host e progetto ripartono al successivo accesso. Per tenere spento il server,
+    disattivate \e{Avvia all'accesso}.
+
+    Un certificato client considerato attendibile in Studio vale per il server con avvio
+    automatico dopo un riavvio.
+
+    \section2 Se una distribuzione non riesce
+
+    Se il nuovo progetto termina prima di segnalare di essere pronto, la distribuzione non
+    è riuscita. L'host ripristina allora il progetto precedente, lo avvia e mostra un
+    avviso nella finestra: \e{La distribuzione di "%1" non è riuscita: %2. Il
+    progetto precedente resta in esecuzione.} In questo caso
+    \c{opcuamanager-cli host deploy} termina con il codice 2. Se non esiste un progetto
+    precedente, lo stato è \e{Non riuscito}.
+
+    L'avviso viene salvato su disco e sopravvive quindi al riavvio dell'host e del PC.
+    Scompare con \e Ignora, con \c{opcuamanager-cli host clear-warning} o con la successiva
+    distribuzione riuscita.
+
+    \section2 Comportamento di riavvio
+
+    Dopo che un progetto è stato pronto una volta, l'host riavvia il runtime quando va in
+    crash o termina con i codici da 2 a 5 (ad esempio perché la porta è occupata). Attende
+    1, 2, 5, 10, 30 e 60 secondi, poi 60 secondi tra i tentativi successivi; lo stato è
+    \e{In attesa del riavvio}. L'attesa ricomincia dopo 10 minuti senza interruzioni. Se la
+    porta è occupata dal server di Studio, il server con avvio automatico la prende non
+    appena Studio la libera. Quando il runtime termina con un codice da 6 a 9 (il progetto
+    non può essere caricato, convalidato o costruito), lo stato è \e{Non riuscito} e l'host
+    non riprova.
+
+    \section2 Server Studio e la stessa porta
+
+    Una porta può essere usata da un solo server. Se avviate il server di Studio su una
+    porta servita dal server con avvio automatico, Studio mostra \e{La porta %1 è usata
+    dal server con avvio automatico (progetto %2).} con le scelte
+    \e{Arresta il server automatico e avvia} e \e Annulla. Una distribuzione mentre il
+    server di Studio usa la stessa porta viene rifiutata finché non lo arrestate.
+
+    \section2 Avvio all'accesso
+
+    Attivate \e{Avvia all'accesso} nella finestra oppure eseguite
+    \c{opcuamanager-cli host autostart on}. Viene scritto il valore
+    \c OpcUaManagerServerHost sotto
+    \c{HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run}; contiene il
+    percorso di \c OpcUaServerHost.exe di questa copia, seguito da \c{--autostart}. Riguarda
+    solo il vostro account Windows e non richiede diritti di amministratore. Attivarlo o
+    disattivarlo non avvia né arresta l'host.
+
+    Una copia portabile registra il proprio percorso. Se la registrazione punta a un'altra
+    copia o a un file che non esiste più, la finestra lo segnala e propone
+    \e{Registra questa copia}.
+
+    \section2 Log
+
+    Lo slot dell'host contiene i suoi dati:
+
+    \table
+        \header
+            \li
+            \li Installata
+            \li Portabile
+        \row
+            \li Cartella dello slot
+            \li \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\server-host}
+            \li \c{<cartella>\data\server-host}
+    \endtable
+
+    \c current contiene il progetto distribuito, \c previous quello precedente e
+    \c state.json i metadati e l'avviso salvato. La cartella \c logs contiene \c host.log
+    (eventi dell'host) e \c runtime.log (output del runtime del server). Ogni file è
+    limitato a 1 MiB e vengono conservati tre file ruotati (da \c{host.log.1} a
+    \c{host.log.3}, e lo stesso per \c{runtime.log}). \e{Apri cartella} nella finestra apre
+    la cartella dei log.
+
+    \section2 Firewall per i client remoti
+
+    Un client su un altro PC può collegarsi solo se Windows Firewall consente le connessioni
+    in ingresso per \c OpcUaServerRuntime.exe. Se la finestra non trova una regola, indica
+    \e{I client remoti richiedono una regola del firewall per OpcUaServerRuntime.exe.}
+    \e{Mostra comando} visualizza un comando PowerShell che potete copiare ed eseguire in
+    una console di amministratore:
+
+    \badcode
+    New-NetFirewallRule -DisplayName "OpcUaManager OPC UA Server" -Direction Inbound -Action Allow -Program "C:\Program Files\OPC UA Manager\OpcUaServerRuntime.exe" -Profile Domain,Private
+    \endcode
+
+    La finestra inserisce il percorso del runtime della vostra copia. Quando il programma di
+    installazione viene eseguito con diritti di amministratore, la sua opzione
+    \e{Allow the OPC UA server through Windows Firewall} (disattivata per impostazione
+    predefinita) crea la stessa regola, \c{OpcUaManager OPC UA Server}, per i profili Domain
+    e Private e la rimuove alla disinstallazione.
+
+    \section2 Aggiornamento e disinstallazione
+
+    Prima di un aggiornamento o di una disinstallazione, il programma di installazione
+    arresta l'host e il suo runtime, che altrimenti bloccherebbero i propri file. Dopo un
+    aggiornamento l'host non viene riavviato dal programma di installazione; torna al
+    successivo accesso, oppure quando scegliete \e Avvia nella finestra o eseguite
+    \c{opcuamanager-cli host start}. La finestra mostra allora l'avvio automatico attivo e
+    l'host non in esecuzione.
+
+    Il programma di disinstallazione rimuove il valore di accesso dell'account che lo
+    esegue, e solo se il valore punta alla cartella di installazione. Non può raggiungere
+    gli altri account Windows. Se altri utenti hanno attivato \e{Avvia all'accesso},
+    chiedete loro di eseguire \c{opcuamanager-cli host autostart off} prima della
+    disinstallazione; altrimenti nel loro account resta una voce obsoleta. I dati dello slot
+    di ogni utente vengono conservati, come gli altri dati utente.
 */

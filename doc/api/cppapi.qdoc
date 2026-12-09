@@ -258,6 +258,21 @@
 */
 
 /*!
+    \class ServerHostController
+    \inmodule OpcUaManager
+    \brief Facade exposed to QML as \c cppServerHost that shows and controls the
+           per-user autostart server host (\c OpcUaServerHost.exe).
+*/
+
+/*!
+    \namespace ServerHost
+    \inmodule OpcUaManager
+    \brief Qt-Core-only support for the autostart server host: slot directory and
+           deploy, control protocol, runtime supervisor and logon autostart
+           registration, shared by the host, the command-line client and the GUI.
+*/
+
+/*!
     \class ServerNodeModel
     \inmodule OpcUaManager
     \brief Design-time tree model of the server project address space.
