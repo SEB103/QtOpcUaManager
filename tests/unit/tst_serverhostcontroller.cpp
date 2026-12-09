@@ -21,6 +21,7 @@
 #include "qmlapi/serverhostcontroller.h"
 #include "qmlapi/serverstudio.h"
 #include "serverhost/hostclient.h"
+#include "serverhost/hoststate.h"
 #include "serverproject/serverprojectserializer.h"
 
 #ifndef OPCUA_SERVER_HOST_PATH
@@ -118,6 +119,9 @@ private slots:
 
     /*! The netsh listing is judged defensively: English rules, disabled rules, localized output. */
     void firewallOutputParsing();
+
+    /*! Without a running host the warning text does not claim that the previous project runs. */
+    void warningTextWithoutHost();
 
 private:
     /*! Saves a project named \a name on kPort and opens it in \a studio. */
@@ -366,6 +370,28 @@ void ServerHostControllerTest::firewallOutputParsing()
                                                           program),
              Check::RulePresent);
     QCOMPARE(ServerHostController::evaluateFirewallOutput(QString(), program), Check::Unknown);
+}
+
+void ServerHostControllerTest::warningTextWithoutHost()
+{
+    const QString slot = QDir(m_dir->path()).filePath(QStringLiteral("slot"));
+    QVERIFY(QDir().mkpath(slot));
+    ServerHost::SlotState state;
+    state.warning = ServerHost::DeployWarning{QStringLiteral("Broken"), QStringLiteral("C:/x.uaserver"),
+                                              QStringLiteral("port in use"),
+                                              QDateTime::currentDateTimeUtc()};
+    QString error;
+    QVERIFY2(ServerHost::saveSlotState(slot, state, &error), qPrintable(error));
+
+    ServerStudio studio;
+    ServerHostController controller(&studio);
+    controller.open();
+    QVERIFY(!controller.hostRunning());
+    const QString text = controller.warningText();
+    controller.close();
+    QVERIFY2(text.contains(QStringLiteral("Broken")) && text.contains(QStringLiteral("port in use")),
+             qPrintable(text));
+    QVERIFY2(!text.contains(QStringLiteral("Running the previous project")), qPrintable(text));
 }
 
 QTEST_GUILESS_MAIN(ServerHostControllerTest)
