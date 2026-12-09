@@ -39,6 +39,9 @@ QString sidecarFileName()
 /*!
  * \internal
  * \brief Returns <slot>/\a name.
+ *
+ * \param slotDir The slot directory.
+ * \param name The entry name inside the slot.
  */
 QString slotSub(const QString &slotDir, const QString &name)
 {
@@ -48,6 +51,8 @@ QString slotSub(const QString &slotDir, const QString &name)
 /*!
  * \internal
  * \brief Recursively deletes \a path if it exists; true when it is gone afterwards.
+ *
+ * \param path The file or directory to delete.
  */
 bool removeTree(const QString &path)
 {
@@ -55,6 +60,7 @@ bool removeTree(const QString &path)
         return true;
     return QDir(path).removeRecursively() && !QFileInfo::exists(path);
 }
+
 /*!
  * \internal
  * \brief Renames directory \a from to \a to, retrying briefly on failure.
@@ -62,6 +68,9 @@ bool removeTree(const QString &path)
  * On Windows a virus scanner or indexer can hold a freshly written file open for a few
  * milliseconds, which makes the directory rename fail transiently. The retries (up to
  * about one second) ride that out; a persistent failure (a file really in use) still returns false.
+ *
+ * \param from The existing directory.
+ * \param to The new directory path.
  */
 bool renameDir(const QString &from, const QString &to)
 {
@@ -76,6 +85,10 @@ bool renameDir(const QString &from, const QString &to)
 /*!
  * \internal
  * \brief Renames the slot subdirectory \a from to \a to (both relative to \a slotDir).
+ *
+ * \param slotDir The slot directory.
+ * \param from The existing subdirectory name.
+ * \param to The new subdirectory name.
  */
 bool renameSub(const QString &slotDir, const QString &from, const QString &to)
 {
@@ -87,6 +100,10 @@ bool renameSub(const QString &slotDir, const QString &from, const QString &to)
  * \brief Writes the deployment sidecar (name, source, port, twin flag, stage time) into \a dir.
  *
  * provenReady is deliberately not stored; it only lives in state.json.
+ *
+ * \param dir The slot subdirectory to write into.
+ * \param p The deployment metadata.
+ * \param error Receives a description on failure.
  */
 bool writeSidecar(const QString &dir, const DeployedProject &p, QString *error)
 {
@@ -113,6 +130,9 @@ bool writeSidecar(const QString &dir, const DeployedProject &p, QString *error)
 /*!
  * \internal
  * \brief Reads the deployment sidecar of \a dir; false if it is missing or unreadable.
+ *
+ * \param dir The slot subdirectory to read from.
+ * \param p Receives the deployment metadata.
  */
 bool readSidecar(const QString &dir, DeployedProject *p)
 {
@@ -138,6 +158,10 @@ bool readSidecar(const QString &dir, DeployedProject *p)
  *
  * On success fills \a project with name, port and twin flag; the source path and
  * timestamp are left to the caller. On failure fills \a error.
+ *
+ * \param dir The directory that contains project.uaserver.
+ * \param project Receives name, port and twin flag.
+ * \param error Receives the load, validation or snapshot error.
  */
 bool verifyProjectDir(const QString &dir, DeployedProject *project, QString *error)
 {
@@ -171,6 +195,9 @@ bool verifyProjectDir(const QString &dir, DeployedProject *project, QString *err
  *
  * \a dir is cleaned first, so a trailing slash or "." and ".." segments cannot
  * escape the staging directory.
+ *
+ * \param slotDir The slot directory.
+ * \param dir The directory to check.
  */
 bool isStagingChild(const QString &slotDir, const QString &dir)
 {
@@ -190,6 +217,9 @@ bool isStagingChild(const QString &slotDir, const QString &dir)
  * project file itself provides name, port and twin flag, with the file time as stage time.
  * provenReady is carried over from \a known when an entry with the same name, source
  * and stage time exists there; otherwise it is false.
+ *
+ * \param dir The slot subdirectory (current/ or previous/).
+ * \param known The previously recorded slot state.
  */
 std::optional<DeployedProject> describeDir(const QString &dir, const SlotState &known)
 {
@@ -214,6 +244,9 @@ std::optional<DeployedProject> describeDir(const QString &dir, const SlotState &
 /*!
  * \internal
  * \brief Compares two optional deployments field by field.
+ *
+ * \param a The first deployment.
+ * \param b The second deployment.
  */
 bool sameEntry(const std::optional<DeployedProject> &a, const std::optional<DeployedProject> &b)
 {
@@ -360,6 +393,38 @@ std::unique_ptr<QLockFile> lockDeploy(const QString &slotDir, int timeoutMs)
 }
 
 /*!
+ * \brief Returns the path of the slot's host.lock.
+ *
+ * \param slotDir The slot directory.
+ */
+QString hostLockPath(const QString &slotDir)
+{
+    return slotSub(slotDir, QStringLiteral("host.lock"));
+}
+
+/*!
+ * \brief Returns true while a live host process holds the host.lock of \a slotDir.
+ *
+ * Probes the lock with a zero timeout and releases it at once when it could be taken. A lock
+ * left by a dead process is broken by QLockFile and counts as free. Callers that commit into
+ * the slot hold the deploy lock while asking, and the host repairs the slot only under the
+ * same deploy lock, so a host that starts right after the answer waits for their commit.
+ *
+ * \param slotDir The slot directory.
+ */
+bool hostOwnsSlot(const QString &slotDir)
+{
+    // A running host keeps the file; without it nobody owns the slot.
+    if (!QFileInfo::exists(hostLockPath(slotDir)))
+        return false;
+    QLockFile probe(hostLockPath(slotDir));
+    if (!probe.tryLock(0))
+        return true; // held by a live process (or unusable): do not commit behind its back
+    probe.unlock();
+    return false;
+}
+
+/*!
  * \brief Swaps \a staged into current/, moving the old current/ to previous/.
  *
  * The old previous/ is first renamed to previous.old and only deleted once the swap and
@@ -421,6 +486,47 @@ bool commitStaged(const QString &slotDir, const StageResult &staged, QString *er
         return fail(QStringLiteral("deployment swapped but state.json not saved: %1").arg(saveError));
     removeTree(previousOld); // best effort; recoverSlot() clears leftovers
     return true;
+}
+
+/*!
+ * \brief Commits \a staged and treats a swap whose state save failed as committed.
+ *
+ * commitStaged() can return false after the directories were already swapped (state.json
+ * not saved). In that case recoverSlot() re-derives the state from the directories, and the
+ * deployment counts as committed when current/ now carries the staged project's name, source
+ * and stage time. Otherwise \a error keeps the commit failure.
+ *
+ * \param slotDir The slot directory.
+ * \param staged A result of stageProject() or loadStaged().
+ * \param error Receives the commit failure when false is returned; may be null.
+ */
+bool commitStagedOrRecover(const QString &slotDir, const StageResult &staged, QString *error)
+{
+    QString commitError;
+    if (commitStaged(slotDir, staged, &commitError))
+        return true;
+    recoverSlot(slotDir);
+    const SlotState state = loadSlotState(slotDir);
+    const bool committed = staged.ok && state.current && state.current->name == staged.project.name
+                           && state.current->sourcePath == staged.project.sourcePath
+                           && state.current->deployedAt == staged.project.deployedAt;
+    if (!committed && error)
+        *error = commitError;
+    return committed;
+}
+
+/*!
+ * \brief Deletes the staging directory of \a staged, for a deploy the host did not take over.
+ *
+ * Nothing is deleted unless the directory is a direct child of <slot>/staging/.
+ *
+ * \param slotDir The slot directory the project was staged into.
+ * \param staged The stage result.
+ */
+void discardStaged(const QString &slotDir, const StageResult &staged)
+{
+    if (!staged.stagingDir.isEmpty() && isStagingChild(slotDir, staged.stagingDir))
+        removeTree(QDir::cleanPath(QFileInfo(staged.stagingDir).absoluteFilePath()));
 }
 
 /*!

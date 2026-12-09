@@ -174,6 +174,8 @@ target_sources(ServerHostCore
         serverhost/backoffschedule.h
         serverhost/hostclient.cpp
         serverhost/hostclient.h
+        serverhost/hostlaunch.cpp
+        serverhost/hostlaunch.h
         serverhost/hostpaths.cpp
         serverhost/hostpaths.h
         serverhost/hostprotocol.h

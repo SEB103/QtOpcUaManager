@@ -120,8 +120,8 @@ private:
     void setBusy(bool busy);
     void notifyError(const QString &text);
     bool startHost(QString *error);
-    bool deployViaHost(const QJsonObject &hostStatus, QString *error);
-    bool deployOffline(QString *error);
+    bool deployViaHost(const QJsonObject &hostStatus, QString *error, bool *inProgress = nullptr);
+    bool deployOffline(QString *error, bool *inProgress = nullptr);
     QString hostSlotDir() const;
 
     ServerStudio *m_studio = nullptr;

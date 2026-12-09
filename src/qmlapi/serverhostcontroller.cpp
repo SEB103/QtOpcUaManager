@@ -22,6 +22,7 @@
 
 #include "core/diagnosticslevel.h"
 #include "serverhost/autostart.h"
+#include "serverhost/hostlaunch.h"
 #include "serverhost/hostpaths.h"
 #include "serverhost/hostprotocol.h"
 #include "serverhost/hostslot.h"
@@ -30,14 +31,10 @@
 
 /*!
  * \internal
- * \brief Result of asking the control pipe for the host status.
+ * \brief Result of asking the control pipe for the host status (see ServerHost::HostProbe).
  */
-struct ServerHostController::Probe
+struct ServerHostController::Probe : ServerHost::HostProbe
 {
-    bool up = false;       //!< A host answered the status request.
-    bool mismatch = false; //!< A host answered, but speaks another protocol version.
-    QString hostVersion;   //!< Version reported with a protocol mismatch.
-    QJsonObject status;    //!< The host's status object (valid when \c up).
 };
 
 namespace {
@@ -62,8 +59,7 @@ QJsonObject makeRequest(const char *cmd)
  */
 bool isMismatch(const QJsonObject &answer)
 {
-    return !answer.value(QStringLiteral("ok")).toBool()
-           && answer.value(QStringLiteral("error")).toString() == QLatin1String("protocol mismatch");
+    return isProtocolMismatch(answer);
 }
 
 /*!
@@ -259,6 +255,9 @@ QString ServerHostController::lastError() const
 
 /*!
  * \brief Returns the text of the recorded deploy warning, or an empty string.
+ *
+ * Mentions that the previous project runs only while the host reports Running or Starting;
+ * otherwise (no host, Backoff, Failed, ...) the text only names the failed deploy.
  */
 QString ServerHostController::warningText() const
 {
@@ -266,9 +265,12 @@ QString ServerHostController::warningText() const
     if (!warning.isObject())
         return {};
     const QJsonObject object = warning.toObject();
-    return tr("Deploy of \"%1\" failed: %2. Running the previous project.")
-        .arg(object.value(QStringLiteral("failedProject")).toString(),
-             object.value(QStringLiteral("error")).toString());
+    const QString failedProject = object.value(QStringLiteral("failedProject")).toString();
+    const QString error = object.value(QStringLiteral("error")).toString();
+    const QString state = m_status.value(QStringLiteral("hostState")).toString();
+    if (m_up && (state == QLatin1String("Running") || state == QLatin1String("Starting")))
+        return tr("Deploy of \"%1\" failed: %2. Running the previous project.").arg(failedProject, error);
+    return tr("Deploy of \"%1\" failed: %2.").arg(failedProject, error);
 }
 
 bool ServerHostController::autostartEnabled() const
@@ -365,25 +367,12 @@ ServerHostController::FirewallCheck ServerHostController::evaluateFirewallOutput
 
 /*!
  * \internal
- * \brief Asks the control pipe for the host status.
+ * \brief Asks the control pipe for the host status; a connected host without an answer is busy, not down.
  * \param timeoutMs Maximum time to wait for the answer.
  */
 ServerHostController::Probe ServerHostController::probe(int timeoutMs) const
 {
-    Probe result;
-    ServerHost::HostClient client;
-    QString error;
-    const std::optional<QJsonObject> answer = client.call(makeRequest(Command::Status), timeoutMs, &error);
-    if (!answer)
-        return result;
-    if (isMismatch(*answer)) {
-        result.mismatch = true;
-        result.hostVersion = answer->value(QStringLiteral("hostVersion")).toString();
-        return result;
-    }
-    result.up = answer->value(QStringLiteral("ok")).toBool();
-    result.status = answer->value(QStringLiteral("status")).toObject();
-    return result;
+    return Probe{ServerHost::probeHost(timeoutMs)};
 }
 
 /*!
@@ -424,10 +413,15 @@ void ServerHostController::applyStatus(const QJsonObject &status, bool up)
 /*!
  * \internal
  * \brief Queries the host once and applies the result; re-subscribes when a host is up.
+ *
+ * A busy host (connected, no answer in time) is alive: the last known status is kept instead
+ * of showing the host as not running.
  */
 void ServerHostController::refresh()
 {
     const Probe now = probe(500);
+    if (now.busy)
+        return;
     applyStatus(now.status, now.up);
     if (now.up && m_poll->isActive())
         ensureSubscription();
@@ -571,7 +565,8 @@ QString ServerHostController::hostSlotDir() const
  * \internal
  * \brief Starts the host detached and waits up to 5 s until its pipe answers.
  *
- * The child inherits this process's environment. An already running host is a success.
+ * The child inherits this process's environment but none of its handles. An already running
+ * host is a success; a busy one is reported as such.
  *
  * \param error Receives the failure text.
  * \return True if a host is running afterwards.
@@ -586,13 +581,18 @@ bool ServerHostController::startHost(QString *error)
     }
     if (running.up)
         return true;
+    if (running.busy) {
+        *error = tr("The server host is busy; try again.");
+        return false;
+    }
     const QString exe = hostExecutablePath();
     if (exe.isEmpty()) {
         *error = tr("OpcUaServerHost.exe was not found next to the application.");
         return false;
     }
-    if (!QProcess::startDetached(exe, {})) {
-        *error = tr("Cannot start %1.").arg(QDir::toNativeSeparators(exe));
+    QString startError;
+    if (!ServerHost::startDetachedHost(exe, {}, nullptr, &startError)) {
+        *error = tr("Cannot start %1.").arg(QDir::toNativeSeparators(exe)) + QLatin1Char(' ') + startError;
         return false;
     }
     QElapsedTimer timer;
@@ -611,13 +611,18 @@ bool ServerHostController::startHost(QString *error)
  * \brief Deploys the open project through the running host \a hostStatus.
  *
  * Stages into the host's own slot directory (it may belong to another copy) and waits for the
- * deploy answer. A fall back to the previous project is reported as a failure.
+ * deploy answer. A fall back to the previous project is reported as a failure. When the
+ * answer does not arrive within 60 s the deploy is still running in the host: \a inProgress
+ * is set and the outcome is left to the dialog (the subscription shows it). When the host did
+ * not take the staging directory over (no connection, a protocol mismatch, or a refusal without
+ * a fellBack member) the staging directory is deleted again.
  *
  * \param hostStatus Status of the running host.
  * \param error Receives the failure text.
+ * \param inProgress Set to true when the answer timed out; may be null.
  * \return True when the host now serves the project.
  */
-bool ServerHostController::deployViaHost(const QJsonObject &hostStatus, QString *error)
+bool ServerHostController::deployViaHost(const QJsonObject &hostStatus, QString *error, bool *inProgress)
 {
     const QString hostSlot = hostStatus.value(QStringLiteral("slotDir")).toString();
     if (hostSlot.isEmpty()) {
@@ -633,11 +638,18 @@ bool ServerHostController::deployViaHost(const QJsonObject &hostStatus, QString 
     request.insert(QStringLiteral("staging"), staged.stagingDir);
     ServerHost::HostClient client;
     QString callError;
-    const std::optional<QJsonObject> answer = client.call(request, 60000, &callError);
+    ServerHost::CallFailure failure = ServerHost::CallFailure::None;
+    const std::optional<QJsonObject> answer = client.call(request, 60000, &callError, &failure);
     if (!answer) {
+        if (failure == ServerHost::CallFailure::Timeout && inProgress)
+            *inProgress = true;
+        else if (failure == ServerHost::CallFailure::NotConnected)
+            discardStaged(hostSlot, staged);
         *error = callError;
         return false;
     }
+    if (!answer->value(QStringLiteral("ok")).toBool() && !answer->contains(QStringLiteral("fellBack")))
+        discardStaged(hostSlot, staged); // refused before the host took the staging directory
     if (isMismatch(*answer)) {
         *error = tr("The running server host is a different version (%1); stop it and start this one.")
                      .arg(answer->value(QStringLiteral("hostVersion")).toString(tr("unknown")));
@@ -658,13 +670,18 @@ bool ServerHostController::deployViaHost(const QJsonObject &hostStatus, QString 
  * \internal
  * \brief Deploys the open project into this copy's slot while no host runs, then starts the host.
  *
- * Takes the deploy lock, re-checks once that no host came up meanwhile (then the deploy goes
- * through the pipe instead), stages and commits; a failed commit is repaired with recoverSlot().
+ * Takes the deploy lock and re-checks that no host came up meanwhile. A host that answers gets
+ * the deploy through the pipe. A host that is busy, or that holds the slot's host.lock without
+ * answering yet, owns the slot: the deploy goes through the pipe if it answers within a few
+ * seconds and fails as busy otherwise; the slot is never committed behind a running host.
+ * Without a host the project is staged and committed (a failed commit is repaired with
+ * recoverSlot() and still counts when current/ holds the staged project).
  *
  * \param error Receives the failure text.
+ * \param inProgress Passed on to deployViaHost() when the deploy goes through the pipe.
  * \return True when the project is committed and the host runs.
  */
-bool ServerHostController::deployOffline(QString *error)
+bool ServerHostController::deployOffline(QString *error, bool *inProgress)
 {
     const QString slot = slotDir();
     std::unique_ptr<QLockFile> lock = lockDeploy(slot, 5000);
@@ -672,7 +689,16 @@ bool ServerHostController::deployOffline(QString *error)
         *error = tr("Cannot take the deploy lock of %1.").arg(QDir::toNativeSeparators(slot));
         return false;
     }
-    const Probe now = probe(1000);
+    Probe now = probe(1000);
+    if (!now.mismatch && !now.up && (now.busy || hostOwnsSlot(slot))) {
+        // Let the owning host finish whatever blocks it before asking again.
+        lock.reset();
+        now = probe(3000);
+        if (!now.up && !now.mismatch) {
+            *error = tr("The server host is busy; try again.");
+            return false;
+        }
+    }
     if (now.mismatch) {
         *error = tr("The running server host is a different version (%1); stop it and start this one.")
                      .arg(now.hostVersion.isEmpty() ? tr("unknown") : now.hostVersion);
@@ -680,7 +706,7 @@ bool ServerHostController::deployOffline(QString *error)
     }
     if (now.up) {
         lock.reset();
-        return deployViaHost(now.status, error);
+        return deployViaHost(now.status, error, inProgress);
     }
     const StageResult staged = stageProject(slot, m_studio->projectData(), m_studio->projectPath());
     if (!staged.ok) {
@@ -688,8 +714,7 @@ bool ServerHostController::deployOffline(QString *error)
         return false;
     }
     QString commitError;
-    if (!commitStaged(slot, staged, &commitError)) {
-        recoverSlot(slot);
+    if (!commitStagedOrRecover(slot, staged, &commitError)) {
         *error = tr("Cannot commit the project: %1").arg(commitError);
         return false;
     }
@@ -700,8 +725,10 @@ bool ServerHostController::deployOffline(QString *error)
 /*!
  * \brief Deploys the open (also unsaved) project; starts the host when none runs.
  *
- * Blocks while the host applies the project. Failures and a fall back to the previous project
- * are reported as a Studio notification and stay visible as the dialog's warning row.
+ * Blocks while the host applies the project (at most 60 s for the answer). Failures and a fall
+ * back to the previous project are reported as a Studio notification and stay visible as the
+ * dialog's warning row. A deploy that is still running when the wait ends is not a failure: an
+ * informational notice points to the dialog, whose subscription shows the outcome.
  */
 void ServerHostController::deployCurrentProject()
 {
@@ -725,14 +752,24 @@ void ServerHostController::deployCurrentProject()
     QString error;
     const Probe now = probe(2000);
     bool ok = false;
+    bool inProgress = false;
     if (now.mismatch)
         error = tr("The running server host is a different version (%1); stop it and start this one.")
                     .arg(now.hostVersion.isEmpty() ? tr("unknown") : now.hostVersion);
+    else if (now.busy)
+        error = tr("The server host is busy; try again.");
     else
-        ok = now.up ? deployViaHost(now.status, &error) : deployOffline(&error);
+        ok = now.up ? deployViaHost(now.status, &error, &inProgress) : deployOffline(&error, &inProgress);
     setBusy(false);
     refresh();
-    if (ok) {
+    if (inProgress) {
+        // The host still works on it; the dialog's subscription reports the outcome.
+        if (m_poll->isActive())
+            ensureSubscription();
+        m_studio->postNotification(Diagnostics::Info, [this] {
+            return tr("The deploy is still in progress; see the Autostart server dialog for the result.");
+        });
+    } else if (ok) {
         m_studio->postNotification(Diagnostics::Info, [this, name = m_studio->projectName()] {
             return tr("Project \"%1\" deployed to the autostart server.").arg(name);
         });
@@ -768,6 +805,10 @@ void ServerHostController::stop()
     if (m_busy)
         return;
     const Probe now = probe(2000);
+    if (now.busy) {
+        notifyError(tr("Autostart server: %1").arg(tr("The server host is busy; try again.")));
+        return;
+    }
     if (!now.up) {
         refresh();
         return;
@@ -829,7 +870,8 @@ void ServerHostController::restart()
 /*!
  * \brief Clears the recorded deploy warning.
  *
- * Through the pipe while a host runs; otherwise edited in the slot under the deploy lock.
+ * Through the pipe while a host runs; otherwise edited in the slot under the deploy lock, but
+ * never while a host owns the slot (holds its host.lock) without answering yet.
  */
 void ServerHostController::clearWarning()
 {
@@ -844,7 +886,9 @@ void ServerHostController::clearWarning()
                             .arg(answer ? answer->value(QStringLiteral("error")).toString() : error));
     } else {
         const std::unique_ptr<QLockFile> lock = lockDeploy(slotDir(), 5000);
-        if (!lock || !ServerHost::clearWarning(slotDir()))
+        if (lock && hostOwnsSlot(slotDir()))
+            notifyError(tr("Autostart server: %1").arg(tr("The server host is busy; try again.")));
+        else if (!lock || !ServerHost::clearWarning(slotDir()))
             notifyError(tr("Autostart server: %1").arg(tr("Cannot clear the warning.")));
     }
     refresh();

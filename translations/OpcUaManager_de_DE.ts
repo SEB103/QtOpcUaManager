@@ -2214,7 +2214,7 @@
 <context>
     <name>ServerHostController</name>
     <message>
-        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+183"/>
+        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+179"/>
         <source>Not running</source>
         <translation>Nicht gestartet</translation>
     </message>
@@ -2254,34 +2254,48 @@
         <translation>Kein Projekt bereitgestellt</translation>
     </message>
     <message>
-        <location line="+71"/>
+        <location line="+78"/>
         <source>Deploy of &quot;%1&quot; failed: %2. Running the previous project.</source>
         <translation>Die Bereitstellung von „%1“ ist fehlgeschlagen: %2. Das vorherige Projekt läuft weiter.</translation>
     </message>
     <message>
-        <location line="+314"/>
-        <location line="+59"/>
-        <location line="+35"/>
-        <location line="+52"/>
+        <location line="+1"/>
+        <source>Deploy of &quot;%1&quot; failed: %2.</source>
+        <translation>Die Bereitstellung von „%1“ ist fehlgeschlagen: %2.</translation>
+    </message>
+    <message>
+        <location line="+305"/>
+        <location line="+76"/>
+        <location line="+49"/>
+        <location line="+54"/>
         <source>The running server host is a different version (%1); stop it and start this one.</source>
         <translation>Der laufende Server-Host hat eine andere Version (%1); beenden Sie ihn und starten Sie diesen.</translation>
     </message>
     <message>
-        <location line="-145"/>
-        <location line="+59"/>
-        <location line="+35"/>
-        <location line="+52"/>
+        <location line="-178"/>
+        <location line="+76"/>
+        <location line="+49"/>
+        <location line="+54"/>
         <source>unknown</source>
         <translation>unbekannt</translation>
     </message>
     <message>
-        <location line="-139"/>
-        <location line="+275"/>
+        <location line="-173"/>
+        <location line="+113"/>
+        <location line="+62"/>
+        <location line="+49"/>
+        <location line="+81"/>
+        <source>The server host is busy; try again.</source>
+        <translation>Der Server-Host ist beschäftigt; versuchen Sie es erneut.</translation>
+    </message>
+    <message>
+        <location line="-300"/>
+        <location line="+320"/>
         <source>OpcUaServerHost.exe was not found next to the application.</source>
         <translation>OpcUaServerHost.exe wurde neben der Anwendung nicht gefunden.</translation>
     </message>
     <message>
-        <location line="-271"/>
+        <location line="-315"/>
         <source>Cannot start %1.</source>
         <translation>%1 kann nicht gestartet werden.</translation>
     </message>
@@ -2291,12 +2305,12 @@
         <translation>Der Server-Host hat nicht innerhalb von 5 s geantwortet.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+24"/>
         <source>The running server host does not report its slot directory; stop it and start this one.</source>
         <translation>Der laufende Server-Host meldet sein Slot-Verzeichnis nicht; beenden Sie ihn und starten Sie diesen.</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+34"/>
         <source>The deploy failed.</source>
         <translation>Die Bereitstellung ist fehlgeschlagen.</translation>
     </message>
@@ -2306,17 +2320,17 @@
         <translation>Das vorherige Projekt läuft weiter.</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+24"/>
         <source>Cannot take the deploy lock of %1.</source>
         <translation>Die Bereitstellungssperre von %1 kann nicht erworben werden.</translation>
     </message>
     <message>
-        <location line="+21"/>
+        <location line="+29"/>
         <source>Cannot commit the project: %1</source>
         <translation>Das Projekt kann nicht übernommen werden: %1</translation>
     </message>
     <message>
-        <location line="+19"/>
+        <location line="+21"/>
         <source>Create or open a server project first.</source>
         <translation>Erstellen oder öffnen Sie zuerst ein Serverprojekt.</translation>
     </message>
@@ -2326,26 +2340,33 @@
         <translation>Beenden Sie zuerst den Studio-Server: Er verwendet Port %1.</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+23"/>
+        <source>The deploy is still in progress; see the Autostart server dialog for the result.</source>
+        <translation>Die Bereitstellung läuft noch; das Ergebnis zeigt der Dialog „Autostart-Server“.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>Project &quot;%1&quot; deployed to the autostart server.</source>
         <translation>Projekt „%1“ wurde auf dem Autostart-Server bereitgestellt.</translation>
     </message>
     <message>
         <location line="+3"/>
         <location line="+17"/>
-        <location line="+45"/>
+        <location line="+15"/>
+        <location line="+34"/>
         <location line="+11"/>
         <location line="+10"/>
         <location line="+2"/>
-        <location line="+18"/>
+        <location line="+19"/>
         <location line="+5"/>
+        <location line="+2"/>
         <location line="+18"/>
         <location line="+6"/>
         <source>Autostart server: %1</source>
         <translation>Autostart-Server: %1</translation>
     </message>
     <message>
-        <location line="-88"/>
+        <location line="-91"/>
         <source>The host refused to stop.</source>
         <translation>Der Host hat das Beenden verweigert.</translation>
     </message>
@@ -2365,7 +2386,7 @@
         <translation>Der Host hat die Anfrage abgelehnt.</translation>
     </message>
     <message>
-        <location line="+22"/>
+        <location line="+25"/>
         <source>Cannot clear the warning.</source>
         <translation>Die Warnung kann nicht gelöscht werden.</translation>
     </message>
@@ -3131,12 +3152,12 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+171"/>
+        <location line="+164"/>
         <source>Autostart server...</source>
         <translation>Autostart-Server …</translation>
     </message>
     <message>
-        <location line="-142"/>
+        <location line="-135"/>
         <source>Configuration changed — restart the server to apply the changes.</source>
         <translation>Konfiguration geändert – Server neu starten, um die Änderungen anzuwenden.</translation>
     </message>
@@ -3211,12 +3232,12 @@
         <translation>Port belegt</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+35"/>
         <source>Port %1 is used by the autostart server (project %2).</source>
         <translation>Port %1 wird vom Autostart-Server verwendet (Projekt %2).</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-22"/>
         <source>Stop autostart server and start</source>
         <translation>Autostart-Server beenden und starten</translation>
     </message>
@@ -3226,7 +3247,7 @@
         <translation>Abbrechen</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+20"/>
         <source>Unsaved changes</source>
         <translation>Ungespeicherte Änderungen</translation>
     </message>

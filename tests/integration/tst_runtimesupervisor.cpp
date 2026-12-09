@@ -136,6 +136,9 @@ private slots:
     /*! A fresh first project that fails has nothing to fall back to and ends in Failed. */
     void freshFirstProjectFailureIsFailed();
 
+    /*! restart() of a never-proven fallback keeps the proven policy (Backoff, no rollback). */
+    void restartOfUnprovenFallbackKeepsBackoff();
+
 private:
     /*! Builds a project with Demo.Answer = \a answer on \a port. */
     ServerProject::ProjectData makeProject(const QString &name, quint16 port, int answer) const;
@@ -526,6 +529,29 @@ void RuntimeSupervisorTest::unprovenFallbackBacksOff()
     QVERIFY(waitForState(State::Running, 10000));
     QCOMPARE(readAnswer(kPortA).toInt(), 1);
     QVERIFY(m_sup->status().value(QStringLiteral("warning")).isObject());
+}
+
+void RuntimeSupervisorTest::restartOfUnprovenFallbackKeepsBackoff()
+{
+    // Same start as unprovenFallbackBacksOff: A is restored by a rollback and never ran.
+    QVERIFY(stageAndCommit(makeProject(QStringLiteral("A"), kPortA, 1)));
+    PortHolder blocker;
+    QVERIFY(blocker.hold(kPortA));
+
+    const StageResult staged = stageProject(m_slot, makeProject(QStringLiteral("B"), kPortA, 2), QString());
+    QVERIFY2(staged.ok, qPrintable(staged.error));
+    QSignalSpy finished(m_sup.get(), &RuntimeSupervisor::deployFinished);
+    m_sup->deploy(staged);
+    QVERIFY(finished.wait(kWaitMs) || !finished.isEmpty());
+    QVERIFY(waitForState(State::Backoff));
+
+    // A manual restart while the port is still busy must keep the proven policy of the fallback:
+    // the next failure backs off again instead of attempting a rollback that cannot work.
+    m_sup->setBackoffDelaysForTest({60000});
+    m_sup->restart();
+    QTRY_VERIFY_WITH_TIMEOUT(m_sup->state() == State::Backoff || m_sup->state() == State::Failed, kWaitMs);
+    QCOMPARE(RuntimeSupervisor::stateName(m_sup->state()), RuntimeSupervisor::stateName(State::Backoff));
+    QCOMPARE(loadSlotState(m_slot).current->name, QStringLiteral("A"));
 }
 
 QTEST_GUILESS_MAIN(RuntimeSupervisorTest)

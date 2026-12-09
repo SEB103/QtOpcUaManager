@@ -2,12 +2,14 @@
 // runtime: the endpoints, snapshot and diff commands, the stdout/stderr
 // contract, exit codes and the argument checks that fail before connecting.
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QScopeGuard>
@@ -17,6 +19,8 @@
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
+
+#include <string>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -308,6 +312,10 @@ private slots:
     void hostAutostartOnOff();
     /*! host stop ends the host process. */
     void hostStop();
+    /*! host start returns with its stdout closed: the detached host does not inherit it. */
+    void hostStartReleasesStdout();
+    /*! While another process holds the slot's host.lock, deploy and clear-warning do not touch the slot. */
+    void hostDeployRefusedWhileHostLockHeld();
 
     /*! Stops the runtime. */
     void cleanupTestCase();
@@ -1007,6 +1015,118 @@ void CliTest::hostStop()
     QCOMPARE(again.exitCode, 0);
     QCOMPARE(again.result.value(QStringLiteral("status")).toObject().value(QStringLiteral("hostState")).toString(),
              QStringLiteral("notRunning"));
+}
+
+void CliTest::hostStartReleasesStdout()
+{
+#ifndef Q_OS_WIN
+    QSKIP("Handle inheritance is checked on Windows only.");
+#else
+    HostEnv host;
+    QVERIFY(host.valid());
+
+    // The CLI gets the write end of an anonymous pipe as stdout and stderr, exactly like
+    // out=$(opcuamanager-cli host start) in a shell. Reading must reach EOF once the CLI has
+    // exited; a host that inherited the write end would keep the pipe open.
+    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE readEnd = nullptr;
+    HANDLE writeEnd = nullptr;
+    QVERIFY(CreatePipe(&readEnd, &writeEnd, &inheritable, 0));
+    const auto closeRead = qScopeGuard([readEnd] { CloseHandle(readEnd); });
+    QVERIFY(SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0));
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                             OPEN_EXISTING, 0, nullptr);
+    QVERIFY(nul != INVALID_HANDLE_VALUE);
+
+    QString environment;
+    for (const QString &entry : host.environment().toStringList())
+        environment += entry + QChar(0);
+    environment += QChar(0);
+    std::wstring commandLine =
+        QStringLiteral("\"%1\" host start")
+            .arg(QDir::toNativeSeparators(QStringLiteral(OPCUA_CLI_PATH)))
+            .toStdWString();
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = nul;
+    startup.hStdOutput = writeEnd;
+    startup.hStdError = writeEnd;
+    PROCESS_INFORMATION info{};
+    const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, TRUE,
+                                        CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                                        const_cast<QChar *>(environment.constData()), nullptr,
+                                        &startup, &info);
+    CloseHandle(writeEnd);
+    CloseHandle(nul);
+    QVERIFY(created);
+    const auto closeProcess = qScopeGuard([&info] {
+        CloseHandle(info.hThread);
+        CloseHandle(info.hProcess);
+    });
+
+    QByteArray output;
+    bool eof = false;
+    bool exited = false;
+    QElapsedTimer sinceExit;
+    QElapsedTimer total;
+    total.start();
+    while (!eof && total.elapsed() < 60000 && !(exited && sinceExit.elapsed() > 10000)) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(readEnd, nullptr, 0, nullptr, &available, nullptr)) {
+            eof = GetLastError() == ERROR_BROKEN_PIPE;
+            break;
+        }
+        if (available > 0) {
+            char buffer[4096];
+            DWORD read = 0;
+            if (ReadFile(readEnd, buffer, qMin<DWORD>(available, sizeof(buffer)), &read, nullptr))
+                output.append(buffer, int(read));
+            continue;
+        }
+        if (!exited && WaitForSingleObject(info.hProcess, 0) == WAIT_OBJECT_0) {
+            exited = true;
+            sinceExit.start();
+        }
+        QTest::qWait(50);
+    }
+    QVERIFY2(exited || WaitForSingleObject(info.hProcess, 0) == WAIT_OBJECT_0, output.constData());
+    DWORD exitCode = 1;
+    GetExitCodeProcess(info.hProcess, &exitCode);
+    QVERIFY2(exitCode == 0, output.constData());
+    QVERIFY2(eof, "stdout of 'host start' stays open after the CLI exited: the host inherited it");
+    QVERIFY(!host.hostStatus().isEmpty());
+#endif
+}
+
+void CliTest::hostDeployRefusedWhileHostLockHeld()
+{
+    HostEnv host;
+    QVERIFY(host.valid());
+    const QString file = host.path(QStringLiteral("a.uaserver"));
+    QVERIFY(Serializer::save(file, makeHostProject(QStringLiteral("HostA"), kHostPort, 1)).ok);
+
+    // A host owns the slot (it holds host.lock) but does not answer on the pipe.
+    QVERIFY(QDir().mkpath(host.slot()));
+    QLockFile owner(QDir(host.slot()).filePath(QStringLiteral("host.lock")));
+    QVERIFY(owner.tryLock(0));
+
+    const CliRun deploy = runHost(host, {QStringLiteral("deploy"), file});
+    QCOMPARE(deploy.exitCode, 2);
+    QVERIFY2(deploy.result.value(QStringLiteral("error")).toString().contains(QStringLiteral("busy")),
+             deploy.out.constData());
+    QVERIFY(!QFileInfo::exists(ServerHost::currentProjectFile(host.slot())));
+
+    const CliRun clear = runHost(host, {QStringLiteral("clear-warning")});
+    QCOMPARE(clear.exitCode, 2);
+    QVERIFY2(clear.result.value(QStringLiteral("error")).toString().contains(QStringLiteral("busy")),
+             clear.out.constData());
+
+    // Once the owner is gone the offline deploy works again.
+    owner.unlock();
+    QCOMPARE(runHost(host, {QStringLiteral("deploy"), file}).exitCode, 0);
+    QVERIFY(QFileInfo::exists(ServerHost::currentProjectFile(host.slot())));
 }
 
 void CliTest::cleanupTestCase()

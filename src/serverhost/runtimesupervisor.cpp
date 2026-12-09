@@ -17,11 +17,23 @@ namespace ServerHost {
 
 namespace {
 
-/*! Grace period between the STOP request and a hard kill (same as Server Studio). */
+/*!
+ * \internal
+ * \brief Grace period between the STOP request and a hard kill (same as Server Studio).
+ */
 constexpr int kGracefulStopMs = 4000;
 
-/*! Maximum number of runtime ERROR lines kept as the failure description. */
+/*!
+ * \internal
+ * \brief Maximum number of runtime ERROR lines kept as the failure description.
+ */
 constexpr int kMaxErrorLines = 5;
+
+/*!
+ * \internal
+ * \brief How long startCurrent() waits for a deploy lock held by an offline commit.
+ */
+constexpr int kStartupLockMs = 10000;
 
 /*!
  * \internal
@@ -207,14 +219,27 @@ void RuntimeSupervisor::clearRunData()
  *
  * recoverSlot() runs first so that an interrupted deploy or rollback of a previous host run
  * is completed; a failed repair is logged and startup continues with the re-derived state.
+ * The repair and the first read of state.json happen under the deploy lock: a CLI or Studio
+ * that checked host.lock just before this host took it may still be committing offline, and
+ * the host waits for that commit instead of repairing (and deleting staging) behind its back.
+ * If the lock is not acquired within kStartupLockMs the repair is skipped and logged; the
+ * host then starts whatever the slot currently holds.
  */
 void RuntimeSupervisor::startCurrent()
 {
     if (m_process->state() != QProcess::NotRunning)
         return;
-    QString error;
-    if (!recoverSlot(m_slotDir, &error))
-        logHostMessage(QStringLiteral("slot recovery reported a problem: %1").arg(error));
+    {
+        const auto lock = lockDeploy(m_slotDir, kStartupLockMs);
+        if (lock) {
+            QString error;
+            if (!recoverSlot(m_slotDir, &error))
+                logHostMessage(QStringLiteral("slot recovery reported a problem: %1").arg(error));
+        } else {
+            logHostMessage(QStringLiteral("could not take the deploy lock; skipping the slot recovery"));
+        }
+        refreshSlot();
+    }
     launch();
 }
 
@@ -305,10 +330,14 @@ void RuntimeSupervisor::clearDeployWarning()
 
 /*!
  * \brief Restarts the current project immediately and resets the backoff schedule.
+ *
+ * A fallback restored by a rollback that has not reported READY yet stays a fallback: a manual
+ * restart must not make it eligible for another rollback, so it keeps the proven policy.
  */
 void RuntimeSupervisor::restart()
 {
-    m_launchIsFallback = false;
+    refreshSlot();
+    m_launchIsFallback = m_launchIsFallback && m_slot.current && !m_slot.current->provenReady;
     m_backoff.reset();
     if (m_process->state() == QProcess::NotRunning) {
         launch();
@@ -368,18 +397,10 @@ void RuntimeSupervisor::commitAndLaunch()
     if (!lock) {
         error = QStringLiteral("could not take the deploy lock");
     } else {
-        committed = commitStaged(m_slotDir, staged, &error);
-        if (!committed) {
-            logHostMessage(QStringLiteral("commit reported: %1").arg(error));
-            QString recoverError;
-            if (!recoverSlot(m_slotDir, &recoverError))
-                logHostMessage(QStringLiteral("slot recovery reported a problem: %1").arg(recoverError));
-            // The swap may have happened even though the state save failed: decide from the slot.
-            const SlotState state = loadSlotState(m_slotDir);
-            committed = state.current && state.current->name == staged.project.name
-                        && state.current->sourcePath == staged.project.sourcePath
-                        && state.current->deployedAt == staged.project.deployedAt;
-        }
+        // The swap may have happened even though the state save failed: decided from the slot.
+        committed = commitStagedOrRecover(m_slotDir, staged, &error);
+        if (!committed)
+            logHostMessage(QStringLiteral("commit failed: %1").arg(error));
     }
     if (!committed) {
         finishDeploy(false, false, error);

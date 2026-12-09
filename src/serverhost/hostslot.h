@@ -33,8 +33,20 @@ StageResult loadStaged(const QString &slotDir, const QString &stagingDir);
 /** Takes the per-slot deploy lock; returns null if it was not acquired within \a timeoutMs. */
 std::unique_ptr<QLockFile> lockDeploy(const QString &slotDir, int timeoutMs);
 
+/** Returns <slot>/host.lock, the lock file a running host holds for its whole lifetime. */
+QString hostLockPath(const QString &slotDir);
+
+/** Returns true while a live host process holds the host.lock of \a slotDir; such a slot must not be committed offline. */
+bool hostOwnsSlot(const QString &slotDir);
+
 /** Makes \a staged the current deployment and the old current the previous one; the runtime must not hold files open. */
 bool commitStaged(const QString &slotDir, const StageResult &staged, QString *error);
+
+/** commitStaged(), and on failure recoverSlot(): true if current/ then holds the staged project (same name, source and stage time). */
+bool commitStagedOrRecover(const QString &slotDir, const StageResult &staged, QString *error);
+
+/** Deletes the staging directory of \a staged (only below <slot>/staging/), for a deploy the host never took over. */
+void discardStaged(const QString &slotDir, const StageResult &staged);
 
 /** Discards the failed current deployment, restores previous as current and records a warning with \a error. */
 bool rollBackFailedDeploy(const QString &slotDir, const QString &error, QString *errorOut);

@@ -5,9 +5,9 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonObject>
-#include <QProcess>
 #include <QThread>
 
+#include <cstdio>
 #include <memory>
 #include <optional>
 
@@ -18,20 +18,16 @@
 #include "clicommands.h"
 #include "serverhost/autostart.h"
 #include "serverhost/hostclient.h"
+#include "serverhost/hostlaunch.h"
 #include "serverhost/hostpaths.h"
 #include "serverhost/hostprotocol.h"
 #include "serverhost/hostslot.h"
 #include "serverhost/hoststate.h"
 #include "serverproject/serverprojectserializer.h"
 
-/*!
-    \namespace Cli
-    \brief The "host" command group of opcuamanager-cli.
-
-    Controls the per-user server host (OpcUaServerHost.exe): status, deploy,
-    start, stop, restart, clear-warning and autostart. While no host runs the
-    commands work on the slot directory of this copy directly.
-*/
+// The "host" command group controls the per-user server host (OpcUaServerHost.exe): status,
+// deploy, start, stop, restart, clear-warning and autostart. While no host runs the commands
+// work on the slot directory of this copy directly.
 
 namespace {
 
@@ -41,24 +37,20 @@ const QString kCommand = QStringLiteral("host");
 
 /*!
  * \internal
- * \brief Result of asking the control pipe for the host status.
+ * \brief Error text for a host that is alive but did not answer in time, or owns the slot without answering.
  */
-struct Probe
-{
-    bool up = false;        //!< A host answered the status request.
-    bool mismatch = false;  //!< A host answered, but speaks another protocol version.
-    QString hostVersion;    //!< Version reported with a protocol mismatch.
-    QJsonObject status;     //!< The host's status object (valid when \c up).
-};
+const QString kBusyText = QStringLiteral("the server host is busy, try again");
+
+using Probe = HostProbe;
 
 /*!
  * \internal
  * \brief Returns true if \a answer is the host's protocol-mismatch refusal.
+ * \param answer The answer object.
  */
 bool isMismatch(const QJsonObject &answer)
 {
-    return !answer.value(QStringLiteral("ok")).toBool()
-           && answer.value(QStringLiteral("error")).toString() == QLatin1String("protocol mismatch");
+    return isProtocolMismatch(answer);
 }
 
 /*!
@@ -86,25 +78,12 @@ QJsonObject makeRequest(const char *cmd)
 
 /*!
  * \internal
- * \brief Asks the host pipe for its status.
+ * \brief Asks the host pipe for its status; a connected host without an answer is busy, not down.
  * \param timeoutMs Maximum time to wait for the answer.
  */
 Probe probe(int timeoutMs)
 {
-    Probe result;
-    HostClient client;
-    QString error;
-    const std::optional<QJsonObject> answer = client.call(makeRequest(Command::Status), timeoutMs, &error);
-    if (!answer)
-        return result;
-    if (isMismatch(*answer)) {
-        result.mismatch = true;
-        result.hostVersion = answer->value(QStringLiteral("hostVersion")).toString();
-        return result;
-    }
-    result.up = answer->value(QStringLiteral("ok")).toBool();
-    result.status = answer->value(QStringLiteral("status")).toObject();
-    return result;
+    return probeHost(timeoutMs);
 }
 
 /*!
@@ -194,6 +173,8 @@ int parseArguments(QCommandLineParser &parser, const QStringList &arguments, con
 /*!
  * \internal
  * \brief Prints an Ok result for \a action with \a members and returns ExitOk.
+ * \param action The action name stored as "action".
+ * \param members Further result members.
  */
 int succeed(const QString &action, QJsonObject members = {})
 {
@@ -206,8 +187,9 @@ int succeed(const QString &action, QJsonObject members = {})
  * \internal
  * \brief Starts the host detached and waits up to 5 s until its pipe answers.
  *
- * The child inherits this process's environment, so the test seams propagate. An
- * already running host is a success.
+ * The child inherits this process's environment, so the test seams propagate, but none of
+ * its handles: stdout of this process closes when the CLI exits even while the host runs.
+ * An already running host is a success; a busy one is reported as such.
  *
  * \param status Receives the host status on success.
  * \param error Receives the failure text.
@@ -224,13 +206,18 @@ bool startHost(QJsonObject *status, QString *error)
         *status = running.status;
         return true;
     }
+    if (running.busy) {
+        *error = kBusyText;
+        return false;
+    }
     const QString exe = hostExecutablePath();
     if (exe.isEmpty()) {
         *error = QStringLiteral("OpcUaServerHost.exe was not found next to the application");
         return false;
     }
-    if (!QProcess::startDetached(exe, {})) {
-        *error = QStringLiteral("cannot start %1").arg(QDir::toNativeSeparators(exe));
+    QString startError;
+    if (!startDetachedHost(exe, {}, nullptr, &startError)) {
+        *error = QStringLiteral("cannot start %1: %2").arg(QDir::toNativeSeparators(exe), startError);
         return false;
     }
     QElapsedTimer timer;
@@ -253,6 +240,10 @@ bool startHost(QJsonObject *status, QString *error)
  *
  * Stages into the host's slot directory, sends the deploy request and waits for the
  * answer. A fall back to the previous project is reported as an error with fellBack.
+ * When the host did not take the staged directory over (no connection, a protocol
+ * mismatch, or a refusal such as "a deploy is already in progress", recognizable by the
+ * missing fellBack member) the staging directory is deleted again. After a timeout or a
+ * dropped connection the host may already own it, so it is left alone.
  *
  * \param project The loaded project.
  * \param sourcePath Absolute path of the file the project was loaded from.
@@ -274,9 +265,15 @@ int deployViaHost(const ServerProject::ProjectData &project, const QString &sour
     request.insert(QStringLiteral("staging"), staged.stagingDir);
     HostClient client;
     QString error;
-    const std::optional<QJsonObject> answer = client.call(request, timeoutMs, &error);
-    if (!answer)
+    CallFailure failure = CallFailure::None;
+    const std::optional<QJsonObject> answer = client.call(request, timeoutMs, &error, &failure);
+    if (!answer) {
+        if (failure == CallFailure::NotConnected)
+            discardStaged(hostSlot, staged);
         return Cli::fail(kCommand, QStringLiteral("deploy: %1").arg(error));
+    }
+    if (!answer->value(QStringLiteral("ok")).toBool() && !answer->contains(QStringLiteral("fellBack")))
+        discardStaged(hostSlot, staged); // refused before the host took the staging directory
     if (isMismatch(*answer))
         return Cli::fail(kCommand, mismatchText(*answer));
 
@@ -309,8 +306,11 @@ int deployViaHost(const ServerProject::ProjectData &project, const QString &sour
  * \internal
  * \brief Deploys \a project while no host runs: commits it into this copy's slot.
  *
- * Takes the deploy lock, re-checks once that no host came up meanwhile (then the
- * deploy goes through the pipe instead), stages and commits.
+ * Takes the deploy lock and re-checks that no host came up meanwhile. A host that answers
+ * gets the deploy through the pipe. A host that is busy, or that holds the slot's
+ * host.lock without answering yet, owns the slot: the deploy goes through the pipe if it
+ * answers within a few seconds and fails as busy otherwise; the slot is never committed
+ * behind a running host. Without a host the project is staged and committed.
  *
  * \param project The loaded project.
  * \param sourcePath Absolute path of the file the project was loaded from.
@@ -326,7 +326,14 @@ int deployOffline(const ServerProject::ProjectData &project, const QString &sour
     if (!lock)
         return Cli::fail(kCommand, QStringLiteral("cannot take the deploy lock of %1").arg(slot));
 
-    const Probe now = probe(1000);
+    Probe now = probe(1000);
+    if (!now.mismatch && !now.up && (now.busy || hostOwnsSlot(slot))) {
+        // Let the owning host finish whatever blocks it before asking again.
+        lock.reset();
+        now = probe(3000);
+        if (!now.up && !now.mismatch)
+            return Cli::fail(kCommand, kBusyText);
+    }
     if (now.mismatch)
         return Cli::fail(kCommand, mismatchText(QJsonObject{{QStringLiteral("hostVersion"), now.hostVersion}}));
     if (now.up) {
@@ -338,11 +345,8 @@ int deployOffline(const ServerProject::ProjectData &project, const QString &sour
     if (!staged.ok)
         return Cli::fail(kCommand, staged.error);
     QString error;
-    if (!commitStaged(slot, staged, &error)) {
-        QString recoverError;
-        recoverSlot(slot, &recoverError);
+    if (!commitStagedOrRecover(slot, staged, &error))
         return Cli::fail(kCommand, QStringLiteral("cannot commit the project: %1").arg(error));
-    }
     *deployedOffline = true;
     return -1;
 }
@@ -395,6 +399,8 @@ int runDeploy(const QStringList &arguments)
         const int code = deployViaHost(loaded.data, file, running.status, timeoutMs);
         return code;
     }
+    if (running.busy)
+        return Cli::fail(kCommand, kBusyText);
 
     bool committed = false;
     const int code = deployOffline(loaded.data, file, timeoutMs, &committed);
@@ -429,6 +435,8 @@ int runStatus(const QStringList &arguments)
     const Probe now = probe(2000);
     if (now.mismatch)
         return Cli::fail(kCommand, mismatchText(QJsonObject{{QStringLiteral("hostVersion"), now.hostVersion}}));
+    if (now.busy)
+        return Cli::fail(kCommand, kBusyText);
     return succeed(QStringLiteral("status"),
                    {{QStringLiteral("status"), now.up ? withAutostart(now.status) : notRunningStatus()}});
 }
@@ -469,6 +477,8 @@ int runStop(const QStringList &arguments)
     const Probe now = probe(2000);
     if (now.mismatch)
         return Cli::fail(kCommand, mismatchText(QJsonObject{{QStringLiteral("hostVersion"), now.hostVersion}}));
+    if (now.busy)
+        return Cli::fail(kCommand, kBusyText);
     if (!now.up)
         return succeed(QStringLiteral("stop"), {{QStringLiteral("status"), notRunningStatus()}});
 
@@ -507,19 +517,32 @@ int runPipeAction(const QStringList &arguments, const QString &action)
     if (const int code = parseArguments(parser, arguments, action); code >= 0)
         return code;
 
-    const Probe now = probe(2000);
+    Probe now = probe(2000);
     if (now.mismatch)
         return Cli::fail(kCommand, mismatchText(QJsonObject{{QStringLiteral("hostVersion"), now.hostVersion}}));
+    if (now.busy)
+        return Cli::fail(kCommand, kBusyText);
     if (!now.up) {
         if (isRestart)
             return Cli::fail(kCommand, QStringLiteral("the server host is not running"));
-        // Without a host the warning lives only in state.json; edit it under the deploy lock.
-        const std::unique_ptr<QLockFile> lock = lockDeploy(slotDir(), 5000);
+        // Without a host the warning lives only in state.json; edit it under the deploy lock,
+        // but never behind a host that owns the slot and does not answer yet.
+        std::unique_ptr<QLockFile> lock = lockDeploy(slotDir(), 5000);
         if (!lock)
             return Cli::fail(kCommand, QStringLiteral("cannot take the deploy lock of %1").arg(slotDir()));
-        if (!clearWarning(slotDir()))
-            return Cli::fail(kCommand, QStringLiteral("cannot clear the warning in %1").arg(slotDir()));
-        return succeed(action, {{QStringLiteral("status"), notRunningStatus()}});
+        if (hostOwnsSlot(slotDir())) {
+            lock.reset();
+            now = probe(3000);
+            if (now.mismatch)
+                return Cli::fail(kCommand,
+                                 mismatchText(QJsonObject{{QStringLiteral("hostVersion"), now.hostVersion}}));
+            if (!now.up)
+                return Cli::fail(kCommand, kBusyText);
+        } else {
+            if (!clearWarning(slotDir()))
+                return Cli::fail(kCommand, QStringLiteral("cannot clear the warning in %1").arg(slotDir()));
+            return succeed(action, {{QStringLiteral("status"), notRunningStatus()}});
+        }
     }
 
     HostClient client;
@@ -589,6 +612,10 @@ int Cli::runHost(const QStringList &arguments)
         std::fflush(stdout);
         return action.isEmpty() ? ExitError : ExitOk;
     }
+    // A portable copy keeps the server PKI next to the application; bring an existing one along
+    // before anything (an offline deploy, a host start) can create an empty one.
+    ServerHost::migrateLegacyServerPki();
+
     // Each action's parser sees "<program> <action>" as its program name.
     QStringList rest = arguments.mid(2);
     rest.prepend(program + QLatin1Char(' ') + action);
