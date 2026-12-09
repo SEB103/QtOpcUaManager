@@ -651,6 +651,7 @@ qt_add_executable(tst_runtimeport
 
 target_link_libraries(tst_runtimeport
     PRIVATE
+        Qt6::Network
         Qt6::OpcUa
         Qt6::Test
 )

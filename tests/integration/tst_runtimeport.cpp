@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QTcpServer>
 #include <QtTest>
 
 #include <QOpcUaClient>
@@ -28,6 +29,10 @@ private slots:
 
     /*! A runtime restarted immediately after a clean stop (with a past client connection) binds again. */
     void restartOnSamePortAfterStopBinds();
+
+    /*! A foreign listener on the port (dual-stack or IPv4 only) makes the runtime exit with code 5. */
+    void foreignListenerBlocksRuntime_data();
+    void foreignListenerBlocksRuntime();
 
 private:
     /*! Starts a runtime on kPort in \a process; returns whether the process started. */
@@ -155,6 +160,37 @@ void RuntimePortTest::restartOnSamePortAfterStopBinds()
     const bool ready = waitForOutput(a2, QStringLiteral("READY endpoint="), 10000, outA2);
     QVERIFY2(ready, qPrintable(outA2));
     stopRuntime(a2);
+}
+
+void RuntimePortTest::foreignListenerBlocksRuntime_data()
+{
+    QTest::addColumn<QHostAddress>("address");
+    QTest::newRow("dual-stack") << QHostAddress(QHostAddress::Any);
+    QTest::newRow("IPv4 only") << QHostAddress(QHostAddress::AnyIPv4);
+}
+
+void RuntimePortTest::foreignListenerBlocksRuntime()
+{
+    const QString runtimePath = QStringLiteral(OPCUA_SERVER_RUNTIME_PATH);
+    if (runtimePath.isEmpty() || !QFileInfo::exists(runtimePath))
+        QSKIP("OpcUaServerRuntime executable is not available.");
+    QFETCH(QHostAddress, address);
+
+    QTcpServer listener;
+    QVERIFY2(listener.listen(address, kPort), qPrintable(listener.errorString()));
+
+    QProcess runtime;
+    QString output;
+    QVERIFY(startRuntime(runtime));
+    if (!runtime.waitForFinished(10000)) {
+        stopRuntime(runtime);
+        QFAIL("the runtime started although another listener holds the port");
+    }
+    output += QString::fromUtf8(runtime.readAllStandardOutput());
+    QCOMPARE(runtime.exitCode(), 5);
+    QVERIFY2(output.contains(QStringLiteral("ERROR failed to start the endpoint on port 48431")),
+             qPrintable(output));
+    QVERIFY(!output.contains(QStringLiteral("READY")));
 }
 
 QTEST_GUILESS_MAIN(RuntimePortTest)

@@ -30,6 +30,7 @@
 #include <open62541/server_config_default.h>
 
 #include "diagnosticsserver.h"
+#include "portcheck.h"
 #include "projectbuilder.h"
 #include "ruleengine.h"
 #include "securitysetup.h"
@@ -297,6 +298,16 @@ int main(int argc, char *argv[])
     // write value-callbacks on the trigger nodes; delayed actions fire from the
     // same event loop.
     RuleEngine *rules = hasProject && !project.isTwin() ? new RuleEngine(server, project) : nullptr;
+
+    // open62541 starts when at least one address family binds; a port that another program
+    // holds on IPv4 or IPv6 must fail the startup like a fully busy port (exit code 5).
+    QString portError;
+    if (!PortCheck::isPortFree(port, &portError)) {
+        std::fprintf(stderr, "ERROR failed to start the endpoint on port %u: %s\n",
+                     static_cast<unsigned>(port), portError.toLocal8Bit().constData());
+        UA_Server_delete(server);
+        return 5;
+    }
 
     const UA_StatusCode startupStatus = UA_Server_run_startup(server);
     if (startupStatus != UA_STATUSCODE_GOOD) {

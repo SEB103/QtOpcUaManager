@@ -53,6 +53,8 @@ qt_add_executable(OpcUaServerRuntime
     main.cpp
     diagnosticsserver.cpp
     diagnosticsserver.h
+    portcheck.cpp
+    portcheck.h
     projectbuilder.cpp
     projectbuilder.h
     ruleengine.cpp
@@ -74,6 +76,11 @@ target_link_libraries(OpcUaServerRuntime
         ServerProjectCore
         open62541::open62541
 )
+
+if(WIN32)
+    # portcheck.cpp probes the endpoint port with Winsock before open62541 binds it.
+    target_link_libraries(OpcUaServerRuntime PRIVATE ws2_32)
+endif()
 
 # The GUI controller resolves the runtime next to the application executable
 # (QCoreApplication::applicationDirPath()). In the build tree the app lands in
