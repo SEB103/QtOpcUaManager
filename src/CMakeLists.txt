@@ -168,6 +168,8 @@ qt_add_library(ServerHostCore STATIC)
 
 target_sources(ServerHostCore
     PRIVATE
+        serverhost/autostart.cpp
+        serverhost/autostart.h
         serverhost/backoffschedule.cpp
         serverhost/backoffschedule.h
         serverhost/hostpaths.cpp

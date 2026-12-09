@@ -6,9 +6,12 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 
+#include "serverhost/autostart.h"
 #include "serverhost/backoffschedule.h"
 #include "serverhost/hostpaths.h"
 #include "serverhost/hostslot.h"
@@ -67,6 +70,10 @@ private slots:
     void recoverPreviousOld();
     /*! A rollback warning carries the failed project's source path. */
     void rollbackWarningKeepsSourcePath();
+    /*! Enabling writes the quoted Run value, disabling removes it. */
+    void autostartOnOff();
+    /*! A Run value pointing at another or missing executable is enabled but does not match. */
+    void autostartMismatch();
 
 private:
     /*! Builds a valid designed project named \a name. */
@@ -567,6 +574,121 @@ void ServerHostCoreTest::rollbackWarningKeepsSourcePath()
     QVERIFY(viaHost.ok && commitStaged(slot.path(), viaHost, &error));
     QVERIFY(rollBackFailedDeploy(slot.path(), QStringLiteral("boom"), &error));
     QCOMPARE(loadSlotState(slot.path()).warning->sourcePath, QStringLiteral("C:/src/b.uaserver"));
+}
+
+/*!
+ * Redirects the autostart registry key to a unique throw-away test key and
+ * removes it again (restoring the environment) on destruction. The real
+ * HKCU Run key is never addressed.
+ */
+class AutostartKeyGuard
+{
+public:
+    AutostartKeyGuard()
+        : m_hadOld(qEnvironmentVariableIsSet(kEnv))
+        , m_old(qgetenv(kEnv))
+        , m_name(QStringLiteral("Run-") + QUuid::createUuid().toString(QUuid::WithoutBraces))
+    {
+        m_key = QStringLiteral("HKEY_CURRENT_USER\\Software\\OpcUaManagerTest\\") + m_name;
+        qputenv(kEnv, m_key.toLocal8Bit());
+    }
+    ~AutostartKeyGuard()
+    {
+        QSettings parent(QStringLiteral("HKEY_CURRENT_USER\\Software\\OpcUaManagerTest"),
+                         QSettings::NativeFormat);
+        parent.remove(m_name);
+        parent.sync();
+        if (parent.childKeys().isEmpty() && parent.childGroups().isEmpty()) {
+            QSettings root(QStringLiteral("HKEY_CURRENT_USER\\Software"), QSettings::NativeFormat);
+            root.remove(QStringLiteral("OpcUaManagerTest"));
+            root.sync();
+        }
+        if (m_hadOld)
+            qputenv(kEnv, m_old);
+        else
+            qunsetenv(kEnv);
+    }
+    QString key() const { return m_key; }
+
+private:
+    static constexpr const char *kEnv = "OPCUAMANAGER_AUTOSTART_KEY";
+    bool m_hadOld;
+    QByteArray m_old;
+    QString m_name;
+    QString m_key;
+};
+
+void ServerHostCoreTest::autostartOnOff()
+{
+    AutostartKeyGuard guard;
+    QCOMPARE(runKeyPath(), guard.key());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString exe = dir.filePath(QStringLiteral("OpcUaServerHost.exe"));
+    QFile f(exe);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.close();
+
+    QVERIFY(!autostartInfo(exe).enabled);
+
+    QString error;
+    QVERIFY2(setAutostart(true, exe, &error), qPrintable(error));
+
+    QSettings settings(guard.key(), QSettings::NativeFormat);
+    QCOMPARE(settings.value(QStringLiteral("OpcUaManagerServerHost")).toString(),
+             QStringLiteral("\"") + QDir::toNativeSeparators(exe) + QStringLiteral("\" --autostart"));
+
+    const AutostartInfo on = autostartInfo(exe);
+    QVERIFY(on.enabled);
+    QVERIFY(on.matches);
+    QCOMPARE(QDir::cleanPath(on.path).toLower(), QDir::cleanPath(exe).toLower());
+
+    QVERIFY2(setAutostart(false, exe, &error), qPrintable(error));
+    settings.sync();
+    QVERIFY(!settings.contains(QStringLiteral("OpcUaManagerServerHost")));
+    const AutostartInfo off = autostartInfo(exe);
+    QVERIFY(!off.enabled);
+    QVERIFY(!off.matches);
+
+    // Disabling when already absent is not an error.
+    QVERIFY2(setAutostart(false, exe, &error), qPrintable(error));
+}
+
+void ServerHostCoreTest::autostartMismatch()
+{
+    AutostartKeyGuard guard;
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString real = dir.filePath(QStringLiteral("OpcUaServerHost.exe"));
+    QFile f(real);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.close();
+
+    // Registered exe does not exist.
+    const QString missing = dir.filePath(QStringLiteral("gone/OpcUaServerHost.exe"));
+    QString error;
+    QVERIFY2(setAutostart(true, missing, &error), qPrintable(error));
+    AutostartInfo info = autostartInfo(real);
+    QVERIFY(info.enabled);
+    QVERIFY(!info.matches);
+    QCOMPARE(QDir::cleanPath(info.path).toLower(), QDir::cleanPath(missing).toLower());
+
+    // Registered exe exists but differs from the expected one.
+    const QString other = dir.filePath(QStringLiteral("Other.exe"));
+    QFile g(other);
+    QVERIFY(g.open(QIODevice::WriteOnly));
+    g.close();
+    QVERIFY2(setAutostart(true, other, &error), qPrintable(error));
+    info = autostartInfo(real);
+    QVERIFY(info.enabled);
+    QVERIFY(!info.matches);
+
+    // Case and separator differences still match.
+    QVERIFY2(setAutostart(true, real, &error), qPrintable(error));
+    info = autostartInfo(QDir::toNativeSeparators(real).toUpper());
+    QVERIFY(info.matches);
 }
 
 QTEST_GUILESS_MAIN(ServerHostCoreTest)
