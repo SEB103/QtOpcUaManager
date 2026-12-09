@@ -63,6 +63,8 @@ qt_add_executable(opcuamanager-cli
     main.cpp
     clicommands.cpp
     clicommands.h
+    hostcommands.cpp
+    hostcommands.h
 )
 
 target_include_directories(opcuamanager-cli
@@ -72,6 +74,7 @@ target_include_directories(opcuamanager-cli
 target_link_libraries(opcuamanager-cli
     PRIVATE
         OpcUaAgentCore
+        ServerHostCore
 )
 
 # Product name, version and publisher metadata for the Windows .exe; required

@@ -9,9 +9,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QProcessEnvironment>
+#include <QScopeGuard>
+#include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest>
 
 #ifdef Q_OS_WIN
@@ -20,11 +24,17 @@
 
 #include <QOpcUaProvider>
 
+#include "serverhost/hostclient.h"
+#include "serverhost/hostpaths.h"
+#include "serverhost/hostslot.h"
 #include "serverproject/serverprojectdata.h"
 #include "serverproject/serverprojectserializer.h"
 
 #ifndef OPCUA_SERVER_RUNTIME_PATH
 #define OPCUA_SERVER_RUNTIME_PATH ""
+#endif
+#ifndef OPCUA_SERVER_HOST_PATH
+#define OPCUA_SERVER_HOST_PATH ""
 #endif
 #ifndef OPCUA_CLI_PATH
 #define OPCUA_CLI_PATH ""
@@ -49,6 +59,160 @@ struct CliRun
     QByteArray err;         //!< Everything written to stderr.
     QJsonObject result;     //!< stdout parsed as one JSON object; empty if it is not one.
 };
+constexpr quint16 kHostPort = 48461;
+constexpr quint16 kHostPortB = 48462;
+
+/*!
+ * \internal
+ * \brief Builds a one-variable project that serves \a answer on \a port.
+ */
+ProjectData makeHostProject(const QString &name, quint16 port, int answer)
+{
+    ProjectData project;
+    project.displayName = name;
+    project.server.endpoint.port = port;
+    project.namespaces.append({QStringLiteral("urn:opcuamanager:hostcli")});
+    Node variable;
+    variable.kind = NodeKind::Variable;
+    variable.nodeId = QStringLiteral("ns=1;s=Answer");
+    variable.browseName = QStringLiteral("Answer");
+    variable.displayName = QStringLiteral("Answer");
+    variable.dataType = QStringLiteral("Int32");
+    variable.valueRank = -1;
+    variable.initialValue = answer;
+    project.nodes.append(variable);
+    return project;
+}
+
+/*!
+ * \internal
+ * \brief Isolated locations for the CLI host commands: slot, pipe, PKI and Run key.
+ *
+ * Every location is private to one instance, so no test can touch the real slot, pipe,
+ * server PKI or autostart registration. The destructor stops any host started through
+ * the CLI and removes the test Run key.
+ */
+class HostEnv
+{
+public:
+    /*! Creates unique temporary locations. */
+    HostEnv()
+    {
+        const QString id = QUuid::createUuid().toString(QUuid::Id128).left(16);
+        m_pipe = QStringLiteral("opcuamanager-test-clihost-%1").arg(id);
+        m_keyName = QStringLiteral("Run-") + id;
+        m_slot = m_dir.filePath(QStringLiteral("slot"));
+        m_pki = m_dir.filePath(QStringLiteral("pki"));
+    }
+
+    /*! Stops the host and removes the test Run key. */
+    ~HostEnv()
+    {
+        stopHost();
+        QSettings parent(QStringLiteral("HKEY_CURRENT_USER\\Software\\OpcUaManagerTest"),
+                         QSettings::NativeFormat);
+        parent.remove(m_keyName);
+        parent.sync();
+        if (parent.childKeys().isEmpty() && parent.childGroups().isEmpty()) {
+            QSettings root(QStringLiteral("HKEY_CURRENT_USER\\Software"), QSettings::NativeFormat);
+            root.remove(QStringLiteral("OpcUaManagerTest"));
+            root.sync();
+        }
+    }
+
+    bool valid() const { return m_dir.isValid(); }
+    QString slot() const { return m_slot; }
+    QString pipe() const { return m_pipe; }
+    QString path(const QString &name) const { return m_dir.filePath(name); }
+
+    /*! Returns the registry key the CLI uses for the Run value. */
+    QString runKey() const
+    {
+        return QStringLiteral("HKEY_CURRENT_USER\\Software\\OpcUaManagerTest\\") + m_keyName;
+    }
+
+    /*! Returns the environment that points every CLI seam at the private locations. */
+    QProcessEnvironment environment() const
+    {
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("OPCUAMANAGER_HOST_DIR"), m_slot);
+        env.insert(QStringLiteral("OPCUAMANAGER_HOST_PIPE"), m_pipe);
+        env.insert(QStringLiteral("OPCUAMANAGER_AUTOSTART_KEY"), runKey());
+        env.insert(QStringLiteral("OPCUAMANAGER_HOST_PATH"), QStringLiteral(OPCUA_SERVER_HOST_PATH));
+        env.insert(QStringLiteral("OPCUAMANAGER_RUNTIME_PATH"), QStringLiteral(OPCUA_SERVER_RUNTIME_PATH));
+        env.insert(QStringLiteral("OPCUAMANAGER_SERVER_PKI_DIR"), m_pki);
+        return env;
+    }
+
+    /*! Returns the status object of the host, or an empty object if it is not running. */
+    QJsonObject hostStatus() const
+    {
+        ServerHost::HostClient client(m_pipe);
+        QString error;
+        const auto answer = client.call(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("status")}},
+                                        1000, &error);
+        return answer ? answer->value(QStringLiteral("status")).toObject() : QJsonObject();
+    }
+
+    /*! Stops a running host: asks politely, then terminates the processes by id. */
+    void stopHost()
+    {
+        const QJsonObject status = hostStatus();
+        if (status.isEmpty())
+            return;
+        const qint64 hostPid = status.value(QStringLiteral("hostPid")).toInteger();
+        const qint64 runtimePid = status.value(QStringLiteral("runtimePid")).toInteger();
+        ServerHost::HostClient client(m_pipe);
+        QString error;
+        client.call(QJsonObject{{QStringLiteral("cmd"), QStringLiteral("stop")}}, 3000, &error);
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 6000 && !hostStatus().isEmpty())
+            QTest::qWait(100);
+        terminate(hostPid);
+        terminate(runtimePid);
+    }
+
+private:
+    static void terminate(qint64 pid)
+    {
+#ifdef Q_OS_WIN
+        if (pid <= 0)
+            return;
+        if (HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(pid))) {
+            TerminateProcess(handle, 1);
+            CloseHandle(handle);
+        }
+#else
+        Q_UNUSED(pid)
+#endif
+    }
+
+    QTemporaryDir m_dir;
+    QString m_pipe;
+    QString m_keyName;
+    QString m_slot;
+    QString m_pki;
+};
+
+/*!
+ * \internal
+ * \brief Returns true if a process with \a pid still exists (Windows).
+ */
+bool processAlive(qint64 pid)
+{
+#ifdef Q_OS_WIN
+    HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (!handle)
+        return false;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(handle, &code) && code == STILL_ACTIVE;
+    CloseHandle(handle);
+    return alive;
+#else
+    return pid > 0;
+#endif
+}
 } // namespace
 
 /*! Verifies the opcuamanager-cli command line against a local OpcUaServerRuntime. */
@@ -134,12 +298,30 @@ private slots:
     /*! Ctrl+C (sent as Ctrl+Break) while a one-shot live command waits for the server ends it with exit code 3. */
     void ctrlCDuringLiveCommandIsCancelled();
 
+    /*! host status without a host reports notRunning and the autostart object. */
+    void hostStatusNotRunning();
+    /*! host deploy without a host stages into the slot; host start then runs it. */
+    void hostDeployWithoutHostThenStart();
+    /*! A deploy that falls back exits with 2, leaves a warning and clear-warning removes it. */
+    void hostDeployFallbackExitCode();
+    /*! host autostart on and off toggle only the test Run key. */
+    void hostAutostartOnOff();
+    /*! host stop ends the host process. */
+    void hostStop();
+
     /*! Stops the runtime. */
     void cleanupTestCase();
 
 private:
-    /*! Runs the CLI with \a arguments, writing \a input to its stdin. */
-    static CliRun run(const QStringList &arguments, const QByteArray &input = QByteArray());
+    /*! Runs the CLI with \a arguments, writing \a input to its stdin; \a env replaces the environment when given. */
+    static CliRun run(const QStringList &arguments, const QByteArray &input = QByteArray(),
+                      const QProcessEnvironment *env = nullptr);
+
+    /*! Runs the CLI "host" group with \a arguments inside the isolated \a host environment. */
+    static CliRun runHost(const HostEnv &host, const QStringList &arguments);
+
+    /*! Polls "host status" until hostState equals \a state; true on success. */
+    static bool waitForHostState(const HostEnv &host, const QString &state, int timeoutMs = 15000);
 
     /*! Returns the runtime's discovery URL. */
     static QString endpoint();
@@ -150,10 +332,13 @@ private:
     QString m_reference; //!< Snapshot taken in initTestCase().
 };
 
-CliRun CliTest::run(const QStringList &arguments, const QByteArray &input)
+CliRun CliTest::run(const QStringList &arguments, const QByteArray &input,
+                    const QProcessEnvironment *env)
 {
     CliRun result;
     QProcess process;
+    if (env)
+        process.setProcessEnvironment(*env);
     process.start(QStringLiteral(OPCUA_CLI_PATH), arguments);
     if (!process.waitForStarted(5000))
         return result;
@@ -172,6 +357,26 @@ CliRun CliTest::run(const QStringList &arguments, const QByteArray &input)
     if (document.isObject())
         result.result = document.object();
     return result;
+}
+
+CliRun CliTest::runHost(const HostEnv &host, const QStringList &arguments)
+{
+    const QProcessEnvironment env = host.environment();
+    return run(QStringList{QStringLiteral("host")} + arguments, QByteArray(), &env);
+}
+
+bool CliTest::waitForHostState(const HostEnv &host, const QString &state, int timeoutMs)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < timeoutMs) {
+        const CliRun status = runHost(host, {QStringLiteral("status")});
+        if (status.result.value(QStringLiteral("status")).toObject()
+                .value(QStringLiteral("hostState")).toString() == state)
+            return true;
+        QTest::qWait(200);
+    }
+    return false;
 }
 
 QString CliTest::endpoint()
@@ -667,6 +872,141 @@ void CliTest::fastSnapshotRuns()
     const QJsonObject document = QJsonDocument::fromJson(file.readAll()).object();
     QCOMPARE(document.value(QStringLiteral("scope")).toObject().value(QStringLiteral("strategy")),
              QJsonValue(QStringLiteral("fast")));
+}
+
+void CliTest::hostStatusNotRunning()
+{
+    HostEnv host;
+    QVERIFY(host.valid());
+    const CliRun result = runHost(host, {QStringLiteral("status")});
+    QCOMPARE(result.exitCode, 0);
+    QCOMPARE(result.result.value(QStringLiteral("command")).toString(), QStringLiteral("host"));
+    QCOMPARE(result.result.value(QStringLiteral("outcome")).toString(), QStringLiteral("Ok"));
+    const QJsonObject status = result.result.value(QStringLiteral("status")).toObject();
+    QCOMPARE(status.value(QStringLiteral("hostState")).toString(), QStringLiteral("notRunning"));
+    const QJsonObject autostart = status.value(QStringLiteral("autostart")).toObject();
+    QVERIFY(autostart.contains(QStringLiteral("enabled")));
+    QVERIFY(!autostart.value(QStringLiteral("enabled")).toBool());
+}
+
+void CliTest::hostDeployWithoutHostThenStart()
+{
+    HostEnv host;
+    QVERIFY(host.valid());
+    const QString file = host.path(QStringLiteral("a.uaserver"));
+    QVERIFY(Serializer::save(file, makeHostProject(QStringLiteral("HostA"), kHostPort, 1)).ok);
+
+    const CliRun deploy = runHost(host, {QStringLiteral("deploy"), file});
+    QVERIFY2(deploy.exitCode == 0, deploy.err.right(2000).constData());
+    QVERIFY(QFileInfo::exists(ServerHost::currentProjectFile(host.slot())));
+    QVERIFY(host.hostStatus().isEmpty());
+
+    const CliRun start = runHost(host, {QStringLiteral("start")});
+    QVERIFY2(start.exitCode == 0, start.err.right(2000).constData());
+    QVERIFY(waitForHostState(host, QStringLiteral("Running")));
+    const QJsonObject status = runHost(host, {QStringLiteral("status")}).result
+                                   .value(QStringLiteral("status")).toObject();
+    QCOMPARE(status.value(QStringLiteral("project")).toObject().value(QStringLiteral("name")).toString(),
+             QStringLiteral("HostA"));
+    QVERIFY(status.contains(QStringLiteral("autostart")));
+
+    // Starting again is a no-op that still succeeds.
+    QCOMPARE(runHost(host, {QStringLiteral("start")}).exitCode, 0);
+}
+
+void CliTest::hostDeployFallbackExitCode()
+{
+    HostEnv host;
+    QVERIFY(host.valid());
+    const QString fileA = host.path(QStringLiteral("a.uaserver"));
+    const QString fileB = host.path(QStringLiteral("b.uaserver"));
+    QVERIFY(Serializer::save(fileA, makeHostProject(QStringLiteral("HostA"), kHostPort, 1)).ok);
+    QVERIFY(Serializer::save(fileB, makeHostProject(QStringLiteral("HostB"), kHostPortB, 2)).ok);
+
+    // A second runtime holds the port of B (a QTcpServer is not a reliable block on Windows).
+    QProcess holder;
+    holder.setProcessChannelMode(QProcess::MergedChannels);
+    holder.start(QStringLiteral(OPCUA_SERVER_RUNTIME_PATH),
+                 {QStringLiteral("--project"), fileB, QStringLiteral("--port"),
+                  QString::number(kHostPortB), QStringLiteral("--pki"), host.path(QStringLiteral("holderpki"))},
+                 QIODevice::ReadWrite | QIODevice::Text);
+    QVERIFY(holder.waitForStarted(5000));
+    auto stopHolder = qScopeGuard([&holder]() {
+        holder.kill();
+        holder.waitForFinished(3000);
+    });
+    QByteArray holderOutput;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 15000 && !holderOutput.contains("READY endpoint=")) {
+        if (holder.waitForReadyRead(500))
+            holderOutput += holder.readAll();
+        if (holder.state() == QProcess::NotRunning)
+            break;
+    }
+    QVERIFY2(holderOutput.contains("READY endpoint="), holderOutput.constData());
+
+    const CliRun first = runHost(host, {QStringLiteral("deploy"), fileA, QStringLiteral("--start")});
+    QVERIFY2(first.exitCode == 0, first.err.right(2000).constData());
+    QVERIFY(waitForHostState(host, QStringLiteral("Running")));
+
+    const CliRun second = runHost(host, {QStringLiteral("deploy"), fileB, QStringLiteral("--timeout"),
+                                         QStringLiteral("60")});
+    QCOMPARE(second.exitCode, 2);
+    QCOMPARE(second.result.value(QStringLiteral("outcome")).toString(), QStringLiteral("Error"));
+    QVERIFY(second.result.value(QStringLiteral("fellBack")).toBool());
+    QVERIFY(!second.result.value(QStringLiteral("error")).toString().isEmpty());
+
+    const QJsonObject status = runHost(host, {QStringLiteral("status")}).result
+                                   .value(QStringLiteral("status")).toObject();
+    QVERIFY(status.value(QStringLiteral("warning")).isObject());
+    QCOMPARE(status.value(QStringLiteral("project")).toObject().value(QStringLiteral("name")).toString(),
+             QStringLiteral("HostA"));
+
+    QCOMPARE(runHost(host, {QStringLiteral("clear-warning")}).exitCode, 0);
+    const QJsonObject cleared = runHost(host, {QStringLiteral("status")}).result
+                                    .value(QStringLiteral("status")).toObject();
+    QVERIFY(!cleared.value(QStringLiteral("warning")).isObject());
+}
+
+void CliTest::hostAutostartOnOff()
+{
+    HostEnv host;
+    QVERIFY(host.valid());
+    const CliRun on = runHost(host, {QStringLiteral("autostart"), QStringLiteral("on")});
+    QVERIFY2(on.exitCode == 0, on.err.right(2000).constData());
+    QVERIFY(on.result.value(QStringLiteral("autostart")).toObject().value(QStringLiteral("enabled")).toBool());
+    QVERIFY(on.result.value(QStringLiteral("autostart")).toObject().value(QStringLiteral("matches")).toBool());
+
+    const QJsonObject status = runHost(host, {QStringLiteral("status")}).result
+                                   .value(QStringLiteral("status")).toObject();
+    QVERIFY(status.value(QStringLiteral("autostart")).toObject().value(QStringLiteral("enabled")).toBool());
+
+    const CliRun off = runHost(host, {QStringLiteral("autostart"), QStringLiteral("off")});
+    QVERIFY2(off.exitCode == 0, off.err.right(2000).constData());
+    QVERIFY(!off.result.value(QStringLiteral("autostart")).toObject().value(QStringLiteral("enabled")).toBool());
+
+    QCOMPARE(runHost(host, {QStringLiteral("autostart"), QStringLiteral("maybe")}).exitCode, 2);
+}
+
+void CliTest::hostStop()
+{
+    HostEnv host;
+    QVERIFY(host.valid());
+    QCOMPARE(runHost(host, {QStringLiteral("start")}).exitCode, 0);
+    const qint64 hostPid = host.hostStatus().value(QStringLiteral("hostPid")).toInteger();
+    QVERIFY(hostPid > 0);
+
+    const CliRun stop = runHost(host, {QStringLiteral("stop")});
+    QCOMPARE(stop.exitCode, 0);
+    QVERIFY(host.hostStatus().isEmpty());
+    QVERIFY(!processAlive(hostPid));
+
+    // Stopping a host that is not running is a success.
+    const CliRun again = runHost(host, {QStringLiteral("stop")});
+    QCOMPARE(again.exitCode, 0);
+    QCOMPARE(again.result.value(QStringLiteral("status")).toObject().value(QStringLiteral("hostState")).toString(),
+             QStringLiteral("notRunning"));
 }
 
 void CliTest::cleanupTestCase()

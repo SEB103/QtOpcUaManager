@@ -34,7 +34,11 @@
 #include "serverproject/serverprojectserializer.h"
 #include "serverproject/twinproject.h"
 #include "cancelregistry.h"
+#include "hostcommands.h"
 #include "snapshotrunner.h"
+
+using Cli::fail;
+using Cli::printResult;
 
 /*!
     \namespace Cli
@@ -101,30 +105,6 @@ void printOut(const QByteArray &text)
 {
     std::fwrite(text.constData(), 1, size_t(text.size()), stdout);
     std::fflush(stdout);
-}
-
-/*!
- * \internal
- * \brief Prints the result object of \a command with \a outcome and \a members on stdout.
- */
-void printResult(const QString &command, const QString &outcome, const QJsonObject &members)
-{
-    QJsonObject result = members;
-    result.insert(QStringLiteral("apiVersion"), Cli::kApiVersion);
-    result.insert(QStringLiteral("command"), command);
-    result.insert(QStringLiteral("outcome"), outcome);
-    printOut(QJsonDocument(result).toJson(QJsonDocument::Indented));
-}
-
-/*!
- * \internal
- * \brief Prints an error result for \a command with \a error and returns ExitError.
- */
-int fail(const QString &command, const QString &error)
-{
-    qWarning().noquote() << "error:" << error;
-    printResult(command, QStringLiteral("Error"), {{QStringLiteral("error"), error}});
-    return Cli::ExitError;
 }
 
 /*!
@@ -1052,12 +1032,41 @@ QByteArray usage()
         "  describe-type  Describe a DataType: fields, layout, instances.\n"
         "  read       Read current values; structures are decoded.\n"
         "  export     Write a snapshot of a live subtree.\n"
+        "  host       Control the server host: status, deploy, start, stop, restart,\n"
+        "             clear-warning, autostart on|off.\n"
         "\n"
         "Run 'opcuamanager-cli <command> --help' for the options of a command.\n"
         "stdout carries one JSON result object; log lines go to stderr.\n");
 }
 
 } // namespace
+
+/*!
+    \brief Prints the result object of \a command with \a outcome and \a members on stdout.
+    \param command The command name stored in the result.
+    \param outcome The outcome name stored in the result.
+    \param members Additional result members.
+*/
+void Cli::printResult(const QString &command, const QString &outcome, const QJsonObject &members)
+{
+    QJsonObject result = members;
+    result.insert(QStringLiteral("apiVersion"), Cli::kApiVersion);
+    result.insert(QStringLiteral("command"), command);
+    result.insert(QStringLiteral("outcome"), outcome);
+    printOut(QJsonDocument(result).toJson(QJsonDocument::Indented));
+}
+
+/*!
+    \brief Prints an error result for \a command with \a error and returns ExitError.
+    \param command The command name stored in the result.
+    \param error The error text, also logged as a warning.
+*/
+int Cli::fail(const QString &command, const QString &error)
+{
+    qWarning().noquote() << "error:" << error;
+    printResult(command, QStringLiteral("Error"), {{QStringLiteral("error"), error}});
+    return Cli::ExitError;
+}
 
 /*!
     \brief Installs the message handler that writes log lines to stderr and the log file.
@@ -1115,6 +1124,8 @@ int Cli::run(const QStringList &arguments)
         return runRead(subArguments);
     if (command == QLatin1String("export"))
         return runExport(subArguments);
+    if (command == QLatin1String("host"))
+        return Cli::runHost(subArguments);
     std::fwrite(usage().constData(), 1, size_t(usage().size()), stderr);
     return fail(command, QStringLiteral("unknown command '%1'").arg(command));
 }

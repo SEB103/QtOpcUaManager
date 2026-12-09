@@ -690,6 +690,7 @@ qt_add_executable(tst_cli
 
 target_link_libraries(tst_cli
     PRIVATE
+        ServerHostCore
         ServerProjectCore
         Qt6::Network
         Qt6::OpcUa
@@ -699,10 +700,11 @@ target_link_libraries(tst_cli
 target_compile_definitions(tst_cli
     PRIVATE
         OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+        OPCUA_SERVER_HOST_PATH="$<TARGET_FILE:OpcUaServerHost>"
         OPCUA_CLI_PATH="$<TARGET_FILE:opcuamanager-cli>"
 )
 
-add_dependencies(tst_cli OpcUaServerRuntime opcuamanager-cli)
+add_dependencies(tst_cli OpcUaServerRuntime OpcUaServerHost opcuamanager-cli)
 
 add_test(NAME Cli.Integration COMMAND tst_cli)
 

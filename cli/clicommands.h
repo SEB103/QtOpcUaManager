@@ -1,6 +1,7 @@
 #ifndef CLICOMMANDS_H
 #define CLICOMMANDS_H
 
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 
@@ -21,6 +22,12 @@ enum ExitCode {
     /** The operation was cancelled (Ctrl+C); nothing was written. */
     ExitCancelled = 3
 };
+
+/** Prints the JSON result of \a command with \a outcome and \a members on stdout. */
+void printResult(const QString &command, const QString &outcome, const QJsonObject &members);
+
+/** Prints an error result for \a command and returns ExitError. */
+int fail(const QString &command, const QString &error);
 
 /** Installs the message handler that writes log lines to stderr and the log file. */
 void installMessageHandler();
