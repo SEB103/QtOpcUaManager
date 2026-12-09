@@ -110,6 +110,9 @@ private slots:
     /*! A runtime that exits with code 5 is reported as "port in use". */
     void exitCode5StateText();
 
+    /*! A deploy is refused only when Studio's running server uses the deployed project's port. */
+    void deployGuardComparesRunningPort();
+
     /*! The firewall command names this installation's runtime executable. */
     void firewallCommandContainsRuntimePath();
 
@@ -118,7 +121,7 @@ private slots:
 
 private:
     /*! Saves a project named \a name on kPort and opens it in \a studio. */
-    bool openProjectOn(ServerStudio &studio, const QString &name);
+    bool openProjectOn(ServerStudio &studio, const QString &name, quint16 port = kPort);
 
     /*! Terminates the host (if any) listening on the test pipe and its runtime. */
     void killHost();
@@ -207,11 +210,11 @@ void ServerHostControllerTest::cleanup()
     m_dir.reset();
 }
 
-bool ServerHostControllerTest::openProjectOn(ServerStudio &studio, const QString &name)
+bool ServerHostControllerTest::openProjectOn(ServerStudio &studio, const QString &name, quint16 port)
 {
     ServerProject::ProjectData project;
     project.displayName = name;
-    project.server.endpoint.port = kPort;
+    project.server.endpoint.port = port;
     project.namespaces.append({QStringLiteral("urn:opcuamanager:hostctrl")});
     const QString file = QDir(m_dir->path()).filePath(name + QStringLiteral(".uaserver"));
     return ServerProject::Serializer::save(file, project).ok && studio.openProject(file);
@@ -273,6 +276,36 @@ void ServerHostControllerTest::exitCode5StateText()
     QVERIFY(studio.stateText().contains(QStringLiteral("48471")));
     QVERIFY(studio.stateText().contains(QStringLiteral("already in use")));
     QCOMPARE(conflict.count(), 0); // no host runs, so this is a plain bind failure
+}
+
+void ServerHostControllerTest::deployGuardComparesRunningPort()
+{
+    constexpr quint16 kOtherPort = 48472;
+    ServerStudio studio;
+    ServerHostController controller(&studio);
+    QVERIFY(openProjectOn(studio, QStringLiteral("GuardRun")));
+    controller.open(); // keeps the status live through the subscription
+    studio.startServer();
+    QTRY_VERIFY_WITH_TIMEOUT(studio.running(), kWaitMs);
+    QCOMPARE(studio.runtimePort(), int(kPort));
+
+    // Another port than the one Studio serves: not refused, the host takes the project.
+    QVERIFY(openProjectOn(studio, QStringLiteral("GuardOther"), kOtherPort));
+    QSignalSpy notes(&studio, &ServerStudio::notification);
+    controller.deployCurrentProject();
+    QTRY_COMPARE_WITH_TIMEOUT(controller.projectName(), QStringLiteral("GuardOther"), kWaitMs);
+    QTRY_COMPARE_WITH_TIMEOUT(controller.stateText(), QStringLiteral("Running"), kWaitMs);
+
+    // The port Studio serves: refused with a warning naming it; the host keeps its project.
+    QVERIFY(openProjectOn(studio, QStringLiteral("GuardSame"), kPort));
+    notes.clear();
+    controller.deployCurrentProject();
+    QCOMPARE(controller.projectName(), QStringLiteral("GuardOther"));
+    QVERIFY(!notes.isEmpty());
+    QVERIFY(notes.last().at(1).toString().contains(QStringLiteral("48471")));
+    studio.stop();
+    QTRY_VERIFY_WITH_TIMEOUT(!studio.running() && !studio.busy(), kWaitMs);
+    controller.close();
 }
 
 void ServerHostControllerTest::firewallCommandContainsRuntimePath()

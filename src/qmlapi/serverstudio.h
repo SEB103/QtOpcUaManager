@@ -107,6 +107,8 @@ public:
     QString twinSummary() const { return isTwin() ? m_twinSummary : QString(); }
     QString projectName() const { return m_project.displayName; }
     QString projectPath() const { return m_projectPath; }
+    /** Port the Studio runtime is serving or starting on; 0 while it is not running. */
+    int runtimePort() const;
     /** Returns a copy of the in-memory project (also with unsaved edits). */
     ServerProject::ProjectData projectData() const { return m_project; }
     bool dirty() const { return m_dirty; }

@@ -1220,12 +1220,8 @@ Pane {
         onAccepted: cppServerStudio.exportNodeSet(selectedFile)
     }
 
-    // Guards operations that replace the current project (new, open, import)
-    // when it has unsaved changes.
     AutostartServerDialog {
         id: autostartDialog
-
-        darkTheme: studio.darkTheme
     }
 
     // Shown when Studio's own server would collide with the autostart host's port.
@@ -1279,6 +1275,8 @@ Pane {
         }
     }
 
+    // Guards operations that replace the current project (new, open, import)
+    // when it has unsaved changes.
     Dialog {
         id: unsavedDialog
 

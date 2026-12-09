@@ -133,7 +133,7 @@
 <context>
     <name>AutostartServerDialog</name>
     <message>
-        <location filename="../qml/AutostartServerDialog.qml" line="+34"/>
+        <location filename="../qml/AutostartServerDialog.qml" line="+31"/>
         <source>Autostart server</source>
         <translation>Server con avvio automatico</translation>
     </message>
@@ -193,7 +193,12 @@
         <translation>Ignora</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+13"/>
+        <source>Working</source>
+        <translation>In corso</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Deploy current project</source>
         <translation>Distribuisci il progetto corrente</translation>
     </message>
@@ -263,7 +268,12 @@
         <translation>Mostra comando</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+16"/>
+        <source>Firewall command</source>
+        <translation>Comando del firewall</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Copy</source>
         <translation>Copia</translation>
     </message>
@@ -2204,7 +2214,7 @@
 <context>
     <name>ServerHostController</name>
     <message>
-        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+176"/>
+        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+183"/>
         <source>Not running</source>
         <translation>Non in esecuzione</translation>
     </message>
@@ -2249,29 +2259,29 @@
         <translation>La distribuzione di “%1” non è riuscita: %2. Il progetto precedente resta in esecuzione.</translation>
     </message>
     <message>
-        <location line="+312"/>
+        <location line="+314"/>
         <location line="+59"/>
         <location line="+35"/>
-        <location line="+48"/>
+        <location line="+52"/>
         <source>The running server host is a different version (%1); stop it and start this one.</source>
         <translation>L’host del server in esecuzione è di un’altra versione (%1); arrestarlo e avviare questo.</translation>
     </message>
     <message>
-        <location line="-141"/>
+        <location line="-145"/>
         <location line="+59"/>
         <location line="+35"/>
-        <location line="+48"/>
+        <location line="+52"/>
         <source>unknown</source>
         <translation>sconosciuta</translation>
     </message>
     <message>
-        <location line="-135"/>
-        <location line="+261"/>
+        <location line="-139"/>
+        <location line="+275"/>
         <source>OpcUaServerHost.exe was not found next to the application.</source>
         <translation>OpcUaServerHost.exe non è stato trovato accanto all’applicazione.</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="-271"/>
         <source>Cannot start %1.</source>
         <translation>Impossibile avviare %1.</translation>
     </message>
@@ -2306,12 +2316,12 @@
         <translation>Impossibile applicare il progetto: %1</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <source>Create or open a server project first.</source>
         <translation>Crea o apri prima un progetto server.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Stop the Studio server first: it uses port %1.</source>
         <translation>Arresta prima il server di Studio: usa la porta %1.</translation>
     </message>
@@ -2322,20 +2332,20 @@
     </message>
     <message>
         <location line="+3"/>
-        <location line="+15"/>
-        <location line="+43"/>
-        <location line="+9"/>
+        <location line="+17"/>
+        <location line="+45"/>
+        <location line="+11"/>
         <location line="+10"/>
         <location line="+2"/>
-        <location line="+16"/>
+        <location line="+18"/>
         <location line="+5"/>
-        <location line="+16"/>
+        <location line="+18"/>
         <location line="+6"/>
         <source>Autostart server: %1</source>
         <translation>Server con avvio automatico: %1</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-88"/>
         <source>The host refused to stop.</source>
         <translation>L’host ha rifiutato di arrestarsi.</translation>
     </message>
@@ -2345,7 +2355,7 @@
         <translation>L’host del server non si è arrestato entro 8 s.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+27"/>
         <source>The server host is not running.</source>
         <translation>L’host del server non è in esecuzione.</translation>
     </message>
@@ -2355,7 +2365,7 @@
         <translation>L’host ha rifiutato la richiesta.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Cannot clear the warning.</source>
         <translation>Impossibile cancellare l’avviso.</translation>
     </message>
@@ -2502,7 +2512,7 @@
         <translation>Sconosciuto</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+38"/>
         <source>No diagnostics (server stopped).</source>
         <translation>Nessuna diagnostica (server arrestato).</translation>
     </message>
@@ -3121,12 +3131,12 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+175"/>
+        <location line="+171"/>
         <source>Autostart server...</source>
         <translation>Server con avvio automatico…</translation>
     </message>
     <message>
-        <location line="-146"/>
+        <location line="-142"/>
         <source>Configuration changed — restart the server to apply the changes.</source>
         <translation>Configurazione modificata — riavvia il server per applicare le modifiche.</translation>
     </message>
@@ -3196,7 +3206,7 @@
         <translation>Esporta NodeSet2</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+22"/>
         <source>Port in use</source>
         <translation>Porta in uso</translation>
     </message>
@@ -3216,7 +3226,7 @@
         <translation>Annulla</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Unsaved changes</source>
         <translation>Modifiche non salvate</translation>
     </message>

@@ -25,9 +25,6 @@ import Base as Base
 Dialog {
     id: root
 
-    /*! Whether the surrounding window uses the dark Material theme. */
-    property bool darkTheme: false
-
     /*! Whether the firewall command is shown for copying. */
     property bool commandVisible: false
 
@@ -142,6 +139,7 @@ Dialog {
 
             BusyIndicator {
                 running: cppServerHost.busy
+                Accessible.name: qsTr("Working")
                 visible: running
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
@@ -255,6 +253,7 @@ Dialog {
 
                     Layout.fillWidth: true
                     readOnly: true
+                    Accessible.name: qsTr("Firewall command")
                     selectByMouse: true
                     wrapMode: TextEdit.WrapAnywhere
                     font.family: "Consolas"

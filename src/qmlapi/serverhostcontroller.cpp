@@ -160,7 +160,14 @@ ServerHostController::ServerHostController(ServerStudio *studio, QObject *parent
     });
 }
 
-ServerHostController::~ServerHostController() = default;
+ServerHostController::~ServerHostController()
+{
+    // A still running netsh listing must not outlive its QProcess.
+    if (m_netsh && m_netsh->state() != QProcess::NotRunning) {
+        m_netsh->kill();
+        m_netsh->waitForFinished(1000);
+    }
+}
 
 bool ServerHostController::hostRunning() const
 {
@@ -493,25 +500,27 @@ void ServerHostController::startFirewallCheck()
 #ifdef Q_OS_WIN
     if (m_netsh && m_netsh->state() != QProcess::NotRunning)
         return;
-    if (!m_netsh)
+    if (!m_netsh) {
+        // One persistent wiring; every run reuses it.
         m_netsh = new QProcess(this);
-    m_netsh->setProcessChannelMode(QProcess::MergedChannels);
-    connect(m_netsh, &QProcess::finished, this, [this, runtime](int exitCode, QProcess::ExitStatus status) {
-        const QString output = QString::fromLocal8Bit(m_netsh->readAllStandardOutput());
-        const bool hint = status == QProcess::NormalExit && exitCode == 0
-                          && evaluateFirewallOutput(output, runtime) == FirewallCheck::NoRule;
-        if (hint != m_firewallHint) {
-            m_firewallHint = hint;
-            emit changed();
-        }
-    }, Qt::SingleShotConnection);
-    // A failed start (netsh missing) keeps the hint hidden.
-    connect(m_netsh, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (error == QProcess::FailedToStart && m_firewallHint) {
-            m_firewallHint = false;
-            emit changed();
-        }
-    }, Qt::SingleShotConnection);
+        m_netsh->setProcessChannelMode(QProcess::MergedChannels);
+        connect(m_netsh, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+            const QString output = QString::fromLocal8Bit(m_netsh->readAllStandardOutput());
+            const bool hint = status == QProcess::NormalExit && exitCode == 0
+                              && evaluateFirewallOutput(output, runtimeExecutablePath()) == FirewallCheck::NoRule;
+            if (hint != m_firewallHint) {
+                m_firewallHint = hint;
+                emit changed();
+            }
+        });
+        // A failed start (netsh missing) keeps the hint hidden.
+        connect(m_netsh, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart && m_firewallHint) {
+                m_firewallHint = false;
+                emit changed();
+            }
+        });
+    }
     m_netsh->start(QStringLiteral("netsh"),
                    {QStringLiteral("advfirewall"), QStringLiteral("firewall"), QStringLiteral("show"),
                     QStringLiteral("rule"), QStringLiteral("name=all"), QStringLiteral("verbose")});
@@ -696,15 +705,19 @@ bool ServerHostController::deployOffline(QString *error)
  */
 void ServerHostController::deployCurrentProject()
 {
+    if (m_busy)
+        return;
     if (!m_studio->hasProject()) {
         m_studio->postNotification(Diagnostics::Warning, [this] {
             return tr("Create or open a server project first.");
         });
         return;
     }
-    if ((m_studio->running() || m_studio->busy()) && m_studio->port() == m_studio->projectData().server.endpoint.port) {
-        m_studio->postNotification(Diagnostics::Warning, [this] {
-            return tr("Stop the Studio server first: it uses port %1.").arg(m_studio->port());
+    // Compare with the port Studio's runtime actually serves, not with the open project's.
+    const int runtimePort = m_studio->runtimePort();
+    if (runtimePort != 0 && runtimePort == m_studio->projectData().server.endpoint.port) {
+        m_studio->postNotification(Diagnostics::Warning, [runtimePort] {
+            return tr("Stop the Studio server first: it uses port %1.").arg(runtimePort);
         });
         return;
     }
@@ -733,6 +746,8 @@ void ServerHostController::deployCurrentProject()
  */
 void ServerHostController::start()
 {
+    if (m_busy)
+        return;
     setBusy(true);
     QString error;
     const bool ok = startHost(&error);
@@ -750,6 +765,8 @@ void ServerHostController::start()
  */
 void ServerHostController::stop()
 {
+    if (m_busy)
+        return;
     const Probe now = probe(2000);
     if (!now.up) {
         refresh();
@@ -790,6 +807,8 @@ void ServerHostController::stop()
  */
 void ServerHostController::restart()
 {
+    if (m_busy)
+        return;
     if (!m_up) {
         notifyError(tr("Autostart server: %1").arg(tr("The server host is not running.")));
         return;
@@ -814,6 +833,8 @@ void ServerHostController::restart()
  */
 void ServerHostController::clearWarning()
 {
+    if (m_busy)
+        return;
     if (m_up) {
         ServerHost::HostClient client;
         QString error;
@@ -838,6 +859,8 @@ void ServerHostController::clearWarning()
  */
 void ServerHostController::setAutostart(bool enabled)
 {
+    if (m_busy)
+        return;
     const QString exe = hostExecutablePath();
     if (enabled && exe.isEmpty()) {
         notifyError(tr("Autostart server: %1").arg(tr("OpcUaServerHost.exe was not found next to the application.")));

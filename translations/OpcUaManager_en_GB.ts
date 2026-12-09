@@ -133,7 +133,7 @@
 <context>
     <name>AutostartServerDialog</name>
     <message>
-        <location filename="../qml/AutostartServerDialog.qml" line="+34"/>
+        <location filename="../qml/AutostartServerDialog.qml" line="+31"/>
         <source>Autostart server</source>
         <translation>Autostart server</translation>
     </message>
@@ -193,7 +193,12 @@
         <translation>Dismiss</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+13"/>
+        <source>Working</source>
+        <translation>Working</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Deploy current project</source>
         <translation>Deploy current project</translation>
     </message>
@@ -263,7 +268,12 @@
         <translation>Show command</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+16"/>
+        <source>Firewall command</source>
+        <translation>Firewall command</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Copy</source>
         <translation>Copy</translation>
     </message>
@@ -2204,7 +2214,7 @@
 <context>
     <name>ServerHostController</name>
     <message>
-        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+176"/>
+        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+183"/>
         <source>Not running</source>
         <translation>Not running</translation>
     </message>
@@ -2249,29 +2259,29 @@
         <translation>Deploy of &quot;%1&quot; failed: %2. Running the previous project.</translation>
     </message>
     <message>
-        <location line="+312"/>
+        <location line="+314"/>
         <location line="+59"/>
         <location line="+35"/>
-        <location line="+48"/>
+        <location line="+52"/>
         <source>The running server host is a different version (%1); stop it and start this one.</source>
         <translation>The running server host is a different version (%1); stop it and start this one.</translation>
     </message>
     <message>
-        <location line="-141"/>
+        <location line="-145"/>
         <location line="+59"/>
         <location line="+35"/>
-        <location line="+48"/>
+        <location line="+52"/>
         <source>unknown</source>
         <translation>unknown</translation>
     </message>
     <message>
-        <location line="-135"/>
-        <location line="+261"/>
+        <location line="-139"/>
+        <location line="+275"/>
         <source>OpcUaServerHost.exe was not found next to the application.</source>
         <translation>OpcUaServerHost.exe was not found next to the application.</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="-271"/>
         <source>Cannot start %1.</source>
         <translation>Cannot start %1.</translation>
     </message>
@@ -2306,12 +2316,12 @@
         <translation>Cannot commit the project: %1</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <source>Create or open a server project first.</source>
         <translation>Create or open a server project first.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Stop the Studio server first: it uses port %1.</source>
         <translation>Stop the Studio server first: it uses port %1.</translation>
     </message>
@@ -2322,20 +2332,20 @@
     </message>
     <message>
         <location line="+3"/>
-        <location line="+15"/>
-        <location line="+43"/>
-        <location line="+9"/>
+        <location line="+17"/>
+        <location line="+45"/>
+        <location line="+11"/>
         <location line="+10"/>
         <location line="+2"/>
-        <location line="+16"/>
+        <location line="+18"/>
         <location line="+5"/>
-        <location line="+16"/>
+        <location line="+18"/>
         <location line="+6"/>
         <source>Autostart server: %1</source>
         <translation>Autostart server: %1</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-88"/>
         <source>The host refused to stop.</source>
         <translation>The host refused to stop.</translation>
     </message>
@@ -2345,7 +2355,7 @@
         <translation>The server host did not stop within 8 s.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+27"/>
         <source>The server host is not running.</source>
         <translation>The server host is not running.</translation>
     </message>
@@ -2355,7 +2365,7 @@
         <translation>The host refused the request.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Cannot clear the warning.</source>
         <translation>Cannot clear the warning.</translation>
     </message>
@@ -2502,7 +2512,7 @@
         <translation>Unknown</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+38"/>
         <source>No diagnostics (server stopped).</source>
         <translation>No diagnostics (server stopped).</translation>
     </message>
@@ -3121,12 +3131,12 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+175"/>
+        <location line="+171"/>
         <source>Autostart server...</source>
         <translation>Autostart server...</translation>
     </message>
     <message>
-        <location line="-146"/>
+        <location line="-142"/>
         <source>Configuration changed — restart the server to apply the changes.</source>
         <translation>Configuration changed — restart the server to apply the changes.</translation>
     </message>
@@ -3196,7 +3206,7 @@
         <translation>Export NodeSet2</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+22"/>
         <source>Port in use</source>
         <translation>Port in use</translation>
     </message>
@@ -3216,7 +3226,7 @@
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Unsaved changes</source>
         <translation>Unsaved changes</translation>
     </message>

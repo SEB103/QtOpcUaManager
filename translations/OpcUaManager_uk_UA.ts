@@ -134,7 +134,7 @@
 <context>
     <name>AutostartServerDialog</name>
     <message>
-        <location filename="../qml/AutostartServerDialog.qml" line="+34"/>
+        <location filename="../qml/AutostartServerDialog.qml" line="+31"/>
         <source>Autostart server</source>
         <translation>Сервер автозапуску</translation>
     </message>
@@ -194,7 +194,12 @@
         <translation>Закрити</translation>
     </message>
     <message>
-        <location line="+18"/>
+        <location line="+13"/>
+        <source>Working</source>
+        <translation>Виконується</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Deploy current project</source>
         <translation>Розгорнути поточний проект</translation>
     </message>
@@ -264,7 +269,12 @@
         <translation>Показати команду</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+16"/>
+        <source>Firewall command</source>
+        <translation>Команда брандмауера</translation>
+    </message>
+    <message>
+        <location line="+13"/>
         <source>Copy</source>
         <translation>Копіювати</translation>
     </message>
@@ -2210,7 +2220,7 @@
 <context>
     <name>ServerHostController</name>
     <message>
-        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+176"/>
+        <location filename="../src/qmlapi/serverhostcontroller.cpp" line="+183"/>
         <source>Not running</source>
         <translation>Не запущено</translation>
     </message>
@@ -2255,29 +2265,29 @@
         <translation>Не вдалося розгорнути «%1»: %2. Продовжує працювати попередній проект.</translation>
     </message>
     <message>
-        <location line="+312"/>
+        <location line="+314"/>
         <location line="+59"/>
         <location line="+35"/>
-        <location line="+48"/>
+        <location line="+52"/>
         <source>The running server host is a different version (%1); stop it and start this one.</source>
         <translation>Запущений хост сервера має іншу версію (%1); зупиніть його та запустіть цей.</translation>
     </message>
     <message>
-        <location line="-141"/>
+        <location line="-145"/>
         <location line="+59"/>
         <location line="+35"/>
-        <location line="+48"/>
+        <location line="+52"/>
         <source>unknown</source>
         <translation>невідома</translation>
     </message>
     <message>
-        <location line="-135"/>
-        <location line="+261"/>
+        <location line="-139"/>
+        <location line="+275"/>
         <source>OpcUaServerHost.exe was not found next to the application.</source>
         <translation>OpcUaServerHost.exe не знайдено поруч із застосунком.</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="-271"/>
         <source>Cannot start %1.</source>
         <translation>Не вдалося запустити %1.</translation>
     </message>
@@ -2312,12 +2322,12 @@
         <translation>Не вдалося зафіксувати проект: %1</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+19"/>
         <source>Create or open a server project first.</source>
         <translation>Спочатку створіть або відкрийте проект сервера.</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>Stop the Studio server first: it uses port %1.</source>
         <translation>Спочатку зупиніть сервер Studio: він використовує порт %1.</translation>
     </message>
@@ -2328,20 +2338,20 @@
     </message>
     <message>
         <location line="+3"/>
-        <location line="+15"/>
-        <location line="+43"/>
-        <location line="+9"/>
+        <location line="+17"/>
+        <location line="+45"/>
+        <location line="+11"/>
         <location line="+10"/>
         <location line="+2"/>
-        <location line="+16"/>
+        <location line="+18"/>
         <location line="+5"/>
-        <location line="+16"/>
+        <location line="+18"/>
         <location line="+6"/>
         <source>Autostart server: %1</source>
         <translation>Сервер автозапуску: %1</translation>
     </message>
     <message>
-        <location line="-82"/>
+        <location line="-88"/>
         <source>The host refused to stop.</source>
         <translation>Хост відмовився зупинятися.</translation>
     </message>
@@ -2351,7 +2361,7 @@
         <translation>Хост сервера не зупинився протягом 8 с.</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+27"/>
         <source>The server host is not running.</source>
         <translation>Хост сервера не запущено.</translation>
     </message>
@@ -2361,7 +2371,7 @@
         <translation>Хост відхилив запит.</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+22"/>
         <source>Cannot clear the warning.</source>
         <translation>Не вдалося скинути попередження.</translation>
     </message>
@@ -2508,7 +2518,7 @@
         <translation>Невідомо</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+38"/>
         <source>No diagnostics (server stopped).</source>
         <translation>Немає діагностики (сервер зупинено).</translation>
     </message>
@@ -3127,12 +3137,12 @@
     </message>
     <message>
         <location line="+5"/>
-        <location line="+175"/>
+        <location line="+171"/>
         <source>Autostart server...</source>
         <translation>Сервер автозапуску…</translation>
     </message>
     <message>
-        <location line="-146"/>
+        <location line="-142"/>
         <source>Configuration changed — restart the server to apply the changes.</source>
         <translation>Конфігурацію змінено — перезапустіть сервер, щоб застосувати зміни.</translation>
     </message>
@@ -3202,7 +3212,7 @@
         <translation>Експорт NodeSet2</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+22"/>
         <source>Port in use</source>
         <translation>Порт зайнято</translation>
     </message>
@@ -3222,7 +3232,7 @@
         <translation>Скасувати</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <source>Unsaved changes</source>
         <translation>Незбережені зміни</translation>
     </message>

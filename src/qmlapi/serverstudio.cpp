@@ -375,6 +375,18 @@ QString ServerStudio::stateText() const
     return tr("Unknown");
 }
 
+/*!
+ * rief Returns the port the Studio runtime was started on while it runs or starts, else 0.
+ */
+int ServerStudio::runtimePort() const
+{
+    const ServerRuntimeController::State s = m_controller.state();
+    const bool active = s == ServerRuntimeController::State::Starting
+                        || s == ServerRuntimeController::State::Running
+                        || s == ServerRuntimeController::State::Stopping;
+    return active ? m_controller.port() : 0;
+}
+
 QString ServerStudio::endpointUrl() const
 {
     return m_controller.endpointUrl();
