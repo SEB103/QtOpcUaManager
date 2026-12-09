@@ -53,6 +53,20 @@ private slots:
     void concurrentStageIsRejected();
     /*! recoverSlot repairs an interrupted swap and clears staging. */
     void recoverAfterInterruptedSwap();
+    /*! loadStaged keeps the source path recorded at stage time. */
+    void loadStagedPreservesSourcePath();
+    /*! loadStaged rejects paths that are not direct children of staging/ and accepts a trailing slash. */
+    void loadStagedPathVariants();
+    /*! A twin snapshot named like a slot file is rejected up front. */
+    void stageTwinRejectsReservedSnapshotName();
+    /*! A crash between current->previous and staging->current is repaired with the right state. */
+    void recoverAfterInterruptedCommit();
+    /*! Directories swapped but state.json stale: the state is re-derived from the directories. */
+    void recoverAfterSwapBeforeSave();
+    /*! previous.old leftovers are deleted or restored depending on previous/. */
+    void recoverPreviousOld();
+    /*! A rollback warning carries the failed project's source path. */
+    void rollbackWarningKeepsSourcePath();
 
 private:
     /*! Builds a valid designed project named \a name. */
@@ -406,6 +420,153 @@ void ServerHostCoreTest::recoverAfterInterruptedSwap()
     QVERIFY(state.current);
     QCOMPARE(state.current->name, QStringLiteral("A"));
     QVERIFY(!state.previous);
+}
+
+void ServerHostCoreTest::loadStagedPreservesSourcePath()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    const StageResult r = stageProject(slot.path(), makeProject(QStringLiteral("A")),
+                                       QStringLiteral("C:/src/a.uaserver"));
+    QVERIFY(r.ok);
+    const StageResult again = loadStaged(slot.path(), r.stagingDir);
+    QVERIFY2(again.ok, qPrintable(again.error));
+    QCOMPARE(again.project.sourcePath, QStringLiteral("C:/src/a.uaserver"));
+    QCOMPARE(again.project.deployedAt, r.project.deployedAt);
+    QCOMPARE(int(again.project.port), 4850);
+}
+
+void ServerHostCoreTest::loadStagedPathVariants()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    const StageResult r = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(r.ok);
+    QVERIFY(QDir().mkpath(slot.filePath(QStringLiteral("x"))));
+    QVERIFY(ServerProject::Serializer::save(slot.filePath(QStringLiteral("x/project.uaserver")),
+                                            makeProject(QStringLiteral("X"))).ok);
+    QVERIFY(QDir().mkpath(slot.filePath(QStringLiteral("staging-evil/x"))));
+
+    QVERIFY(!loadStaged(slot.path(), slot.filePath(QStringLiteral("staging"))).ok);
+    QVERIFY(!loadStaged(slot.path(), slot.filePath(QStringLiteral("staging/../x"))).ok);
+    QVERIFY(!loadStaged(slot.path(), slot.filePath(QStringLiteral("staging-evil/x"))).ok);
+    QVERIFY(loadStaged(slot.path(), r.stagingDir + QLatin1Char('/')).ok);
+}
+
+void ServerHostCoreTest::stageTwinRejectsReservedSnapshotName()
+{
+    QTemporaryDir slot;
+    QTemporaryDir elsewhere;
+    QVERIFY(slot.isValid() && elsewhere.isValid());
+    for (const QString &name : {QStringLiteral("project.uaserver"), QStringLiteral("deploy.json")}) {
+        const QString path = elsewhere.filePath(name);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{}");
+        file.close();
+        ServerProject::ProjectData twin;
+        twin.displayName = QStringLiteral("Twin");
+        twin.twin.snapshotPath = path;
+        const StageResult r = stageProject(slot.path(), twin, {});
+        QVERIFY(!r.ok);
+        QVERIFY(r.error.contains(name));
+    }
+}
+
+void ServerHostCoreTest::recoverAfterInterruptedCommit()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    QString error;
+    const StageResult older = stageProject(slot.path(), makeProject(QStringLiteral("Older")), {});
+    QVERIFY(older.ok && commitStaged(slot.path(), older, &error));
+    const StageResult a = stageProject(slot.path(), makeProject(QStringLiteral("A")),
+                                       QStringLiteral("C:/src/a.uaserver"));
+    QVERIFY(a.ok && commitStaged(slot.path(), a, &error));
+    QVERIFY(markProvenReady(slot.path()));
+
+    // Simulate the crash: previous/ holds A, current/ is missing, state is stale.
+    QVERIFY(QDir(slot.filePath(QStringLiteral("previous"))).removeRecursively());
+    QVERIFY(QDir(slot.path()).rename(QStringLiteral("current"), QStringLiteral("previous")));
+
+    recoverSlot(slot.path());
+    QVERIFY(QFileInfo::exists(currentProjectFile(slot.path())));
+    QVERIFY(!QFileInfo::exists(slot.filePath(QStringLiteral("previous"))));
+    const SlotState state = loadSlotState(slot.path());
+    QVERIFY(state.current);
+    QCOMPARE(state.current->name, QStringLiteral("A"));
+    QCOMPARE(state.current->sourcePath, QStringLiteral("C:/src/a.uaserver"));
+    QVERIFY(state.current->provenReady);
+    QVERIFY(!state.previous);
+}
+
+void ServerHostCoreTest::recoverAfterSwapBeforeSave()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    QString error;
+    const StageResult older = stageProject(slot.path(), makeProject(QStringLiteral("Older")), {});
+    QVERIFY(older.ok && commitStaged(slot.path(), older, &error));
+    QVERIFY(markProvenReady(slot.path()));
+    QFile stateFile(slot.filePath(QStringLiteral("state.json")));
+    QVERIFY(stateFile.open(QIODevice::ReadOnly));
+    const QByteArray oldState = stateFile.readAll();
+    stateFile.close();
+
+    const StageResult a = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(a.ok && commitStaged(slot.path(), a, &error));
+    QVERIFY(stateFile.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    stateFile.write(oldState);
+    stateFile.close();
+
+    recoverSlot(slot.path());
+    const SlotState state = loadSlotState(slot.path());
+    QVERIFY(state.current && state.previous);
+    QCOMPARE(state.current->name, QStringLiteral("A"));
+    QVERIFY(!state.current->provenReady);
+    QCOMPARE(state.previous->name, QStringLiteral("Older"));
+}
+
+void ServerHostCoreTest::recoverPreviousOld()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    QString error;
+    const StageResult a = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(a.ok && commitStaged(slot.path(), a, &error));
+    const StageResult b = stageProject(slot.path(), makeProject(QStringLiteral("B")), {});
+    QVERIFY(b.ok && commitStaged(slot.path(), b, &error));
+
+    // previous/ missing, previous.old present: restored.
+    QDir dir(slot.path());
+    QVERIFY(dir.rename(QStringLiteral("previous"), QStringLiteral("previous.old")));
+    recoverSlot(slot.path());
+    QVERIFY(QFileInfo::exists(slot.filePath(QStringLiteral("previous"))));
+    QVERIFY(!QFileInfo::exists(slot.filePath(QStringLiteral("previous.old"))));
+    QCOMPARE(loadSlotState(slot.path()).previous->name, QStringLiteral("A"));
+
+    // both present: previous.old is dropped.
+    QVERIFY(QDir().mkpath(slot.filePath(QStringLiteral("previous.old/junk"))));
+    recoverSlot(slot.path());
+    QVERIFY(!QFileInfo::exists(slot.filePath(QStringLiteral("previous.old"))));
+    QVERIFY(QFileInfo::exists(slot.filePath(QStringLiteral("previous"))));
+}
+
+void ServerHostCoreTest::rollbackWarningKeepsSourcePath()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    QString error;
+    const StageResult a = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(a.ok && commitStaged(slot.path(), a, &error));
+    const StageResult b = stageProject(slot.path(), makeProject(QStringLiteral("B")),
+                                       QStringLiteral("C:/src/b.uaserver"));
+    QVERIFY(b.ok);
+    // The host only knows the staging directory.
+    const StageResult viaHost = loadStaged(slot.path(), b.stagingDir);
+    QVERIFY(viaHost.ok && commitStaged(slot.path(), viaHost, &error));
+    QVERIFY(rollBackFailedDeploy(slot.path(), QStringLiteral("boom"), &error));
+    QCOMPARE(loadSlotState(slot.path()).warning->sourcePath, QStringLiteral("C:/src/b.uaserver"));
 }
 
 QTEST_GUILESS_MAIN(ServerHostCoreTest)

@@ -27,7 +27,7 @@ QString currentProjectFile(const QString &slotDir);
 StageResult stageProject(const QString &slotDir, const ServerProject::ProjectData &project,
                          const QString &sourcePath);
 
-/** Rebuilds a StageResult from an already staged directory; !ok if it is outside <slot>/staging/ or does not load. */
+/** Rebuilds a StageResult from a staged directory using its deploy.json sidecar; !ok if it is not a direct child of <slot>/staging/, lacks the sidecar or does not load. */
 StageResult loadStaged(const QString &slotDir, const QString &stagingDir);
 
 /** Takes the per-slot deploy lock; returns null if it was not acquired within \a timeoutMs. */
@@ -45,8 +45,8 @@ bool markProvenReady(const QString &slotDir);
 /** Removes the recorded deploy warning. */
 bool clearWarning(const QString &slotDir);
 
-/** Deletes stale staging directories and repairs an interrupted current/previous swap. */
-void recoverSlot(const QString &slotDir);
+/** Deletes staging leftovers, repairs an interrupted swap or rollback and re-derives state.json from the slot directories; false if a repair step or the save failed (details in \a error). */
+bool recoverSlot(const QString &slotDir, QString *error = nullptr);
 
 } // namespace ServerHost
 

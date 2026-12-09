@@ -4,6 +4,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QThread>
 #include <QUuid>
 
 #include "serverproject/serverprojectserializer.h"
@@ -25,6 +29,15 @@ QString projectFileName()
 
 /*!
  * \internal
+ * \brief Returns the file name of the deployment sidecar inside a slot subdirectory.
+ */
+QString sidecarFileName()
+{
+    return QStringLiteral("deploy.json");
+}
+
+/*!
+ * \internal
  * \brief Returns <slot>/\a name.
  */
 QString slotSub(const QString &slotDir, const QString &name)
@@ -42,13 +55,89 @@ bool removeTree(const QString &path)
         return true;
     return QDir(path).removeRecursively() && !QFileInfo::exists(path);
 }
+/*!
+ * \internal
+ * \brief Renames directory \a from to \a to, retrying briefly on failure.
+ *
+ * On Windows a virus scanner or indexer can hold a freshly written file open for a few
+ * milliseconds, which makes the directory rename fail transiently. The retries (up to
+ * about one second) ride that out; a persistent failure (a file really in use) still returns false.
+ */
+bool renameDir(const QString &from, const QString &to)
+{
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        if (QDir().rename(from, to))
+            return true;
+        QThread::msleep(50);
+    }
+    return false;
+}
+
+/*!
+ * \internal
+ * \brief Renames the slot subdirectory \a from to \a to (both relative to \a slotDir).
+ */
+bool renameSub(const QString &slotDir, const QString &from, const QString &to)
+{
+    return renameDir(QDir(slotDir).filePath(from), QDir(slotDir).filePath(to));
+}
+
+/*!
+ * \internal
+ * \brief Writes the deployment sidecar (name, source, port, twin flag, stage time) into \a dir.
+ *
+ * provenReady is deliberately not stored; it only lives in state.json.
+ */
+bool writeSidecar(const QString &dir, const DeployedProject &p, QString *error)
+{
+    QSaveFile file(QDir(dir).filePath(sidecarFileName()));
+    if (!file.open(QIODevice::WriteOnly)) {
+        *error = QStringLiteral("cannot write %1: %2").arg(file.fileName(), file.errorString());
+        return false;
+    }
+    const QJsonObject o{
+        {QStringLiteral("name"), p.name},
+        {QStringLiteral("sourcePath"), p.sourcePath},
+        {QStringLiteral("port"), int(p.port)},
+        {QStringLiteral("isTwin"), p.isTwin},
+        {QStringLiteral("deployedAt"), p.deployedAt.toString(Qt::ISODateWithMs)},
+    };
+    file.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
+    if (!file.commit()) {
+        *error = QStringLiteral("cannot commit %1: %2").arg(file.fileName(), file.errorString());
+        return false;
+    }
+    return true;
+}
+
+/*!
+ * \internal
+ * \brief Reads the deployment sidecar of \a dir; false if it is missing or unreadable.
+ */
+bool readSidecar(const QString &dir, DeployedProject *p)
+{
+    QFile file(QDir(dir).filePath(sidecarFileName()));
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return false;
+    const QJsonObject o = doc.object();
+    p->name = o.value(QStringLiteral("name")).toString();
+    p->sourcePath = o.value(QStringLiteral("sourcePath")).toString();
+    p->port = quint16(o.value(QStringLiteral("port")).toInt());
+    p->isTwin = o.value(QStringLiteral("isTwin")).toBool();
+    p->deployedAt = QDateTime::fromString(o.value(QStringLiteral("deployedAt")).toString(),
+                                          Qt::ISODateWithMs);
+    return !p->name.isEmpty() && p->deployedAt.isValid();
+}
 
 /*!
  * \internal
  * \brief Loads, validates and (for a twin) parses the snapshot of the project in \a dir.
  *
- * On success fills \a project with the deployment metadata (name, port, twin flag);
- * the source path and timestamp are left to the caller. On failure fills \a error.
+ * On success fills \a project with name, port and twin flag; the source path and
+ * timestamp are left to the caller. On failure fills \a error.
  */
 bool verifyProjectDir(const QString &dir, DeployedProject *project, QString *error)
 {
@@ -79,10 +168,13 @@ bool verifyProjectDir(const QString &dir, DeployedProject *project, QString *err
 /*!
  * \internal
  * \brief Returns true when \a dir is a direct child of <slot>/staging/.
+ *
+ * \a dir is cleaned first, so a trailing slash or "." and ".." segments cannot
+ * escape the staging directory.
  */
 bool isStagingChild(const QString &slotDir, const QString &dir)
 {
-    const QFileInfo info(dir);
+    const QFileInfo info(QDir::cleanPath(QFileInfo(dir).absoluteFilePath()));
     if (!info.isDir())
         return false;
     const QString parent = QFileInfo(info.absolutePath()).canonicalFilePath();
@@ -90,10 +182,55 @@ bool isStagingChild(const QString &slotDir, const QString &dir)
     return !staging.isEmpty() && parent == staging;
 }
 
+/*!
+ * \internal
+ * \brief Describes the deployment stored in slot subdirectory \a dir, or nullopt if \a dir is absent or unusable.
+ *
+ * The sidecar is authoritative. Without one (a slot written by an older build) the
+ * project file itself provides name, port and twin flag, with the file time as stage time.
+ * provenReady is carried over from \a known when an entry with the same name, source
+ * and stage time exists there; otherwise it is false.
+ */
+std::optional<DeployedProject> describeDir(const QString &dir, const SlotState &known)
+{
+    if (!QFileInfo(dir).isDir())
+        return std::nullopt;
+    DeployedProject p;
+    if (!readSidecar(dir, &p)) {
+        QString error;
+        if (!verifyProjectDir(dir, &p, &error))
+            return std::nullopt;
+        p.deployedAt = QFileInfo(QDir(dir).filePath(projectFileName())).lastModified();
+    }
+    const auto same = [&](const std::optional<DeployedProject> &k) {
+        return k && k->name == p.name && k->sourcePath == p.sourcePath
+               && k->deployedAt == p.deployedAt;
+    };
+    p.provenReady = (same(known.current) && known.current->provenReady)
+                    || (same(known.previous) && known.previous->provenReady);
+    return p;
+}
+
+/*!
+ * \internal
+ * \brief Compares two optional deployments field by field.
+ */
+bool sameEntry(const std::optional<DeployedProject> &a, const std::optional<DeployedProject> &b)
+{
+    if (a.has_value() != b.has_value())
+        return false;
+    if (!a)
+        return true;
+    return a->name == b->name && a->sourcePath == b->sourcePath && a->deployedAt == b->deployedAt
+           && a->port == b->port && a->isTwin == b->isTwin && a->provenReady == b->provenReady;
+}
+
 } // namespace
 
 /*!
  * \brief Returns the path of the current deployment's project file.
+ *
+ * \param slotDir The slot directory.
  */
 QString currentProjectFile(const QString &slotDir)
 {
@@ -104,13 +241,28 @@ QString currentProjectFile(const QString &slotDir)
  * \brief Stages \a project into a fresh staging directory.
  *
  * A twin snapshot is copied next to the project file so that the saved file refers to it
- * by a relative path and the staged directory is self-contained. The saved file is reloaded
+ * by a relative path and the staged directory is self-contained. The directory also gets a
+ * deploy.json sidecar (name, source, port, twin flag, stage time) so that it stays
+ * self-describing when it later becomes current/ or previous/. The saved file is reloaded
  * and validated; on any failure the staging directory is removed and the slot is untouched.
+ *
+ * \param slotDir The slot directory.
+ * \param project The project to stage.
+ * \param sourcePath Where the project was deployed from; recorded for warnings.
  */
 StageResult stageProject(const QString &slotDir, const ServerProject::ProjectData &project,
                          const QString &sourcePath)
 {
     StageResult result;
+    if (project.isTwin()) {
+        const QString name = QFileInfo(project.twin.snapshotPath).fileName();
+        if (name.compare(projectFileName(), Qt::CaseInsensitive) == 0
+            || name.compare(sidecarFileName(), Qt::CaseInsensitive) == 0) {
+            result.error = QStringLiteral("the twin snapshot must not be named %1").arg(name);
+            return result;
+        }
+    }
+
     const QString stagingDir = slotSub(slotDir, QStringLiteral("staging/")
                                                     + QUuid::createUuid().toString(QUuid::WithoutBraces));
     if (!QDir().mkpath(stagingDir)) {
@@ -149,6 +301,8 @@ StageResult stageProject(const QString &slotDir, const ServerProject::ProjectDat
 
     meta.sourcePath = sourcePath;
     meta.deployedAt = QDateTime::currentDateTime();
+    if (!writeSidecar(stagingDir, meta, &error))
+        return fail(error);
     result.ok = true;
     result.stagingDir = stagingDir;
     result.project = meta;
@@ -158,7 +312,11 @@ StageResult stageProject(const QString &slotDir, const ServerProject::ProjectDat
 /*!
  * \brief Rebuilds a stage result from \a stagingDir, which must lie directly below <slot>/staging/.
  *
- * The original source path is not known here and stays empty.
+ * The deployment metadata comes from the deploy.json sidecar written by stageProject();
+ * a directory without a readable sidecar is rejected.
+ *
+ * \param slotDir The slot directory.
+ * \param stagingDir A staged directory; a trailing slash is accepted.
  */
 StageResult loadStaged(const QString &slotDir, const QString &stagingDir)
 {
@@ -167,21 +325,29 @@ StageResult loadStaged(const QString &slotDir, const QString &stagingDir)
         result.error = QStringLiteral("not a staging directory of this slot: %1").arg(stagingDir);
         return result;
     }
+    const QString dir = QDir::cleanPath(QFileInfo(stagingDir).absoluteFilePath());
     DeployedProject meta;
+    if (!readSidecar(dir, &meta)) {
+        result.error = QStringLiteral("missing or unreadable %1 in %2").arg(sidecarFileName(), dir);
+        return result;
+    }
+    DeployedProject verified;
     QString error;
-    if (!verifyProjectDir(stagingDir, &meta, &error)) {
+    if (!verifyProjectDir(dir, &verified, &error)) {
         result.error = error;
         return result;
     }
-    meta.deployedAt = QDateTime::currentDateTime();
     result.ok = true;
-    result.stagingDir = QFileInfo(stagingDir).absoluteFilePath();
+    result.stagingDir = dir;
     result.project = meta;
     return result;
 }
 
 /*!
  * \brief Acquires the slot's deploy lock file, waiting up to \a timeoutMs.
+ *
+ * \param slotDir The slot directory; created if missing.
+ * \param timeoutMs Maximum time to wait for the lock in milliseconds.
  */
 std::unique_ptr<QLockFile> lockDeploy(const QString &slotDir, int timeoutMs)
 {
@@ -196,8 +362,14 @@ std::unique_ptr<QLockFile> lockDeploy(const QString &slotDir, int timeoutMs)
 /*!
  * \brief Swaps \a staged into current/, moving the old current/ to previous/.
  *
- * If the final rename fails, the old current/ is moved back so the slot keeps a runnable
- * deployment; the discarded previous/ cannot be restored.
+ * The old previous/ is first renamed to previous.old and only deleted once the swap and
+ * the state save succeeded, so every failing rename can be undone in reverse order.
+ * If saving state.json fails after the swap the function returns false although the
+ * directories are swapped; the next recoverSlot() re-derives the state from the directories.
+ *
+ * \param slotDir The slot directory.
+ * \param staged A result of stageProject() or loadStaged().
+ * \param error Receives a description on failure; may be null.
  */
 bool commitStaged(const QString &slotDir, const StageResult &staged, QString *error)
 {
@@ -209,38 +381,57 @@ bool commitStaged(const QString &slotDir, const StageResult &staged, QString *er
     if (!staged.ok || !isStagingChild(slotDir, staged.stagingDir))
         return fail(QStringLiteral("invalid staged deployment"));
 
-    QDir slot(slotDir);
     const QString current = slotSub(slotDir, QStringLiteral("current"));
     const QString previous = slotSub(slotDir, QStringLiteral("previous"));
+    const QString previousOld = slotSub(slotDir, QStringLiteral("previous.old"));
+    const QString stagingDir = QDir::cleanPath(QFileInfo(staged.stagingDir).absoluteFilePath());
 
-    if (!removeTree(previous))
-        return fail(QStringLiteral("cannot remove %1 (files in use?)").arg(previous));
+    if (!removeTree(previousOld))
+        return fail(QStringLiteral("cannot remove stale %1").arg(previousOld));
+    const bool hadPrevious = QFileInfo::exists(previous);
+    if (hadPrevious && !renameSub(slotDir, QStringLiteral("previous"), QStringLiteral("previous.old")))
+        return fail(QStringLiteral("cannot move %1 aside (files in use?)").arg(previous));
+    const auto undoPrevious = [&] {
+        if (hadPrevious)
+            renameSub(slotDir, QStringLiteral("previous.old"), QStringLiteral("previous"));
+    };
+
     const bool hadCurrent = QFileInfo::exists(current);
-    if (hadCurrent && !slot.rename(QStringLiteral("current"), QStringLiteral("previous")))
+    if (hadCurrent && !renameSub(slotDir, QStringLiteral("current"), QStringLiteral("previous"))) {
+        undoPrevious();
         return fail(QStringLiteral("cannot move %1 to previous (files in use?)").arg(current));
-    if (!QDir().rename(staged.stagingDir, current)) {
+    }
+    if (!renameDir(stagingDir, current)) {
         if (hadCurrent)
-            slot.rename(QStringLiteral("previous"), QStringLiteral("current"));
+            renameSub(slotDir, QStringLiteral("previous"), QStringLiteral("current"));
+        undoPrevious();
         return fail(QStringLiteral("cannot move the staged project to %1").arg(current));
     }
 
     SlotState state = loadSlotState(slotDir);
-    state.previous = hadCurrent ? state.current : std::nullopt;
-    DeployedProject now = staged.project;
-    now.provenReady = false;
-    now.deployedAt = QDateTime::currentDateTime();
-    state.current = now;
-    state.warning.reset();
+    SlotState next;
+    next.current = describeDir(current, state);
+    if (next.current)
+        next.current->provenReady = false;
+    else
+        next.current = staged.project;
+    next.previous = describeDir(previous, state);
     QString saveError;
-    if (!saveSlotState(slotDir, state, &saveError))
-        return fail(saveError);
+    if (!saveSlotState(slotDir, next, &saveError))
+        return fail(QStringLiteral("deployment swapped but state.json not saved: %1").arg(saveError));
+    removeTree(previousOld); // best effort; recoverSlot() clears leftovers
     return true;
 }
 
 /*!
  * \brief Discards current/ and restores previous/, recording \a error as a warning.
  *
- * The failed directory is first renamed aside so that a failing restore can be undone.
+ * The failed directory is first renamed to current.failed so that a failing restore can
+ * be undone; recoverSlot() handles a leftover current.failed.
+ *
+ * \param slotDir The slot directory.
+ * \param error The failure description stored in the warning.
+ * \param errorOut Receives a description if the rollback itself fails; may be null.
  */
 bool rollBackFailedDeploy(const QString &slotDir, const QString &error, QString *errorOut)
 {
@@ -249,7 +440,6 @@ bool rollBackFailedDeploy(const QString &slotDir, const QString &error, QString 
             *errorOut = message;
         return false;
     };
-    QDir slot(slotDir);
     const QString previous = slotSub(slotDir, QStringLiteral("previous"));
     const QString current = slotSub(slotDir, QStringLiteral("current"));
     const QString failed = slotSub(slotDir, QStringLiteral("current.failed"));
@@ -259,11 +449,11 @@ bool rollBackFailedDeploy(const QString &slotDir, const QString &error, QString 
         return fail(QStringLiteral("cannot remove %1").arg(failed));
 
     const bool hadCurrent = QFileInfo::exists(current);
-    if (hadCurrent && !slot.rename(QStringLiteral("current"), QStringLiteral("current.failed")))
+    if (hadCurrent && !renameSub(slotDir, QStringLiteral("current"), QStringLiteral("current.failed")))
         return fail(QStringLiteral("cannot move %1 aside (files in use?)").arg(current));
-    if (!slot.rename(QStringLiteral("previous"), QStringLiteral("current"))) {
+    if (!renameSub(slotDir, QStringLiteral("previous"), QStringLiteral("current"))) {
         if (hadCurrent)
-            slot.rename(QStringLiteral("current.failed"), QStringLiteral("current"));
+            renameSub(slotDir, QStringLiteral("current.failed"), QStringLiteral("current"));
         return fail(QStringLiteral("cannot restore the previous deployment"));
     }
     removeTree(failed); // best effort; recoverSlot() clears leftovers
@@ -276,17 +466,21 @@ bool rollBackFailedDeploy(const QString &slotDir, const QString &error, QString 
     }
     warning.error = error;
     warning.at = QDateTime::currentDateTime();
-    state.current = state.previous;
-    state.previous.reset();
-    state.warning = warning;
+    SlotState next;
+    next.current = describeDir(current, state);
+    if (!next.current)
+        next.current = state.previous;
+    next.warning = warning;
     QString saveError;
-    if (!saveSlotState(slotDir, state, &saveError))
+    if (!saveSlotState(slotDir, next, &saveError))
         return fail(saveError);
     return true;
 }
 
 /*!
  * \brief Sets provenReady on the current deployment; false if there is none or saving fails.
+ *
+ * \param slotDir The slot directory.
  */
 bool markProvenReady(const QString &slotDir)
 {
@@ -300,6 +494,8 @@ bool markProvenReady(const QString &slotDir)
 
 /*!
  * \brief Clears the stored deploy warning.
+ *
+ * \param slotDir The slot directory.
  */
 bool clearWarning(const QString &slotDir)
 {
@@ -310,32 +506,67 @@ bool clearWarning(const QString &slotDir)
 }
 
 /*!
- * \brief Repairs the slot after an interrupted deployment.
+ * \brief Repairs the slot after an interrupted deployment or rollback.
  *
- * Staging leftovers are deleted. If current/ is missing but previous/ exists (a crash
- * between the two renames of a swap), previous/ becomes current/ and the state follows.
+ * Staging leftovers are deleted. A missing current/ is rebuilt from previous/ (or from
+ * current.failed when there is nothing else); previous.old is dropped when previous/ exists
+ * and restored as previous/ otherwise; a leftover current.failed is deleted. Afterwards the
+ * current and previous entries of state.json are re-derived from the sidecars of current/ and
+ * previous/ (an absent directory means an absent entry); provenReady survives only for an
+ * entry whose name, source and stage time are unchanged. The warning is kept. state.json is
+ * only written when something changed.
+ *
+ * \param slotDir The slot directory.
+ * \param error Receives a description if a repair step or the save failed; may be null.
+ * \return true if the slot is consistent afterwards.
  */
-void recoverSlot(const QString &slotDir)
+bool recoverSlot(const QString &slotDir, QString *error)
 {
-    removeTree(slotSub(slotDir, QStringLiteral("staging")));
+    bool ok = true;
+    const auto note = [&](const QString &message) {
+        ok = false;
+        if (error && error->isEmpty())
+            *error = message;
+    };
+
+    if (!removeTree(slotSub(slotDir, QStringLiteral("staging"))))
+        note(QStringLiteral("cannot clear the staging directory"));
     QDir().mkpath(slotSub(slotDir, QStringLiteral("staging")));
 
-    QDir slot(slotDir);
     const QString current = slotSub(slotDir, QStringLiteral("current"));
+    const QString previous = slotSub(slotDir, QStringLiteral("previous"));
+    const QString previousOld = slotSub(slotDir, QStringLiteral("previous.old"));
     const QString failed = slotSub(slotDir, QStringLiteral("current.failed"));
-    if (QFileInfo::exists(current)) {
-        removeTree(failed);
-        return;
+
+    if (!QFileInfo::exists(current)) {
+        if (QFileInfo::exists(previous)) {
+            if (!renameSub(slotDir, QStringLiteral("previous"), QStringLiteral("current")))
+                note(QStringLiteral("cannot promote previous to current"));
+        } else if (QFileInfo::exists(failed)) {
+            if (!renameSub(slotDir, QStringLiteral("current.failed"), QStringLiteral("current")))
+                note(QStringLiteral("cannot restore current.failed"));
+        }
     }
-    if (!QFileInfo::exists(slotSub(slotDir, QStringLiteral("previous"))))
-        return;
-    if (!slot.rename(QStringLiteral("previous"), QStringLiteral("current")))
-        return;
-    SlotState state = loadSlotState(slotDir);
-    state.current = state.previous;
-    state.previous.reset();
-    QString error;
-    saveSlotState(slotDir, state, &error);
+    if (QFileInfo::exists(previous)) {
+        if (!removeTree(previousOld))
+            note(QStringLiteral("cannot remove previous.old"));
+    } else if (QFileInfo::exists(previousOld) && QFileInfo::exists(current)) {
+        if (!renameSub(slotDir, QStringLiteral("previous.old"), QStringLiteral("previous")))
+            note(QStringLiteral("cannot restore previous.old"));
+    }
+    if (QFileInfo::exists(current) && !removeTree(failed))
+        note(QStringLiteral("cannot remove current.failed"));
+
+    const SlotState state = loadSlotState(slotDir);
+    SlotState next = state;
+    next.current = describeDir(current, state);
+    next.previous = describeDir(previous, state);
+    if (!sameEntry(state.current, next.current) || !sameEntry(state.previous, next.previous)) {
+        QString saveError;
+        if (!saveSlotState(slotDir, next, &saveError))
+            note(saveError);
+    }
+    return ok;
 }
 
 } // namespace ServerHost
