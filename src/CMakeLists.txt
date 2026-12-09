@@ -1,3 +1,26 @@
+# Qt Core only application path helpers (portable/installed data layout).
+# Shared by the GUI client and the windowless server host, which must not link
+# the Qt OPC UA / SQL stack.
+qt_add_library(AppCore STATIC)
+
+target_sources(AppCore
+    PRIVATE
+        core/apppaths.cpp
+        core/apppaths.h
+)
+
+target_include_directories(AppCore
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+    PRIVATE
+        "${CMAKE_BINARY_DIR}/generated"
+)
+
+target_link_libraries(AppCore
+    PUBLIC
+        Qt6::Core
+)
+
 # OPC UA worker/service layer and the reusable tree model.
 qt_add_library(OpcUaCore STATIC)
 
@@ -5,8 +28,6 @@ target_sources(OpcUaCore
     PRIVATE
         core/addressspacesnapshot.cpp
         core/addressspacesnapshot.h
-        core/apppaths.cpp
-        core/apppaths.h
         core/browseprovider.h
         core/cloneattributes.cpp
         core/cloneattributes.h
@@ -94,6 +115,7 @@ target_include_directories(OpcUaCore
 
 target_link_libraries(OpcUaCore
     PUBLIC
+        AppCore
         Qt6::Core
         Qt6::Network
         Qt6::OpcUa
