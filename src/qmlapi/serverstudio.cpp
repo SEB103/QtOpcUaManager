@@ -376,7 +376,7 @@ QString ServerStudio::stateText() const
 }
 
 /*!
- * rief Returns the port the Studio runtime was started on while it runs or starts, else 0.
+ * \brief Returns the port the Studio runtime was started on while it runs or starts, else 0.
  */
 int ServerStudio::runtimePort() const
 {
