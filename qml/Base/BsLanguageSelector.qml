@@ -8,24 +8,22 @@ import QtQuick.Layouts
 /*!
     \qmltype BsLanguageSelector
     \inqmlmodule Base
-    \brief UI-language selector combo box showing each language's flag and endonym.
+    \brief UI-language selector combo box showing each language's ISO code and endonym.
 
     Bound to the \c cppLocale controller: it lists \c cppLocale.availableLanguages
-    (flag + name), shows the active language with its flag when closed, applies the
-    selection live via \c cppLocale.setLanguage(), and selects the active language
-    from \c cppLocale.currentLanguage once its model is ready — so the pre-selected
-    language is visible immediately (a \c currentIndex binding to \c indexOfValue()
-    can evaluate before the model is populated and leave the field blank on first
-    launch).
+    (upper-case ISO 639-1 code such as "RU" + name), shows the active language with
+    its code when closed, applies the selection live via \c cppLocale.setLanguage(),
+    and selects the active language from \c cppLocale.currentLanguage once its model
+    is ready — so the pre-selected language is visible immediately (a
+    \c currentIndex binding to \c indexOfValue() can evaluate before the model is
+    populated and leave the field blank on first launch).
 */
 ComboBox {
     id: selector
 
-    /*! Fixed on-screen size of every flag image, so all locales occupy an
-        identical box regardless of each SVG's internal geometry. The 24x18 box
-        is an exact 4:3 ratio, so the flags fill it without distortion. */
-    readonly property int flagWidth: 24
-    readonly property int flagHeight: 18
+    /*! Fixed width of the language-code column, so the names of all locales
+        start at the same position. */
+    readonly property int codeWidth: 28
 
     model: cppLocale.availableLanguages
     textRole: "name"
@@ -47,18 +45,17 @@ ComboBox {
         }
     }
 
-    // Closed field: flag of the active language followed by its name.
+    // Closed field: ISO code of the active language followed by its name.
     contentItem: RowLayout {
         spacing: 8
 
-        Image {
-            source: cppLocale.currentFlag
-            sourceSize.width: selector.flagWidth
-            sourceSize.height: selector.flagHeight
-            fillMode: Image.Stretch
+        Label {
+            text: cppLocale.currentShortCode
+            color: Material.foreground
+            font.bold: true
+            verticalAlignment: Text.AlignVCenter
             Layout.leftMargin: 10
-            Layout.preferredWidth: selector.flagWidth
-            Layout.preferredHeight: selector.flagHeight
+            Layout.preferredWidth: selector.codeWidth
             Layout.alignment: Qt.AlignVCenter
         }
 
@@ -71,7 +68,7 @@ ComboBox {
         }
     }
 
-    // Dropdown rows: each language's flag followed by its name.
+    // Dropdown rows: each language's ISO code followed by its name.
     delegate: ItemDelegate {
         id: languageItem
 
@@ -84,13 +81,12 @@ ComboBox {
         contentItem: RowLayout {
             spacing: 8
 
-            Image {
-                source: languageItem.modelData.flag
-                sourceSize.width: selector.flagWidth
-                sourceSize.height: selector.flagHeight
-                fillMode: Image.Stretch
-                Layout.preferredWidth: selector.flagWidth
-                Layout.preferredHeight: selector.flagHeight
+            Label {
+                text: languageItem.modelData.shortCode
+                color: Material.foreground
+                font.bold: true
+                verticalAlignment: Text.AlignVCenter
+                Layout.preferredWidth: selector.codeWidth
                 Layout.alignment: Qt.AlignVCenter
             }
 

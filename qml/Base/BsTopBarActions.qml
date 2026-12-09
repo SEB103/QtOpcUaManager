@@ -139,26 +139,22 @@ RowLayout {
         Layout.alignment: Qt.AlignVCenter
     }
 
-    // Active UI-language flag. Display only; the language is changed from the menu
-    // (Settings) or the launcher selector. A fixed 24x18 (exact 4:3) box gives
-    // every locale's flag an identical size, independent of the SVG's geometry.
-    Image {
-        id: localeFlag
+    // Active UI-language code (upper-case ISO 639-1, for example "RU"). Display
+    // only; the language is changed from the menu (Settings) or the launcher selector.
+    Label {
+        id: localeCode
 
         Layout.alignment: Qt.AlignVCenter
-        Layout.preferredWidth: 24
-        Layout.preferredHeight: 18
         Layout.rightMargin: 2
-        source: cppLocale.currentFlag
-        sourceSize.width: 24
-        sourceSize.height: 18
-        fillMode: Image.Stretch
+        text: cppLocale.currentShortCode
+        color: Material.foreground
+        font.bold: true
 
         HoverHandler {
-            id: localeFlagHover
+            id: localeCodeHover
         }
 
-        ToolTip.visible: localeFlagHover.hovered
+        ToolTip.visible: localeCodeHover.hovered
         ToolTip.text: qsTr("Interface language: %1").arg(cppLocale.currentLanguageName)
     }
 

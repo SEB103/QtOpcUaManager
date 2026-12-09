@@ -19,6 +19,11 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+### Changed
+- The UI-language selectors (launcher and Settings) and the active-language indicator in
+  the top bar show the upper-case ISO 639-1 language code (EN, DE, FR, IT, RU, UK) instead
+  of a country flag; the country-flag images were removed.
+
 ## [1.6.0] - 2026-12-08
 
 ### Added

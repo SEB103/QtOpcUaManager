@@ -36,12 +36,12 @@ LocaleController::LocaleController(QSettings *settings, QObject *parent)
     , m_qtTranslator(new QTranslator(this))
 {
     m_languages = {
-        {QStringLiteral("en_GB"), QStringLiteral("English"), QStringLiteral("qrc:/images/flags/gb.svg")},
-        {QStringLiteral("de_DE"), QStringLiteral("Deutsch"), QStringLiteral("qrc:/images/flags/de.svg")},
-        {QStringLiteral("fr_FR"), QStringLiteral("Français"), QStringLiteral("qrc:/images/flags/fr.svg")},
-        {QStringLiteral("it_IT"), QStringLiteral("Italiano"), QStringLiteral("qrc:/images/flags/it.svg")},
-        {QStringLiteral("ru_RU"), QStringLiteral("Русский"), QStringLiteral("qrc:/images/flags/ru.svg")},
-        {QStringLiteral("uk_UA"), QStringLiteral("Українська"), QStringLiteral("qrc:/images/flags/ua.svg")},
+        {QStringLiteral("en_GB"), QStringLiteral("English")},
+        {QStringLiteral("de_DE"), QStringLiteral("Deutsch")},
+        {QStringLiteral("fr_FR"), QStringLiteral("Français")},
+        {QStringLiteral("it_IT"), QStringLiteral("Italiano")},
+        {QStringLiteral("ru_RU"), QStringLiteral("Русский")},
+        {QStringLiteral("uk_UA"), QStringLiteral("Українська")},
     };
 }
 
@@ -56,13 +56,23 @@ QString LocaleController::currentLanguage() const
 }
 
 /*!
- * \brief Returns the flag image resource (qrc) of the active UI language.
- * \return The flag path, or an empty string when the current code is unknown.
+ * \brief Returns the upper-case ISO 639-1 code of the active UI language.
+ * \return The short code, for example \c "DE", or an empty string when the
+ *         current code is unknown.
  */
-QString LocaleController::currentFlag() const
+QString LocaleController::currentShortCode() const
 {
-    const int index = indexOfCode(m_currentCode);
-    return index >= 0 ? m_languages.at(index).flag : QString();
+    return indexOfCode(m_currentCode) >= 0 ? shortCodeOf(m_currentCode) : QString();
+}
+
+/*!
+ * \brief Returns the upper-case ISO 639-1 language part of locale \a code.
+ * \param code Locale code such as \c "uk_UA".
+ * \return The language part in upper case, for example \c "UK".
+ */
+QString LocaleController::shortCodeOf(const QString &code)
+{
+    return code.section(QLatin1Char('_'), 0, 0).toUpper();
 }
 
 /*!
@@ -76,11 +86,11 @@ QString LocaleController::currentLanguageName() const
 }
 
 /*!
- * \brief Returns the selectable languages as {code, name} rows for QML.
+ * \brief Returns the selectable languages as {code, name, shortCode} rows for QML.
  *
  * Each row is a QVariantMap with a \c code key (the locale code passed to
  * setLanguage()), a \c name key (the endonym shown in the selector) and a
- * \c flag key (the qrc path of the country flag image).
+ * \c shortCode key (the upper-case ISO 639-1 language code, for example \c "RU").
  */
 QVariantList LocaleController::availableLanguages() const
 {
@@ -90,7 +100,7 @@ QVariantList LocaleController::availableLanguages() const
         QVariantMap row;
         row.insert(QStringLiteral("code"), entry.code);
         row.insert(QStringLiteral("name"), entry.nativeName);
-        row.insert(QStringLiteral("flag"), entry.flag);
+        row.insert(QStringLiteral("shortCode"), shortCodeOf(entry.code));
         rows.append(row);
     }
     return rows;

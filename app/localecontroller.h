@@ -33,13 +33,13 @@ class LocaleController : public QObject
     /** Locale code of the active UI language, for example \c "de_DE". */
     Q_PROPERTY(QString currentLanguage READ currentLanguage NOTIFY currentLanguageChanged)
 
-    /** Flag image resource (qrc) of the active UI language. */
-    Q_PROPERTY(QString currentFlag READ currentFlag NOTIFY currentLanguageChanged)
+    /** Upper-case ISO 639-1 code of the active UI language, for example \c "DE". */
+    Q_PROPERTY(QString currentShortCode READ currentShortCode NOTIFY currentLanguageChanged)
 
     /** Endonym of the active UI language, for example \c "Deutsch". */
     Q_PROPERTY(QString currentLanguageName READ currentLanguageName NOTIFY currentLanguageChanged)
 
-    /** Selectable languages as {code, name, flag} rows for a ComboBox model. */
+    /** Selectable languages as {code, name, shortCode} rows for a ComboBox model. */
     Q_PROPERTY(QVariantList availableLanguages READ availableLanguages CONSTANT)
 
 public:
@@ -52,13 +52,13 @@ public:
     /** Returns the locale code of the active UI language. */
     QString currentLanguage() const;
 
-    /** Returns the flag image resource (qrc) of the active UI language. */
-    QString currentFlag() const;
+    /** Returns the upper-case ISO 639-1 code of the active UI language. */
+    QString currentShortCode() const;
 
     /** Returns the endonym of the active UI language. */
     QString currentLanguageName() const;
 
-    /** Returns the selectable languages as {code, name, flag} rows for QML. */
+    /** Returns the selectable languages as {code, name, shortCode} rows for QML. */
     QVariantList availableLanguages() const;
 
     /**
@@ -89,9 +89,10 @@ private:
         QString code;
         /** Endonym shown in the selector, for example \c "Deutsch". */
         QString nativeName;
-        /** Flag image resource (qrc), for example \c "qrc:/images/flags/de.svg". */
-        QString flag;
     };
+
+    /** Returns the upper-case ISO 639-1 language part of locale \a code ("de_DE" -> "DE"). */
+    static QString shortCodeOf(const QString &code);
 
     /** Loads and installs the application and Qt-base translators for \a code. */
     void loadTranslators(const QString &code);
