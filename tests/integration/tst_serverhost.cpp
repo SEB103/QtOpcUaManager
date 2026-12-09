@@ -72,8 +72,8 @@ public:
     QString slot() const { return m_slot; }
     QString pipe() const { return m_pipe; }
 
-    /*! Starts a host process with \a extraArgs and the test environment; true if it started. */
-    bool start(const QStringList &extraArgs = {})
+    /*! Starts a host process with \a extraArgs and the test environment on \a slot (default: the fixture slot); true if it started. */
+    bool start(const QStringList &extraArgs = {}, const QString &slot = QString())
     {
         auto process = std::make_unique<QProcess>();
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
@@ -82,7 +82,8 @@ public:
         process->setProcessEnvironment(env);
         process->setProcessChannelMode(QProcess::MergedChannels);
         process->start(QStringLiteral(OPCUA_SERVER_HOST_PATH),
-                       QStringList{QStringLiteral("--slot"), m_slot, QStringLiteral("--pipe"), m_pipe}
+                       QStringList{QStringLiteral("--slot"), slot.isEmpty() ? m_slot : slot,
+                                   QStringLiteral("--pipe"), m_pipe}
                            + extraArgs);
         if (!process->waitForStarted(5000))
             return false;
@@ -218,6 +219,9 @@ private slots:
 
     /*! A second host on the same slot exits quietly with code 0. */
     void secondInstanceExits();
+
+    /*! A second host on another slot but the same pipe (the same user) exits quietly with code 0. */
+    void secondHostOnOtherSlotExits();
 
     /*! stop answers, ends the host and takes the runtime down with it. */
     void stopEndsHostAndRuntime();
@@ -406,6 +410,26 @@ void ServerHostTest::secondInstanceExits()
     QCOMPARE(second->exitCode(), 0);
     QCOMPARE(first->state(), QProcess::Running);
     QCOMPARE(host.status().value(QStringLiteral("hostState")).toString(), QStringLiteral("NoProject"));
+}
+
+void ServerHostTest::secondHostOnOtherSlotExits()
+{
+    HostFixture host;
+    QVERIFY(host.valid());
+    QVERIFY(host.start());
+    QVERIFY(host.waitForPipe());
+    QProcess *first = host.process();
+
+    QTemporaryDir other;
+    QVERIFY(other.isValid());
+    QVERIFY(host.start({}, other.filePath(QStringLiteral("slot"))));
+    QProcess *second = host.process();
+    QVERIFY(second != first);
+    QVERIFY(second->waitForFinished(5000));
+    QCOMPARE(second->exitStatus(), QProcess::NormalExit);
+    QCOMPARE(second->exitCode(), 0);
+    QCOMPARE(first->state(), QProcess::Running);
+    QCOMPARE(host.status().value(QStringLiteral("slotDir")).toString(), host.slot());
 }
 
 void ServerHostTest::stopEndsHostAndRuntime()

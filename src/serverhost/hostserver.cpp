@@ -35,8 +35,10 @@ HostServer::HostServer(RuntimeSupervisor *supervisor, QObject *parent)
 /*!
  * \brief Starts listening on the per-user pipe.
  *
- * A stale pipe left by a crashed host is removed once and listening is retried; the host.lock
- * held by the caller already guarantees that no other live host owns the pipe.
+ * A stale pipe left by a crashed host is removed once and listening is retried. On Windows
+ * QLocalServer accepts several pipe instances of one name, so listen() itself does not detect
+ * a second host; the caller's per-user instance mutex (named after the pipe) guarantees that
+ * no other live host serves it.
  *
  * \param pipeName The local pipe name.
  */

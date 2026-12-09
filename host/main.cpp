@@ -5,19 +5,26 @@
 //   --slot <dir>    host slot directory (default: the per-user data location)
 //   --pipe <name>   control pipe name (default: the per-user pipe)
 //
-// One host runs per slot: a second instance exits quietly with code 0.
+// One host runs per user (a named mutex derived from the pipe name) and per slot
+// (host.lock): a second instance exits quietly with code 0.
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QLockFile>
 #include <QTimer>
+
+#ifdef Q_OS_WIN
+#  include <windows.h>
+#endif
 
 #include "serverhost/hostpaths.h"
 #include "serverhost/hostserver.h"
 #include "serverhost/hostslot.h"
 #include "productinfo.h"
+#include "serverhost/rotatinglog.h"
 #include "serverhost/runtimesupervisor.h"
 
 int main(int argc, char *argv[])
@@ -53,11 +60,29 @@ int main(int argc, char *argv[])
     if (!QDir().mkpath(slot) || !QDir().mkpath(QDir(slot).filePath(QStringLiteral("logs"))))
         return 1;
 
+#ifdef Q_OS_WIN
+    // Single instance per user, before anything listens: QLocalServer accepts several pipe
+    // instances of one name, so a second host on another slot would otherwise serve the same
+    // pipe. The handle stays open for the lifetime of the process.
+    const std::wstring mutexName = ServerHost::hostInstanceMutexName().toStdWString();
+    HANDLE instance = CreateMutexW(nullptr, FALSE, mutexName.c_str());
+    if (instance && GetLastError() == ERROR_ALREADY_EXISTS) {
+        ServerHost::RotatingLog log(QDir(slot).filePath(QStringLiteral("logs/host.log")));
+        log.append(QStringLiteral("%1 another server host of this user is already running; exiting\n")
+                       .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs))
+                       .toUtf8());
+        return 0;
+    }
+#endif
+
     // Single instance per slot. A lock left by a dead process is detected by QLockFile and
     // broken; a held lock of a live process means the host already runs.
-    QLockFile lock(QDir(slot).filePath(QStringLiteral("host.lock")));
+    QLockFile lock(ServerHost::hostLockPath(slot));
     if (!lock.tryLock(0))
         return 0;
+
+    // Portable copies move the server PKI next to the application; bring an existing one along.
+    ServerHost::migrateLegacyServerPki();
 
     ServerHost::RuntimeSupervisor supervisor(slot, ServerHost::runtimeExecutablePath(),
                                              ServerHost::serverPkiDir());

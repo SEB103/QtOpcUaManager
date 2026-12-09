@@ -11,11 +11,14 @@ QString slotDir();
 /** Independent server PKI directory: OPCUAMANAGER_SERVER_PKI_DIR, else localDataDir()/pki-server. */
 QString serverPkiDir();
 
-/** Portable mode only: copies the legacy AppLocalData pki-server when the target is missing; true if copied. */
+/** Portable mode with the default PKI location only: copies the legacy AppLocalData pki-server when the target is missing (atomically); true if copied. */
 bool migrateLegacyServerPki();
 
 /** Per-user control pipe name: OPCUAMANAGER_HOST_PIPE, else opcuamanager-host-<12 hex of SHA-256 of the user SID>. */
 QString controlPipeName();
+
+/** Name of the per-user single-instance mutex of the host: Local\\ followed by controlPipeName(). */
+QString hostInstanceMutexName();
 
 /** Path of OpcUaServerHost.exe (OPCUAMANAGER_HOST_PATH override or sibling of the application); empty if missing. */
 QString hostExecutablePath();

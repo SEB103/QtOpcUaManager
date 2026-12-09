@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QUuid>
 
 #ifdef Q_OS_WIN
 #  include <windows.h>
@@ -72,6 +73,9 @@ QString resolveExecutable(const char *envName, const QString &fileName)
 /*!
  * \internal
  * \brief Recursively copies \a source into \a target; returns false on the first failure.
+ *
+ * \param source The existing directory.
+ * \param target The directory to create and fill.
  */
 bool copyRecursively(const QString &source, const QString &target)
 {
@@ -121,12 +125,16 @@ QString serverPkiDir()
  * \brief Copies the pre-existing per-user server PKI into the portable data folder.
  *
  * Only acts in portable mode, where serverPkiDir() moved under the application
- * directory. Copies only when the target is missing and never deletes the
- * source. Returns true if a copy was made.
+ * directory, and only for the default location (an OPCUAMANAGER_SERVER_PKI_DIR
+ * override is left alone). Copies only when the target is missing and never
+ * deletes the source. The copy goes into a temporary sibling that is renamed to
+ * the target at the end, so an interrupted or failed copy never leaves a partial
+ * PKI under the target name; the temporary directory is removed on failure.
+ * Returns true if a copy was made.
  */
 bool migrateLegacyServerPki()
 {
-    if (!AppPaths::instance().isPortable())
+    if (!AppPaths::instance().isPortable() || qEnvironmentVariableIsSet("OPCUAMANAGER_SERVER_PKI_DIR"))
         return false;
     const QString target = serverPkiDir();
     if (QFileInfo::exists(target))
@@ -135,7 +143,13 @@ bool migrateLegacyServerPki()
                                .filePath(QStringLiteral("pki-server"));
     if (!QFileInfo(legacy).isDir())
         return false;
-    return copyRecursively(legacy, target);
+    const QString temporary = QStringLiteral("%1.tmp-%2")
+                                  .arg(target, QUuid::createUuid().toString(QUuid::WithoutBraces));
+    if (!copyRecursively(legacy, temporary) || !QDir().rename(temporary, target)) {
+        QDir(temporary).removeRecursively();
+        return false;
+    }
+    return true;
 }
 
 /*!
@@ -152,6 +166,20 @@ QString controlPipeName()
     const QByteArray hash = QCryptographicHash::hash(currentUserIdentity().toUtf8(),
                                                      QCryptographicHash::Sha256).toHex();
     return QStringLiteral("opcuamanager-host-") + QString::fromLatin1(hash.left(12));
+}
+
+/*!
+ * \brief Returns the name of the per-user single-instance mutex of the host.
+ *
+ * Derived from controlPipeName(), so the default is Local\\opcuamanager-host-<12 hex> and a
+ * pipe override (OPCUAMANAGER_HOST_PIPE or --pipe) gives each test host its own mutex.
+ * Backslashes are not allowed after the namespace prefix and are replaced.
+ */
+QString hostInstanceMutexName()
+{
+    QString name = controlPipeName();
+    name.replace(QLatin1Char('\\'), QLatin1Char('_'));
+    return QStringLiteral("Local\\") + name;
 }
 
 /*!
