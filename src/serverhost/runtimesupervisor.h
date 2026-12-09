@@ -127,6 +127,7 @@ private:
     int m_channels = 0;
     int m_restartCount = 0;
     StageResult m_staged;
+    bool m_launchIsFallback = false; /**< The running/starting project was restored by a rollback; never rolled back again. */
     bool m_deployPending = false;
     bool m_deployFellBack = false;
     QString m_deployError;

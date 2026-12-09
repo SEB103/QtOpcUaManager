@@ -66,8 +66,9 @@ QJsonValue isoOrNull(const QDateTime &time)
  * Unexpected exit of a fresh project (provenReady false, so it never reported READY, whatever
  * the exit code): the deployment failed. rollBackFailedDeploy() restores the previous
  * deployment, records a warning with the runtime's last ERROR lines (or "exit code N") and the
- * previous project is started; if there is none the state is Failed. A fallback project that
- * never ran is itself fresh, so a second failure ends in Failed as there is nothing left.
+ * previous project is started; if there is none the state is Failed. That fallback launch
+ * is never rolled back again, even if the previous project never ran: it follows the proven
+ * policy (crash or 2..5 give Backoff, 6..9 Failed) until READY, restart() or the next deploy.
  *
  * A deploy() reports its outcome once through deployFinished(): when the new project reached
  * READY (ok), when the previous project reached READY after a rollback (fellBack) or as soon
@@ -230,6 +231,7 @@ void RuntimeSupervisor::launch()
     refreshSlot();
     if (!m_slot.current) {
         clearRunData();
+        failPendingDeploy(QStringLiteral("no project is deployed"));
         setState(State::NoProject);
         return;
     }
@@ -254,6 +256,11 @@ void RuntimeSupervisor::launch()
  */
 void RuntimeSupervisor::requestStop(StopReason reason)
 {
+    if (m_stopReason != StopReason::None) {
+        // A stop is already under way (STOP sent, stdin closed, kill timer armed): only the follow-up changes.
+        m_stopReason = reason;
+        return;
+    }
     m_stopReason = reason;
     setState(State::Stopping);
     m_process->write("STOP\n");
@@ -291,6 +298,7 @@ void RuntimeSupervisor::stop()
  */
 void RuntimeSupervisor::restart()
 {
+    m_launchIsFallback = false;
     m_backoff.reset();
     if (m_process->state() == QProcess::NotRunning) {
         launch();
@@ -326,6 +334,7 @@ void RuntimeSupervisor::deploy(const StageResult &staged)
         return;
     }
     m_staged = staged;
+    m_launchIsFallback = false;
     m_deployPending = true;
     m_deployFellBack = false;
     m_deployError.clear();
@@ -414,6 +423,7 @@ void RuntimeSupervisor::handleLine(const QString &line)
             else
                 logHostMessage(QStringLiteral("could not persist provenReady"));
         }
+        m_launchIsFallback = false;
         m_runningSince = QDateTime::currentMSecsSinceEpoch();
         m_backoff.noteRunningSince(m_runningSince);
         setState(State::Running);
@@ -515,10 +525,12 @@ void RuntimeSupervisor::handleUnexpectedExit(int code)
     refreshSlot();
     if (!m_slot.current) {
         setState(State::Failed);
+        failPendingDeploy(reason);
         return;
     }
 
-    if (!m_slot.current->provenReady) {
+    // A fallback launched by a rollback is never rolled back again: it follows the proven policy.
+    if (!m_slot.current->provenReady && !m_launchIsFallback) {
         QString rollbackError;
         const auto lock = lockDeploy(m_slotDir, 5000);
         if (lock && rollBackFailedDeploy(m_slotDir, reason, &rollbackError)) {
@@ -527,6 +539,7 @@ void RuntimeSupervisor::handleUnexpectedExit(int code)
                 m_deployError = reason;
             }
             m_backoff.reset();
+            m_launchIsFallback = true;
             launch(); // the previous project, marked with the warning
             return;
         }

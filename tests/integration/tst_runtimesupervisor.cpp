@@ -130,6 +130,9 @@ private slots:
     /*! stop() ends the runtime gracefully and the log records STOPPED. */
     void gracefulStop();
 
+    /*! A never-proven fallback that cannot bind its port backs off instead of failing. */
+    void unprovenFallbackBacksOff();
+
     /*! A fresh first project that fails has nothing to fall back to and ends in Failed. */
     void freshFirstProjectFailureIsFailed();
 
@@ -391,8 +394,9 @@ void RuntimeSupervisorTest::killedRuntimeIsRestarted()
     const qint64 pid = m_sup->runtimePid();
     QVERIFY(pid > 0);
 
-    QSignalSpy changed(m_sup.get(), &RuntimeSupervisor::statusChanged);
-    QProcess::execute(QStringLiteral("taskkill"), {QStringLiteral("/F"), QStringLiteral("/PID"), QString::number(pid)});
+    QCOMPARE(QProcess::execute(QStringLiteral("taskkill"),
+                               {QStringLiteral("/F"), QStringLiteral("/PID"), QString::number(pid)}),
+             0);
     QTRY_VERIFY_WITH_TIMEOUT(m_sup->state() != State::Running, 10000);
     QVERIFY(waitForState(State::Running));
     QCOMPARE(m_sup->status().value(QStringLiteral("restartCount")).toInt(), 1);
@@ -496,6 +500,32 @@ void RuntimeSupervisorTest::freshFirstProjectFailureIsFailed()
     m_sup->startCurrent();
     QVERIFY(waitForState(State::Failed));
     QVERIFY(m_sup->status().value(QStringLiteral("lastError")).toString().contains(QStringLiteral("48441")));
+}
+
+void RuntimeSupervisorTest::unprovenFallbackBacksOff()
+{
+    // A is swapped in while the host is down and never runs; B is deployed and fails; A is
+    // restored on a port that is still busy.
+    QVERIFY(stageAndCommit(makeProject(QStringLiteral("A"), kPortA, 1)));
+    PortHolder blocker;
+    QVERIFY(blocker.hold(kPortA));
+
+    const StageResult staged = stageProject(m_slot, makeProject(QStringLiteral("B"), kPortA, 2), QString());
+    QVERIFY2(staged.ok, qPrintable(staged.error));
+    QSignalSpy finished(m_sup.get(), &RuntimeSupervisor::deployFinished);
+    m_sup->deploy(staged);
+    QVERIFY(finished.wait(kWaitMs) || !finished.isEmpty());
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).toBool(), false);
+    QCOMPARE(finished.at(0).at(1).toBool(), true);
+    QVERIFY(waitForState(State::Backoff));
+    QCOMPARE(loadSlotState(m_slot).current->name, QStringLiteral("A"));
+    QVERIFY(loadSlotState(m_slot).warning);
+
+    blocker.release();
+    QVERIFY(waitForState(State::Running, 10000));
+    QCOMPARE(readAnswer(kPortA).toInt(), 1);
+    QVERIFY(m_sup->status().value(QStringLiteral("warning")).isObject());
 }
 
 QTEST_GUILESS_MAIN(RuntimeSupervisorTest)
