@@ -172,6 +172,8 @@ target_sources(ServerHostCore
         serverhost/backoffschedule.h
         serverhost/hostpaths.cpp
         serverhost/hostpaths.h
+        serverhost/hostslot.cpp
+        serverhost/hostslot.h
         serverhost/hoststate.cpp
         serverhost/hoststate.h
         serverhost/runtimeoutput.cpp

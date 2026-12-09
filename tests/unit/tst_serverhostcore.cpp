@@ -1,13 +1,21 @@
 // Unit tests for the ServerHostCore foundation units.
 
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDir>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "serverhost/backoffschedule.h"
 #include "serverhost/hostpaths.h"
+#include "serverhost/hostslot.h"
 #include "serverhost/hoststate.h"
 #include "serverhost/runtimeoutput.h"
+#include "serverproject/serverprojectserializer.h"
+#include "serverproject/serverprojectvalidator.h"
 
 using namespace ServerHost;
 
@@ -31,6 +39,26 @@ private slots:
     void pipeNameIsStablePerUser();
     /*! OPCUAMANAGER_HOST_DIR overrides the slot directory. */
     void slotDirHonoursOverride();
+    /*! A valid project is staged without touching current/. */
+    void stageValidProject();
+    /*! A project failing validation leaves the slot untouched. */
+    void stageInvalidProjectLeavesSlotUntouched();
+    /*! A twin snapshot is copied next to the project and referenced relatively. */
+    void stageTwinCopiesSnapshotRelative();
+    /*! Commit rotates current to previous; rollback restores it and records a warning. */
+    void commitThenRollBack();
+    /*! loadStaged accepts only directories below staging/. */
+    void loadStagedRejectsOutsideDir();
+    /*! A second deploy lock cannot be taken while one is held. */
+    void concurrentStageIsRejected();
+    /*! recoverSlot repairs an interrupted swap and clears staging. */
+    void recoverAfterInterruptedSwap();
+
+private:
+    /*! Builds a valid designed project named \a name. */
+    static ServerProject::ProjectData makeProject(const QString &name);
+    /*! Writes a minimal valid snapshot file and returns its path. */
+    static QString writeSnapshot(const QString &dir);
 };
 
 void ServerHostCoreTest::parsesRuntimeLines_data()
@@ -171,6 +199,213 @@ void ServerHostCoreTest::slotDirHonoursOverride()
         qunsetenv("OPCUAMANAGER_HOST_DIR");
     else
         qputenv("OPCUAMANAGER_HOST_DIR", saved);
+}
+
+ServerProject::ProjectData ServerHostCoreTest::makeProject(const QString &name)
+{
+    using namespace ServerProject;
+    ProjectData data;
+    data.displayName = name;
+    data.server.endpoint.port = 4850;
+    data.namespaces.append({QStringLiteral("urn:opcuamanager:demo")});
+
+    Node folder;
+    folder.kind = NodeKind::Folder;
+    folder.nodeId = QStringLiteral("ns=1;s=Test");
+    folder.browseName = QStringLiteral("Test");
+    data.nodes.append(folder);
+
+    Node variable;
+    variable.kind = NodeKind::Variable;
+    variable.nodeId = QStringLiteral("ns=1;s=Test.Value");
+    variable.parentNodeId = folder.nodeId;
+    variable.browseName = QStringLiteral("Value");
+    variable.dataType = QStringLiteral("Int32");
+    variable.valueRank = -1;
+    data.nodes.append(variable);
+    return data;
+}
+
+QString ServerHostCoreTest::writeSnapshot(const QString &dir)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("plc.uasnapshot.json"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write(QByteArray(R"({"format":"opcuamanager.addressspace-snapshot","formatVersion":2,
+"namespaces":[{"index":0,"uri":"http://opcfoundation.org/UA/"},{"index":1,"uri":"urn:twin:app"}],
+"scope":{"kind":"Node","rootNodeId":"ns=1;s=Root","includeValues":true},
+"completion":{"complete":true,"reasons":[]},"server":{},"dataTypes":[],
+"nodes":[{"nodeId":"ns=1;s=Root","nodeClass":"Object","browseName":{"namespaceIndex":1,"name":"Root"}}]})"));
+    return path;
+}
+
+void ServerHostCoreTest::stageValidProject()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    const StageResult r = stageProject(slot.path(), makeProject(QStringLiteral("A")),
+                                       QStringLiteral("C:/src/a.uaserver"));
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(QFileInfo::exists(QDir(r.stagingDir).filePath(QStringLiteral("project.uaserver"))));
+    QVERIFY(!QFileInfo::exists(slot.filePath(QStringLiteral("current"))));
+    QCOMPARE(r.project.name, QStringLiteral("A"));
+    QCOMPARE(int(r.project.port), 4850);
+    QVERIFY(!r.project.isTwin);
+    QCOMPARE(r.project.sourcePath, QStringLiteral("C:/src/a.uaserver"));
+}
+
+void ServerHostCoreTest::stageInvalidProjectLeavesSlotUntouched()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    const StageResult a = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(a.ok);
+    QString error;
+    QVERIFY2(commitStaged(slot.path(), a, &error), qPrintable(error));
+    QFile before(slot.filePath(QStringLiteral("state.json")));
+    QVERIFY(before.open(QIODevice::ReadOnly));
+    const QByteArray stateBefore = before.readAll();
+    before.close();
+    QVERIFY(!stateBefore.isEmpty());
+
+    ServerProject::ProjectData bad = makeProject(QStringLiteral("Bad"));
+    bad.nodes[1].nodeId = bad.nodes[0].nodeId; // duplicate node id
+    const StageResult r = stageProject(slot.path(), bad, {});
+    QVERIFY(!r.ok);
+    QVERIFY(!r.error.isEmpty());
+    QVERIFY(QDir(slot.filePath(QStringLiteral("staging")))
+                .entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+    QVERIFY(QFileInfo::exists(currentProjectFile(slot.path())));
+    QFile after(slot.filePath(QStringLiteral("state.json")));
+    QVERIFY(after.open(QIODevice::ReadOnly));
+    QCOMPARE(after.readAll(), stateBefore);
+}
+
+void ServerHostCoreTest::stageTwinCopiesSnapshotRelative()
+{
+    QTemporaryDir slot;
+    QTemporaryDir elsewhere;
+    QVERIFY(slot.isValid() && elsewhere.isValid());
+    const QString snapshot = writeSnapshot(elsewhere.path());
+    QVERIFY(!snapshot.isEmpty());
+
+    ServerProject::ProjectData twin;
+    twin.displayName = QStringLiteral("Twin");
+    twin.twin.snapshotPath = snapshot;
+    const StageResult r = stageProject(slot.path(), twin, {});
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.project.isTwin);
+    QVERIFY(QFileInfo::exists(QDir(r.stagingDir).filePath(QStringLiteral("plc.uasnapshot.json"))));
+
+    QFile file(QDir(r.stagingDir).filePath(QStringLiteral("project.uaserver")));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString stored = QJsonDocument::fromJson(file.readAll()).object()
+                               .value(QStringLiteral("twin")).toObject()
+                               .value(QStringLiteral("snapshot")).toString();
+    QCOMPARE(stored, QStringLiteral("plc.uasnapshot.json"));
+    QVERIFY(!QDir::isAbsolutePath(stored));
+
+    ServerProject::ProjectData missing;
+    missing.displayName = QStringLiteral("Missing");
+    missing.twin.snapshotPath = elsewhere.filePath(QStringLiteral("nope.json"));
+    const StageResult bad = stageProject(slot.path(), missing, {});
+    QVERIFY(!bad.ok);
+    QVERIFY(!bad.error.isEmpty());
+}
+
+void ServerHostCoreTest::commitThenRollBack()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    QString error;
+    const StageResult a = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(a.ok);
+    QVERIFY2(commitStaged(slot.path(), a, &error), qPrintable(error));
+    const StageResult b = stageProject(slot.path(), makeProject(QStringLiteral("B")),
+                                       QStringLiteral("C:/src/b.uaserver"));
+    QVERIFY(b.ok);
+    QVERIFY2(commitStaged(slot.path(), b, &error), qPrintable(error));
+
+    SlotState state = loadSlotState(slot.path());
+    QVERIFY(state.current && state.previous);
+    QCOMPARE(state.current->name, QStringLiteral("B"));
+    QVERIFY(!state.current->provenReady);
+    QCOMPARE(state.previous->name, QStringLiteral("A"));
+    QVERIFY(!state.warning);
+
+    QVERIFY(markProvenReady(slot.path()));
+    QVERIFY(loadSlotState(slot.path()).current->provenReady);
+
+    QVERIFY2(rollBackFailedDeploy(slot.path(), QStringLiteral("boom"), &error), qPrintable(error));
+    state = loadSlotState(slot.path());
+    QVERIFY(state.current);
+    QCOMPARE(state.current->name, QStringLiteral("A"));
+    QVERIFY(!state.previous);
+    QVERIFY(state.warning);
+    QCOMPARE(state.warning->failedProject, QStringLiteral("B"));
+    QCOMPARE(state.warning->sourcePath, QStringLiteral("C:/src/b.uaserver"));
+    QCOMPARE(state.warning->error, QStringLiteral("boom"));
+    QVERIFY(!QFileInfo::exists(slot.filePath(QStringLiteral("previous"))));
+    const auto loaded = ServerProject::Serializer::load(currentProjectFile(slot.path()));
+    QVERIFY(loaded.ok);
+    QCOMPARE(loaded.data.displayName, QStringLiteral("A"));
+
+    QVERIFY(clearWarning(slot.path()));
+    QVERIFY(!loadSlotState(slot.path()).warning);
+}
+
+void ServerHostCoreTest::loadStagedRejectsOutsideDir()
+{
+    QTemporaryDir slot;
+    QTemporaryDir outside;
+    QVERIFY(slot.isValid() && outside.isValid());
+    const StageResult r = stageProject(slot.path(), makeProject(QStringLiteral("A")), {});
+    QVERIFY(r.ok);
+    QVERIFY(ServerProject::Serializer::save(outside.filePath(QStringLiteral("project.uaserver")),
+                                            makeProject(QStringLiteral("O"))).ok);
+    QVERIFY(!loadStaged(slot.path(), outside.path()).ok);
+
+    const StageResult again = loadStaged(slot.path(), r.stagingDir);
+    QVERIFY2(again.ok, qPrintable(again.error));
+    QCOMPARE(again.project.name, QStringLiteral("A"));
+}
+
+void ServerHostCoreTest::concurrentStageIsRejected()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    const auto first = lockDeploy(slot.path(), 0);
+    QVERIFY(first);
+    QVERIFY(!lockDeploy(slot.path(), 200));
+}
+
+void ServerHostCoreTest::recoverAfterInterruptedSwap()
+{
+    QTemporaryDir slot;
+    QVERIFY(slot.isValid());
+    const QString previous = slot.filePath(QStringLiteral("previous"));
+    QVERIFY(QDir().mkpath(previous));
+    QVERIFY(ServerProject::Serializer::save(QDir(previous).filePath(QStringLiteral("project.uaserver")),
+                                            makeProject(QStringLiteral("A"))).ok);
+    QVERIFY(QDir().mkpath(slot.filePath(QStringLiteral("staging/x"))));
+
+    SlotState state;
+    DeployedProject a;
+    a.name = QStringLiteral("A");
+    state.previous = a;
+    QString error;
+    QVERIFY(saveSlotState(slot.path(), state, &error));
+
+    recoverSlot(slot.path());
+    QVERIFY(QFileInfo::exists(currentProjectFile(slot.path())));
+    QVERIFY(!QFileInfo::exists(previous));
+    QVERIFY(QDir(slot.filePath(QStringLiteral("staging")))
+                .entryList(QDir::AllEntries | QDir::NoDotAndDotDot).isEmpty());
+    state = loadSlotState(slot.path());
+    QVERIFY(state.current);
+    QCOMPARE(state.current->name, QStringLiteral("A"));
+    QVERIFY(!state.previous);
 }
 
 QTEST_GUILESS_MAIN(ServerHostCoreTest)
