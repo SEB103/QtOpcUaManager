@@ -953,3 +953,24 @@ add_test(NAME OpcUaManager.QmlSmoke COMMAND tst_qml)
 set_tests_properties(OpcUaManager.QmlSmoke PROPERTIES
     ENVIRONMENT "QML2_IMPORT_PATH=${QT_QML_OUTPUT_DIRECTORY}"
 )
+
+# Integration test of the host's runtime supervisor (deploy, fallback, backoff)
+# against the real OpcUaServerRuntime.
+qt_add_executable(tst_runtimesupervisor
+    integration/tst_runtimesupervisor.cpp
+)
+
+target_link_libraries(tst_runtimesupervisor
+    PRIVATE
+        ServerHostCore
+        Qt6::OpcUa
+        Qt6::Test
+)
+
+target_compile_definitions(tst_runtimesupervisor
+    PRIVATE OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+)
+
+add_dependencies(tst_runtimesupervisor OpcUaServerRuntime)
+
+add_test(NAME RuntimeSupervisor.Integration COMMAND tst_runtimesupervisor)

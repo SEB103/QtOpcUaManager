@@ -178,8 +178,14 @@ target_sources(ServerHostCore
         serverhost/hostslot.h
         serverhost/hoststate.cpp
         serverhost/hoststate.h
+        serverhost/jobobject.cpp
+        serverhost/jobobject.h
+        serverhost/rotatinglog.cpp
+        serverhost/rotatinglog.h
         serverhost/runtimeoutput.cpp
         serverhost/runtimeoutput.h
+        serverhost/runtimesupervisor.cpp
+        serverhost/runtimesupervisor.h
 )
 
 target_include_directories(ServerHostCore

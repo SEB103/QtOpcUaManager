@@ -16,6 +16,7 @@
 #include "serverhost/hostpaths.h"
 #include "serverhost/hostslot.h"
 #include "serverhost/hoststate.h"
+#include "serverhost/rotatinglog.h"
 #include "serverhost/runtimeoutput.h"
 #include "serverproject/serverprojectserializer.h"
 #include "serverproject/serverprojectvalidator.h"
@@ -74,6 +75,8 @@ private slots:
     void autostartOnOff();
     /*! A Run value pointing at another or missing executable is enabled but does not match. */
     void autostartMismatch();
+    /*! RotatingLog rotates at the size limit and keeps only the configured number of files. */
+    void rotatingLogRotatesAndDropsOldest();
 
 private:
     /*! Builds a valid designed project named \a name. */
@@ -689,6 +692,26 @@ void ServerHostCoreTest::autostartMismatch()
     QVERIFY2(setAutostart(true, real, &error), qPrintable(error));
     info = autostartInfo(QDir::toNativeSeparators(real).toUpper());
     QVERIFY(info.matches);
+}
+
+void ServerHostCoreTest::rotatingLogRotatesAndDropsOldest()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("logs/host.log"));
+    {
+        RotatingLog log(path, 10, 2);
+        for (int i = 1; i <= 5; ++i)
+            log.append(QByteArray::number(i).repeated(6)); // each append is 6 bytes: one per file
+    }
+    const auto read = [](const QString &file) {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<missing>");
+    };
+    QCOMPARE(read(path), QByteArray("555555"));
+    QCOMPARE(read(path + QStringLiteral(".1")), QByteArray("444444"));
+    QCOMPARE(read(path + QStringLiteral(".2")), QByteArray("333333"));
+    QVERIFY(!QFileInfo::exists(path + QStringLiteral(".3")));
 }
 
 QTEST_GUILESS_MAIN(ServerHostCoreTest)
