@@ -224,11 +224,12 @@
     New-NetFirewallRule -DisplayName "OpcUaManager OPC UA Server" -Direction Inbound -Action Allow -Program "C:\Program Files\OPC UA Manager\OpcUaServerRuntime.exe" -Profile Domain,Private
     \endcode
 
-    La finestra inserisce il percorso del runtime della vostra copia. Quando il programma di
-    installazione viene eseguito con diritti di amministratore, la sua opzione
-    \e{Allow the OPC UA server through Windows Firewall} (disattivata per impostazione
-    predefinita) crea la stessa regola, \c{OpcUaManager OPC UA Server}, per i profili Domain
-    e Private e la rimuove alla disinstallazione.
+    La finestra inserisce il percorso del runtime della vostra copia. Il programma di
+    installazione offre l'opzione \e{Allow the OPC UA server through Windows Firewall}
+    (disattivata per impostazione predefinita) durante l'installazione; l'aggiunta della
+    regola richiede i diritti di amministratore. L'opzione crea la stessa regola,
+    \c{OpcUaManager OPC UA Server}, per i profili Domain e Private e la rimuove alla
+    disinstallazione.
 
     \section2 Aggiornamento e disinstallazione
 

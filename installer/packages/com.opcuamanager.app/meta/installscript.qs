@@ -10,7 +10,7 @@
     It also stops the server host and runtime before an update or uninstall
     replaces their files, removes the host autostart entry on uninstall, and
     optionally adds an inbound Windows Firewall rule for the server runtime
-    (only offered when the installer runs with administrator rights).
+    (offered during installation; adding the rule asks for administrator rights).
 */
 
 var AutostartValueName = "OpcUaManagerServerHost";
@@ -46,8 +46,10 @@ function Component()
             // The checkbox is optional; ignore if the page item cannot be added.
         }
 
-        // The firewall rule needs elevation, so offer it only to an elevated installer.
-        if (installer.isInstaller() && installer.hasAdminRights()) {
+        // Offered on every fresh install. The installer normally runs as invoker and is not
+        // elevated yet when components are loaded, so hasAdminRights() would hide the option;
+        // the netsh call is an elevated operation and asks for administrator rights itself.
+        if (installer.isInstaller()) {
             try {
                 installer.addWizardPageItem(component, "FirewallForm",
                                             QInstaller.StartMenuSelection);
@@ -137,7 +139,7 @@ Component.prototype.createOperations = function()
         if (fwPage && fwPage.firewallCheckBox)
             wantFirewall = fwPage.firewallCheckBox.checked;
     } catch (e) {
-        // Page not present (updater or non-elevated installer): keep the stored value.
+        // Page not present (updater or uninstaller): keep the stored value.
     }
     installer.setValue("FirewallRule", wantFirewall ? "true" : "false");
     if (wantFirewall) {

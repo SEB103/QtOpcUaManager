@@ -214,10 +214,11 @@
     New-NetFirewallRule -DisplayName "OpcUaManager OPC UA Server" -Direction Inbound -Action Allow -Program "C:\Program Files\OPC UA Manager\OpcUaServerRuntime.exe" -Profile Domain,Private
     \endcode
 
-    Диалог подставляет путь к рантайму вашей копии. Если установщик запущен с правами
-    администратора, его параметр \e{Allow the OPC UA server through Windows Firewall}
-    (по умолчанию выключен) создаёт то же правило, \c{OpcUaManager OPC UA Server}, для
-    профилей Domain и Private и удаляет его при удалении программы.
+    Диалог подставляет путь к рантайму вашей копии. Установщик предлагает параметр
+    \e{Allow the OPC UA server through Windows Firewall} (по умолчанию выключен) во время
+    установки; при добавлении правила запрашиваются права администратора. Параметр
+    создаёт то же правило, \c{OpcUaManager OPC UA Server}, для профилей Domain и Private
+    и удаляет его при удалении программы.
 
     \section2 Обновление и удаление
 
