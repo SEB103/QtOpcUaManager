@@ -111,6 +111,9 @@ QString slotDir()
  */
 QString serverPkiDir()
 {
+    const QString override = qEnvironmentVariable("OPCUAMANAGER_SERVER_PKI_DIR");
+    if (!override.isEmpty())
+        return override;
     return QDir(AppPaths::instance().localDataDir()).filePath(QStringLiteral("pki-server"));
 }
 

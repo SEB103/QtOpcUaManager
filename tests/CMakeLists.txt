@@ -974,3 +974,26 @@ target_compile_definitions(tst_runtimesupervisor
 add_dependencies(tst_runtimesupervisor OpcUaServerRuntime)
 
 add_test(NAME RuntimeSupervisor.Integration COMMAND tst_runtimesupervisor)
+
+# Integration test of OpcUaServerHost.exe (control pipe, deploy, single instance,
+# stop and kill-on-close) against the real host and runtime executables.
+qt_add_executable(tst_serverhost
+    integration/tst_serverhost.cpp
+)
+
+target_link_libraries(tst_serverhost
+    PRIVATE
+        ServerHostCore
+        Qt6::OpcUa
+        Qt6::Test
+)
+
+target_compile_definitions(tst_serverhost
+    PRIVATE
+        OPCUA_SERVER_HOST_PATH="$<TARGET_FILE:OpcUaServerHost>"
+        OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+)
+
+add_dependencies(tst_serverhost OpcUaServerHost OpcUaServerRuntime)
+
+add_test(NAME ServerHost.Integration COMMAND tst_serverhost)

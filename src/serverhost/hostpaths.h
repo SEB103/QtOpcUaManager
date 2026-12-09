@@ -8,7 +8,7 @@ namespace ServerHost {
 /** Host slot directory: OPCUAMANAGER_HOST_DIR, else localDataDir()/server-host. */
 QString slotDir();
 
-/** Independent server PKI directory: localDataDir()/pki-server. */
+/** Independent server PKI directory: OPCUAMANAGER_SERVER_PKI_DIR, else localDataDir()/pki-server. */
 QString serverPkiDir();
 
 /** Portable mode only: copies the legacy AppLocalData pki-server when the target is missing; true if copied. */

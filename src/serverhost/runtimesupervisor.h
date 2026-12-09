@@ -46,6 +46,9 @@ public:
     /** Restarts the current project at once, resetting the backoff schedule. */
     void restart();
 
+    /** Removes the recorded deploy warning from the slot and publishes the changed status. */
+    void clearDeployWarning();
+
     /** Stops the runtime gracefully (STOP, 4 s, kill) and emits stopped(). */
     void stop();
 

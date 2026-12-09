@@ -294,6 +294,16 @@ void RuntimeSupervisor::stop()
 }
 
 /*!
+ * \brief Clears the deploy warning in the slot and emits statusChanged().
+ */
+void RuntimeSupervisor::clearDeployWarning()
+{
+    ServerHost::clearWarning(m_slotDir);
+    refreshSlot();
+    emit statusChanged();
+}
+
+/*!
  * \brief Restarts the current project immediately and resets the backoff schedule.
  */
 void RuntimeSupervisor::restart()

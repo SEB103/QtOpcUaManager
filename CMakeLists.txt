@@ -79,6 +79,10 @@ add_subdirectory(qml)
 # connection; see runtime/CMakeLists.txt.
 add_subdirectory(runtime)
 
+# Build the headless server host (supervises the runtime, serves the control pipe);
+# see host/CMakeLists.txt.
+add_subdirectory(host)
+
 # Build the headless command-line client (separate console executable) on the
 # shared OPC UA core; see cli/CMakeLists.txt.
 add_subdirectory(cli)
@@ -139,7 +143,7 @@ qt_import_qml_plugins(appOpcUaManager)
 
 # The GUI launches the server runtime, so make sure it is built alongside the
 # application and placed next to it in the build tree.
-add_dependencies(appOpcUaManager OpcUaServerRuntime)
+add_dependencies(appOpcUaManager OpcUaServerRuntime OpcUaServerHost)
 
 target_compile_definitions(appOpcUaManager
     PRIVATE OPCUAMANAGER_VERSION="${PROJECT_VERSION}"
