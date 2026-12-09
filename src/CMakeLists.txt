@@ -162,6 +162,39 @@ target_link_libraries(ServerProjectCore
         Qt6::Core
 )
 
+# Host foundation: slot paths, runtime output parser, slot state and backoff.
+# Qt6::Core and Qt6::Network only (no GUI, Quick, Qt OPC UA or SQL).
+qt_add_library(ServerHostCore STATIC)
+
+target_sources(ServerHostCore
+    PRIVATE
+        serverhost/backoffschedule.cpp
+        serverhost/backoffschedule.h
+        serverhost/hostpaths.cpp
+        serverhost/hostpaths.h
+        serverhost/hoststate.cpp
+        serverhost/hoststate.h
+        serverhost/runtimeoutput.cpp
+        serverhost/runtimeoutput.h
+)
+
+target_include_directories(ServerHostCore
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+target_link_libraries(ServerHostCore
+    PUBLIC
+        Qt6::Core
+        Qt6::Network
+        AppCore
+        ServerProjectCore
+)
+
+if(WIN32)
+    target_link_libraries(ServerHostCore PRIVATE advapi32)
+endif()
+
 # C++ facade exposed to QML as the cppManagerOpcUa context property.
 qt_add_library(OpcUaQmlApi STATIC)
 
@@ -196,6 +229,7 @@ target_link_libraries(OpcUaQmlApi
     PUBLIC
         OpcUaCore
         ServerProjectCore
+        ServerHostCore
         Qt6::Core
         Qt6::Gui
         Qt6::Quick

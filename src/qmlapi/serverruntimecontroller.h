@@ -53,6 +53,9 @@ public:
     /** Returns the current OPC UA session count reported by the runtime. */
     int sessionCount() const { return m_sessionCount; }
 
+    /** Exit code of the most recently finished runtime process, or 0 before any exit. */
+    int lastExitCode() const { return m_lastExitCode; }
+
     /** Returns the current secure-channel count reported by the runtime. */
     int secureChannelCount() const { return m_channelCount; }
 
@@ -118,6 +121,9 @@ private:
 
     /** Current lifecycle state. */
     State m_state = State::Stopped;
+
+    /** Exit code recorded by handleFinished(). */
+    int m_lastExitCode = 0;
 
     /** Endpoint URL parsed from the runtime's READY line. */
     QString m_endpointUrl;

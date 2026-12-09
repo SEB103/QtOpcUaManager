@@ -346,6 +346,18 @@ target_link_libraries(tst_serverprojectvalidator
 
 add_test(NAME ServerProjectValidator.Unit COMMAND tst_serverprojectvalidator)
 
+qt_add_executable(tst_serverhostcore
+    unit/tst_serverhostcore.cpp
+)
+
+target_link_libraries(tst_serverhostcore
+    PRIVATE
+        ServerHostCore
+        Qt6::Test
+)
+
+add_test(NAME ServerHostCore.Unit COMMAND tst_serverhostcore)
+
 qt_add_executable(tst_serverprojectnodeset
     unit/tst_serverprojectnodeset.cpp
 )

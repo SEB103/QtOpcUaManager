@@ -25,6 +25,7 @@
 #include "models/opcuamodel.h"
 #include "opcuamanager.h"
 #include "servernodemodel.h"
+#include "serverhost/hostpaths.h"
 #include "serverproject/clonedatatype.h"
 #include "serverproject/serverprojectnodeset.h"
 #include "serverproject/serverprojectserializer.h"
@@ -224,6 +225,7 @@ ServerStudio::ServerStudio(QObject *parent)
     : QObject(parent)
     , m_nodeModel(new ServerNodeModel(this))
 {
+    ServerHost::migrateLegacyServerPki();
     connect(&m_controller, &ServerRuntimeController::stateChanged,
             this, &ServerStudio::stateChanged);
     // The running state gates restartRequired(), so a state change may flip it.
@@ -1675,8 +1677,7 @@ QString ServerStudio::serverPkiDir() const
 {
     // Independent server PKI, kept separate from the client PKI, so the
     // generated server certificate and trust list persist across runs.
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-        .filePath(QStringLiteral("pki-server"));
+    return ServerHost::serverPkiDir();
 }
 
 QStringList ServerStudio::rejectedCertificates() const

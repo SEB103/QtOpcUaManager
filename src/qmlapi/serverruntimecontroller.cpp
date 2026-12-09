@@ -10,6 +10,8 @@
 #include <QProcessEnvironment>
 #include <QStringList>
 
+#include "serverhost/runtimeoutput.h"
+
 /*!
  * \internal
  * \brief Category for runtime output so it lands in the application log panel.
@@ -202,13 +204,14 @@ void ServerRuntimeController::drainProcessOutput()
         if (line.endsWith(QLatin1Char('\r')))
             line.chop(1);
 
-        if (line.startsWith(QLatin1String("READY endpoint="))) {
-            m_endpointUrl = line.mid(int(qstrlen("READY endpoint="))).trimmed();
+        const ServerHost::RuntimeLine parsed = ServerHost::parseRuntimeLine(line);
+        if (parsed.kind == ServerHost::RuntimeLine::Kind::Ready) {
+            m_endpointUrl = parsed.value;
             emit endpointUrlChanged();
             setState(State::Running);
             qCInfo(lcServerRuntime) << "Runtime endpoint ready:" << m_endpointUrl;
-        } else if (line.startsWith(QLatin1String("CONTROL pipe="))) {
-            connectControlChannel(line.mid(int(qstrlen("CONTROL pipe="))).trimmed());
+        } else if (parsed.kind == ServerHost::RuntimeLine::Kind::Control) {
+            connectControlChannel(parsed.value);
         } else if (!line.isEmpty()) {
             qCInfo(lcServerRuntime).noquote() << line;
         }
@@ -223,6 +226,7 @@ void ServerRuntimeController::drainProcessOutput()
 void ServerRuntimeController::handleFinished(int exitCode, QProcess::ExitStatus exitStatus)
 {
     drainProcessOutput();
+    m_lastExitCode = exitCode;
 
     const bool clean = m_stopRequested
                        || (exitStatus == QProcess::NormalExit && exitCode == 0);
