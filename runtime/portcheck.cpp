@@ -5,6 +5,11 @@
 #  include <ws2tcpip.h>
 #endif
 
+/*!
+ * \namespace PortCheck
+ * \inmodule OpcUaManager
+ * \brief Pre-flight check that the endpoint port is free on every address family.
+ */
 namespace PortCheck {
 
 namespace {
@@ -107,6 +112,8 @@ QString probeName(Probe probe)
  *
  * \param port The endpoint port.
  * \param reason Receives the description of the refused bind.
+ * \return False if another socket holds the port; true otherwise, also when the check
+ *         cannot run.
  */
 bool isPortFree(quint16 port, QString *reason)
 {

@@ -155,6 +155,7 @@ bool startOnce(const QString &exe, const QStringList &arguments, bool breakaway,
  * \param arguments The command line arguments.
  * \param pid Receives the process id on success; may be null.
  * \param error Receives the failure text.
+ * \return True if the host process was started.
  */
 bool startDetachedHost(const QString &exe, const QStringList &arguments, qint64 *pid, QString *error)
 {
