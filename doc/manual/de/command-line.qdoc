@@ -201,9 +201,8 @@
     \section2 Ergebnisse und Exit-Codes des Hosts
 
     Jedes Ergebnis enthält \c apiVersion, \c command (\c host), \c outcome (\c Ok oder
-    \c Error) und \c action. Der Hoststatus steht im Member \c status. Eine Bereitstellung
-    ohne laufenden Host fügt \c{"deployed": "slot"} und \c slotDir hinzu. Ein
-    fehlgeschlagener Befehl gibt \c error aus.
+    \c Error). Ein erfolgreiches Ergebnis enthält zusätzlich \c action; ein fehlgeschlagenes enthält stattdessen \c error. Eine Bereitstellung, die zurückgefallen ist, enthält \c action, \c status, \c fellBack und \c error. Der Hoststatus steht im Member \c status. Eine Bereitstellung
+    ohne laufenden Host fügt \c{"deployed": "slot"} und \c slotDir hinzu.
 
     Der Exit-Code ist 0 bei Erfolg und 2, wenn der Befehl fehlschlägt oder seine Argumente
     ungültig sind. Auch eine Bereitstellung, die auf das vorherige Projekt zurückgefallen

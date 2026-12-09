@@ -71,7 +71,7 @@
         \li \b{Porta già in uso.} Lo stato è \e{In attesa del riavvio} e \e{Ultimo errore}
             indica la porta. Un altro programma, oppure il server di Studio, occupa la
             porta del progetto distribuito. Arrestate quel programma o distribuite un
-            progetto con un'altra porta; l'host parte non appena la porta è libera. In
+            progetto con un'altra porta; l'host parte non appena la porta è libera. Questo vale per un progetto che è già stato pronto una volta. Se la porta è occupata già alla prima distribuzione di un progetto, la distribuzione non riesce: il progetto precedente torna in esecuzione con un avviso, oppure lo stato è \e{Non riuscito} se non ce n'è uno (vedere le voci seguenti). In
             Studio il messaggio \e{La porta %1 è usata dal server con avvio automatico}
             significa il contrario: è il server con avvio automatico a occupare la porta
             (vedere \l {Utilizzo di un server}).

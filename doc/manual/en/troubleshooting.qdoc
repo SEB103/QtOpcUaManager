@@ -66,7 +66,7 @@
         \li \b{Port already in use.} The state is \e{Waiting to restart} and \e{Last error}
             names the port. Another program, or the Studio server, holds the port of the
             deployed project. Stop that program or deploy a project with another port; the
-            host starts as soon as the port is free. In Studio, the message \e{Port %1 is
+            host starts as soon as the port is free. This applies to a project that has already been ready once. If the port is busy at the first deploy of a project, the deploy fails: the previous project runs again with a warning, or the state is \e Failed when there is none (see the next entries). In Studio, the message \e{Port %1 is
             used by the autostart server} means the opposite: the autostart server holds
             the port (see \l {Working with a Server}).
         \li \b{A warning says that the deploy failed.} The new project did not become ready

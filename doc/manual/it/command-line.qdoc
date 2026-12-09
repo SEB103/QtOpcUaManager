@@ -199,9 +199,8 @@
     \section2 Risultati e codici di uscita dell'host
 
     Ogni risultato contiene \c apiVersion, \c command (\c host), \c outcome (\c Ok o
-    \c Error) e \c action. Lo stato dell'host si trova nel membro \c status. Una
+    \c Error). Un risultato riuscito contiene anche \c action; un risultato non riuscito contiene invece \c error. Una distribuzione tornata indietro contiene \c action, \c status, \c fellBack e \c error. Lo stato dell'host si trova nel membro \c status. Una
     distribuzione senza host in esecuzione aggiunge \c{"deployed": "slot"} e \c slotDir.
-    Un comando non riuscito stampa \c error.
 
     Il codice di uscita è 0 in caso di successo e 2 quando il comando non riesce o i suoi
     argomenti non sono validi. Anche una distribuzione tornata al progetto precedente

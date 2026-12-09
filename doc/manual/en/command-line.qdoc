@@ -191,9 +191,8 @@
     \section2 Host results and exit codes
 
     Every result carries \c apiVersion, \c command (\c host), \c outcome (\c Ok or
-    \c Error) and \c action. The host status is in the member \c status. A deploy with no
-    running host adds \c{"deployed": "slot"} and \c slotDir. A failed command prints
-    \c error.
+    \c Error). A successful result also carries \c action; a failed result carries \c error instead. A deploy that fell back carries \c action, \c status, \c fellBack and \c error. The host status is in the member \c status. A deploy with no
+    running host adds \c{"deployed": "slot"} and \c slotDir.
 
     The exit code is 0 on success and 2 when the command fails or its arguments are
     invalid. A deploy that fell back to the previous project also exits with 2: its result

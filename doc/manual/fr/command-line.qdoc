@@ -204,9 +204,8 @@
     \section2 Résultats et codes de sortie de l'hôte
 
     Chaque résultat contient \c apiVersion, \c command (\c host), \c outcome (\c Ok ou
-    \c Error) et \c action. L'état de l'hôte se trouve dans le membre \c status. Un
+    \c Error). Un résultat réussi contient aussi \c action ; un résultat en échec contient \c error à la place. Un déploiement revenu en arrière contient \c action, \c status, \c fellBack et \c error. L'état de l'hôte se trouve dans le membre \c status. Un
     déploiement sans hôte en cours d'exécution ajoute \c{"deployed": "slot"} et \c slotDir.
-    Une commande en échec affiche \c error.
 
     Le code de sortie est 0 en cas de réussite et 2 lorsque la commande échoue ou que ses
     arguments sont invalides. Un déploiement revenu au projet précédent se termine aussi
