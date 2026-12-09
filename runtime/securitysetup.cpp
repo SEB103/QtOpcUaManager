@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QStringList>
 
 #include <open62541/plugin/accesscontrol_default.h>
@@ -63,20 +64,41 @@ bool loadOrCreateCertificate(const QString &pkiDir, const QString &applicationUr
     const QString certPath = ownDir.filePath(QStringLiteral("server_cert.der"));
     const QString keyPath = ownDir.filePath(QStringLiteral("server_key.der"));
 
-    if (QFileInfo::exists(certPath) && QFileInfo::exists(keyPath)) {
+    // Loads an existing, non-empty key pair; returns false if absent or unreadable.
+    const auto loadExisting = [&]() {
+        if (!QFileInfo::exists(certPath) || !QFileInfo::exists(keyPath))
+            return false;
         certificate = readByteString(certPath);
         privateKey = readByteString(keyPath);
         if (certificate.length > 0 && privateKey.length > 0)
             return true;
         UA_ByteString_clear(&certificate);
         UA_ByteString_clear(&privateKey);
-    }
+        return false;
+    };
+
+    if (loadExisting())
+        return true;
 
     if (!QDir().mkpath(ownDir.absolutePath())) {
         error = QStringLiteral("Cannot create server PKI directory: %1")
                     .arg(ownDir.absolutePath());
         return false;
     }
+
+    // Serialize generation between runtimes sharing this PKI folder so two
+    // concurrent first starts cannot write a mismatching certificate/key pair.
+    // A stale lock left by a crashed process is broken by QLockFile itself.
+    QLockFile lock(ownDir.filePath(QStringLiteral(".generate.lock")));
+    if (!lock.lock()) {
+        error = QStringLiteral("Cannot lock the server PKI directory: %1")
+                    .arg(ownDir.absolutePath());
+        return false;
+    }
+
+    // Another runtime may have generated the pair while we waited for the lock.
+    if (loadExisting())
+        return true;
 
     UA_String subject[3] = {UA_STRING(const_cast<char *>("C=DE")),
                             UA_STRING(const_cast<char *>("O=OpcUaManager")),
@@ -317,6 +339,10 @@ UA_StatusCode apply(UA_ServerConfig *config, const ProjectData &project, quint16
             return status;
         }
 
+        // Bind the port exclusively so a second runtime on the same port fails
+        // startup instead of silently sharing it (SO_REUSEADDR on Windows).
+        config->tcpReuseAddr = false;
+
         // Align the server's ApplicationURI with the URI in its certificate's
         // SubjectAltName. A real trust-list verifier enforces this match at
         // endpoint startup (BadCertificateUriInvalid otherwise); the AcceptAll
@@ -380,6 +406,7 @@ UA_StatusCode apply(UA_ServerConfig *config, const ProjectData &project, quint16
                         .arg(QString::fromUtf8(UA_StatusCode_name(status)));
             return status;
         }
+        config->tcpReuseAddr = false; // exclusive bind, see the secured branch
     }
 
     // Build the username/password login list; UA_AccessControl_default copies

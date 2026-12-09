@@ -248,6 +248,8 @@ int main(int argc, char *argv[])
         configStatus = SecuritySetup::apply(config, project, port, pkiDir, configError);
     } else {
         configStatus = UA_ServerConfig_setMinimal(config, port, nullptr);
+        if (configStatus == UA_STATUSCODE_GOOD)
+            config->tcpReuseAddr = false; // exclusive bind: a busy port must fail startup
     }
     if (configStatus != UA_STATUSCODE_GOOD) {
         const QByteArray reason = configError.isEmpty()

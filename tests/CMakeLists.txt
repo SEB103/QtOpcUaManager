@@ -609,6 +609,26 @@ add_dependencies(tst_serverruntime OpcUaServerRuntime)
 
 add_test(NAME ServerRuntime.Integration COMMAND tst_serverruntime)
 
+# Integration test that the runtime binds its endpoint port exclusively
+# (a second runtime on a busy port exits with code 5).
+qt_add_executable(tst_runtimeport
+    integration/tst_runtimeport.cpp
+)
+
+target_link_libraries(tst_runtimeport
+    PRIVATE
+        Qt6::OpcUa
+        Qt6::Test
+)
+
+target_compile_definitions(tst_runtimeport
+    PRIVATE OPCUA_SERVER_RUNTIME_PATH="$<TARGET_FILE:OpcUaServerRuntime>"
+)
+
+add_dependencies(tst_runtimeport OpcUaServerRuntime)
+
+add_test(NAME RuntimePort.Integration COMMAND tst_runtimeport)
+
 # Integration test that the runtime builds its address space from a .uaserver
 # project and a client can browse the designed nodes.
 qt_add_executable(tst_serverprojectruntime
