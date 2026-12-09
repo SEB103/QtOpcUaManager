@@ -22,6 +22,7 @@
 
     <UserInterfaces>
         <UserInterface>desktopcheckbox.ui</UserInterface>
+        <UserInterface>firewallcheckbox.ui</UserInterface>
     </UserInterfaces>
 
     <Script>installscript.qs</Script>

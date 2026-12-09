@@ -17,6 +17,9 @@
     <pe-file path="OpcUaServerRuntime.exe">
       <authenticode-sign/>
     </pe-file>
+    <pe-file path="OpcUaServerHost.exe">
+      <authenticode-sign/>
+    </pe-file>
     <pe-file path="opcuamanager-cli.exe">
       <authenticode-sign/>
     </pe-file>

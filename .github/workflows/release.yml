@@ -282,7 +282,7 @@ jobs:
           $meta = Get-Content packaging/product.json -Raw | ConvertFrom-Json
           $deploy = "release/$($meta.artifactBase)-$($meta.version)"
           New-Item -ItemType Directory -Force signing/unsigned-executables | Out-Null
-          foreach ($exe in "$($meta.exeName).exe", 'OpcUaServerRuntime.exe', 'opcuamanager-cli.exe') {
+          foreach ($exe in "$($meta.exeName).exe", 'OpcUaServerRuntime.exe', 'OpcUaServerHost.exe', 'opcuamanager-cli.exe') {
             Copy-Item "$deploy/$exe" signing/unsigned-executables/
           }
           Get-ChildItem signing/unsigned-executables
@@ -319,7 +319,7 @@ jobs:
           # re-verify it with the signature requirement switched on.
           $meta = Get-Content packaging/product.json -Raw | ConvertFrom-Json
           $deploy = "release/$($meta.artifactBase)-$($meta.version)"
-          foreach ($exe in "$($meta.exeName).exe", 'OpcUaServerRuntime.exe', 'opcuamanager-cli.exe') {
+          foreach ($exe in "$($meta.exeName).exe", 'OpcUaServerRuntime.exe', 'OpcUaServerHost.exe', 'opcuamanager-cli.exe') {
             $signed = "signing/signed-executables/$exe"
             if (-not (Test-Path $signed)) { throw "signed executable missing: $signed" }
             Copy-Item $signed "$deploy/$exe" -Force

@@ -26,3 +26,7 @@ set_target_properties(OpcUaServerHost PROPERTIES
 opcua_add_windows_version_info(OpcUaServerHost
     DESCRIPTION "${PRODUCT_DISPLAY_NAME} Server Host"
 )
+
+install(TARGETS OpcUaServerHost
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)

@@ -91,9 +91,10 @@ if (-not (Test-Path $DeploymentDir)) {
 #    the VC++ redistributable are third-party and signed by their vendors.
 Test-Item "$ExeName.exe" 'Main executable'
 Test-Item 'OpcUaServerRuntime.exe' 'Server runtime executable'
+Test-Item 'OpcUaServerHost.exe' 'Server host executable'
 Test-Item 'opcuamanager-cli.exe' 'Command-line executable'
 
-$projectExes = @("$ExeName.exe", 'OpcUaServerRuntime.exe', 'opcuamanager-cli.exe') |
+$projectExes = @("$ExeName.exe", 'OpcUaServerRuntime.exe', 'OpcUaServerHost.exe', 'opcuamanager-cli.exe') |
     ForEach-Object { Join-Path $DeploymentDir $_ } |
     Where-Object { Test-Path $_ }
 foreach ($exe in $projectExes) {

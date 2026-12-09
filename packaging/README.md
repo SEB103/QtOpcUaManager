@@ -152,6 +152,8 @@ may warn after download: in Edge choose *Keep → Show more → Keep anyway*, in
 SmartScreen dialog *More info → Run anyway*. The user-facing instructions are in
 the top-level `README.md`, section *Windows installation notice*.
 
+**Server host and firewall.** The deployment contains `OpcUaServerHost.exe` (the headless host that supervises `OpcUaServerRuntime.exe`; installed next to the application like the runtime and the `opcuamanager-cli.exe` client). When the installer runs with administrator rights, the Start Menu page offers an unchecked option *Allow the OPC UA server through Windows Firewall*; if ticked, an inbound allow rule `OpcUaManager OPC UA Server` (program `OpcUaServerRuntime.exe`, profiles domain and private) is created and removed again on uninstall. The choice is stored (`FirewallRule`) and reused on updates. Before an update or uninstall the installer runs `opcuamanager-cli.exe host stop` and then force-stops any `OpcUaServerHost.exe`/`OpcUaServerRuntime.exe` whose image lies in the install folder (errors ignored); on uninstall it also removes the `OpcUaManagerServerHost` autostart value under `HKCU...Run` when it points into the install folder. The stop step is only part of installs made with this version or later: the first update from an older installation does not stop a running host.
+
 **Silent install (command line):**
 
 ```bat
@@ -632,7 +634,7 @@ fails a release: the artifacts are published unsigned with a warning in the log.
 
 **What is signed.** Two signing requests per release, both in the `build` job:
 
-1. *executables* — `appOpcUaManager.exe`, `OpcUaServerRuntime.exe` and `opcuamanager-cli.exe` from the
+1. *executables* — `appOpcUaManager.exe`, `OpcUaServerRuntime.exe`, `OpcUaServerHost.exe` and `opcuamanager-cli.exe` from the
    canonical deployment, **before** packaging, so the installer, the portable
    ZIP and the update repository all contain the signed binaries. The
    deployment is then re-verified with `verify-deployment.ps1 -RequireSignature`.
