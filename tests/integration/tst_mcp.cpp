@@ -166,6 +166,8 @@ private slots:
     void secretsNeverOnStdoutOrLog();
     /*! A cancelled index gets no response; the server keeps answering. */
     void cancelFind();
+    /*! A server remembered in one process is a profile of the next one. */
+    void rememberedServerUsableInNewProcess();
 
 private:
     /*! Writes the profiles of the live fixture (port 48470) and returns the file. */
@@ -216,10 +218,12 @@ void McpTest::handshakeAndToolsList()
     QStringList names;
     for (const QJsonValue &tool : tools) {
         names.append(tool.toObject().value(QStringLiteral("name")).toString());
-        QVERIFY(tool.toObject().value(QStringLiteral("annotations")).toObject()
-                    .value(QStringLiteral("readOnlyHint")).toBool());
+        // connect can store a profile, so clients must not treat it as read-only.
+        QCOMPARE(tool.toObject().value(QStringLiteral("annotations")).toObject()
+                     .value(QStringLiteral("readOnlyHint")).toBool(),
+                 names.last() != QLatin1String("connect"));
     }
-    for (const char *expected : {"servers", "snapshot_open", "find", "describe_type", "read", "export"})
+    for (const char *expected : {"servers", "discover", "connect", "snapshot_open", "find", "describe_type", "read", "export"})
         QVERIFY2(names.contains(QLatin1String(expected)), expected);
     QCOMPARE(mcp.closeAndWait(5000), 0);
 }
@@ -530,6 +534,35 @@ void McpTest::cancelFind()
     const QJsonObject found = callTool(mcp, 5, QStringLiteral("find"), {{QStringLiteral("pattern"), QStringLiteral("Count")}});
     QVERIFY2(!isError(found), QJsonDocument(found).toJson().constData());
     QVERIFY(mcp.waitFor(3, 100).isEmpty());
+    QCOMPARE(mcp.closeAndWait(10000), 0);
+}
+
+void McpTest::rememberedServerUsableInNewProcess()
+{
+    PlcFixture fixture(kLivePort);
+    QVERIFY(fixture.start());
+    const QStringList arguments{QStringLiteral("--config"), m_dir.filePath(QStringLiteral("remember-servers.json"))};
+    {
+        McpProcess mcp;
+        QVERIFY(mcp.start(arguments));
+        QVERIFY(initialize(mcp));
+        const QJsonObject found = callTool(mcp, 2, QStringLiteral("discover"),
+                                           {{QStringLiteral("range"), QStringLiteral("127.0.0.1")},
+                                            {QStringLiteral("ports"), QString::number(kLivePort)}});
+        QVERIFY2(!isError(found), QJsonDocument(found).toJson().constData());
+        const QJsonObject connected = callTool(mcp, 3, QStringLiteral("connect"),
+                                               {{QStringLiteral("candidate"), 1},
+                                                {QStringLiteral("name"), QStringLiteral("fx")},
+                                                {QStringLiteral("remember"), true}});
+        QVERIFY2(!isError(connected), QJsonDocument(connected).toJson().constData());
+        QCOMPARE(mcp.closeAndWait(10000), 0);
+    }
+    McpProcess mcp;
+    QVERIFY(mcp.start(arguments));
+    QVERIFY(initialize(mcp));
+    const QJsonObject connected = callTool(mcp, 2, QStringLiteral("connect"),
+                                           {{QStringLiteral("server"), QStringLiteral("fx")}});
+    QVERIFY2(!isError(connected), QJsonDocument(connected).toJson().constData());
     QCOMPARE(mcp.closeAndWait(10000), 0);
 }
 

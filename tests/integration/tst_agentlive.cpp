@@ -7,10 +7,12 @@
 #include <QJsonDocument>
 #include <QMutex>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 #include "agent/agenttools.h"
 #include "agent/livesource.h"
 #include "core/apppaths.h"
+#include "core/networkscanresult.h"
 #include "plcfixture.h"
 #include "serverproject/twinmodel.h"
 
@@ -149,6 +151,17 @@ private slots:
     /*! Connecting again reuses the session; a name of another server is refused. */
     void connectDiscoveredAgain();
 
+    /*! remember appends the connected server to the profiles file and the profiles. */
+    void rememberWritesProfile();
+    /*! A server a profile already has stays connected but is not stored twice. */
+    void rememberAlreadyAllowedKeepsSession();
+    /*! A failed connection leaves the profiles file alone. */
+    void rememberNotWrittenWhenConnectFails();
+    /*! A login uses the named variable; the file gets the name, nothing gets the password. */
+    void rememberLoginUsesPasswordEnv();
+    /*! An unset password variable fails the connection and stores nothing. */
+    void rememberLoginWithoutVariableFails();
+
 private:
     /*!
      * \brief Runs \a tool and waits for its answer.
@@ -165,6 +178,22 @@ private:
     QJsonObject ok(const QString &tool, const QJsonObject &arguments = {});
 
     /*!
+     * \brief Replaces the tools by ones using a profiles file with the content \a json.
+     * \param json Content of the file.
+     */
+    void useProfilesFile(const QByteArray &json);
+    /*!
+     * \brief Returns the content of the profiles file of useProfilesFile().
+     */
+    QByteArray profilesFile() const;
+    /*!
+     * \brief Makes the port \a port of this PC the only discovered candidate, without a scan.
+     * \param port TCP port.
+     * \param auth User token types, as the scanner reports them.
+     */
+    void discoveredPort(quint16 port, const QString &auth);
+
+    /*!
      * \brief Runs discover for the fixture, which becomes candidate 1.
      */
     void discoverFixture();
@@ -176,6 +205,7 @@ private:
 
     std::unique_ptr<PlcFixture> m_fixture; //!< CODESYS-like server.
     std::unique_ptr<AgentTools> m_tools;   //!< Tools under test.
+    QTemporaryDir m_profilesDir;           //!< Holds the file of useProfilesFile().
 };
 
 void AgentLiveTest::initTestCase()
@@ -930,6 +960,146 @@ void AgentLiveTest::connectDiscoveredAgain()
     QJsonObject secured = arguments;
     secured.insert(QStringLiteral("securityMode"), QStringLiteral("SignAndEncrypt"));
     QCOMPARE(run(QStringLiteral("connect"), secured).error, QStringLiteral("name in use"));
+}
+
+void AgentLiveTest::useProfilesFile(const QByteArray &json)
+{
+    const QString path = m_profilesDir.filePath(QStringLiteral("servers.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(json);
+    file.close();
+    ProfileSet profiles;
+    QString error;
+    QVERIFY2(loadProfiles(path, &profiles, &error), qPrintable(error));
+    m_tools = std::make_unique<AgentTools>(profiles);
+}
+
+QByteArray AgentLiveTest::profilesFile() const
+{
+    QFile file(m_profilesDir.filePath(QStringLiteral("servers.json")));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+void AgentLiveTest::discoveredPort(quint16 port, const QString &auth)
+{
+    NetworkScanResult row;
+    row.address = QStringLiteral("127.0.0.1");
+    row.port = port;
+    row.status = NetworkScanStatus::OpcUa;
+    row.securitySummary = QStringLiteral("None");
+    row.authSummary = auth;
+    m_tools->discovery().replace({row});
+}
+
+void AgentLiveTest::rememberWritesProfile()
+{
+    useProfilesFile(R"({"note":"keep","servers":[]})");
+    discoverFixture();
+    const QJsonObject connected = ok(QStringLiteral("connect"), {{QStringLiteral("candidate"), 1},
+                                                                 {QStringLiteral("name"), QStringLiteral("line-3")},
+                                                                 {QStringLiteral("remember"), true}});
+    const QJsonObject remembered = connected.value(QStringLiteral("remembered")).toObject();
+    QCOMPARE(remembered.value(QStringLiteral("name")).toString(), QStringLiteral("line-3"));
+    QVERIFY(remembered.value(QStringLiteral("file")).toString().endsWith(QStringLiteral("servers.json")));
+    QCOMPARE(connected.value(QStringLiteral("allowedBy")).toString(), QStringLiteral("profile"));
+
+    ProfileSet stored;
+    QString error;
+    QVERIFY(loadProfiles(m_profilesDir.filePath(QStringLiteral("servers.json")), &stored, &error));
+    QCOMPARE(stored.profiles.size(), 1);
+    QCOMPARE(stored.profiles.first().name, QStringLiteral("line-3"));
+    QCOMPARE(stored.profiles.first().endpoint, QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kPort));
+    QCOMPARE(stored.profiles.first().auth, QStringLiteral("anonymous"));
+    QCOMPARE(stored.profiles.first().role, QStringLiteral("plc"));
+    QVERIFY(profilesFile().contains("keep"));
+
+    // The running tools know the profile too, with the open session as its source.
+    const QJsonObject servers = ok(QStringLiteral("servers"));
+    QCOMPARE(servers.value(QStringLiteral("profiles")).toArray().size(), 1);
+    QCOMPARE(servers.value(QStringLiteral("sources")).toArray().first().toObject()
+                 .value(QStringLiteral("allowedBy")).toString(),
+             QStringLiteral("profile"));
+    QCOMPARE(ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("line-3")}})
+                 .value(QStringLiteral("source")).toString(),
+             QStringLiteral("line-3"));
+    QCOMPARE(ok(QStringLiteral("servers")).value(QStringLiteral("sources")).toArray().size(), 1);
+}
+
+void AgentLiveTest::rememberAlreadyAllowedKeepsSession()
+{
+    useProfilesFile(QByteArray(R"({"servers":[{"name":"fx","endpoint":"opc.tcp://127.0.0.1:PORT"}]})")
+                        .replace("PORT", QByteArray::number(kPort)));
+    const QByteArray before = profilesFile();
+    discoverFixture();
+    const QJsonObject connected = ok(QStringLiteral("connect"), {{QStringLiteral("candidate"), 1},
+                                                                 {QStringLiteral("name"), QStringLiteral("other")},
+                                                                 {QStringLiteral("remember"), true}});
+    QCOMPARE(connected.value(QStringLiteral("source")).toString(), QStringLiteral("other"));
+    const QJsonObject refused = connected.value(QStringLiteral("rememberError")).toObject();
+    QCOMPARE(refused.value(QStringLiteral("error")).toString(), QStringLiteral("already allowed"));
+    QVERIFY(refused.value(QStringLiteral("detail")).toString().contains(QStringLiteral("fx")));
+    QVERIFY(!connected.contains(QStringLiteral("remembered")));
+    QCOMPARE(connected.value(QStringLiteral("allowedBy")).toString(), QStringLiteral("discovery"));
+    QCOMPARE(profilesFile(), before);
+}
+
+void AgentLiveTest::rememberNotWrittenWhenConnectFails()
+{
+    useProfilesFile(R"({"servers":[]})");
+    const QByteArray before = profilesFile();
+    discoveredPort(48499, QStringLiteral("Anonymous"));
+    const Outcome outcome = run(QStringLiteral("connect"), {{QStringLiteral("candidate"), 1},
+                                                            {QStringLiteral("name"), QStringLiteral("gone")},
+                                                            {QStringLiteral("remember"), true}});
+    QVERIFY(outcome.answered);
+    QVERIFY(!outcome.error.isEmpty());
+    QCOMPARE(profilesFile(), before);
+    QVERIFY(ok(QStringLiteral("servers")).value(QStringLiteral("profiles")).toArray().isEmpty());
+}
+
+void AgentLiveTest::rememberLoginUsesPasswordEnv()
+{
+    const char *const variable = "OPCUA_LIVE_TEST_PW";
+    PlcFixture locked(48465);
+    locked.setLogin("hmi", kSecretValue);
+    QVERIFY(locked.start());
+    useProfilesFile(R"({"servers":[]})");
+    discoveredPort(48465, QStringLiteral("Username"));
+    qputenv(variable, kSecretValue);
+    const QJsonObject connected = ok(QStringLiteral("connect"),
+                                     {{QStringLiteral("candidate"), 1},
+                                      {QStringLiteral("name"), QStringLiteral("hmi-plc")},
+                                      {QStringLiteral("remember"), true},
+                                      {QStringLiteral("user"), QStringLiteral("hmi")},
+                                      {QStringLiteral("passwordEnv"), QString::fromLatin1(variable)}});
+    qunsetenv(variable);
+    QCOMPARE(connected.value(QStringLiteral("remembered")).toObject().value(QStringLiteral("name")).toString(),
+             QStringLiteral("hmi-plc"));
+    QCOMPARE(connected.value(QStringLiteral("authentication")).toObject().value(QStringLiteral("type")).toString(),
+             QStringLiteral("username"));
+    const QByteArray stored = profilesFile();
+    QVERIFY(stored.contains(variable));
+    QVERIFY(!stored.contains(kSecretValue));
+    QVERIFY(!QJsonDocument(connected).toJson().contains(kSecretValue));
+    ok(QStringLiteral("disconnect"), {{QStringLiteral("source"), QStringLiteral("hmi-plc")}});
+}
+
+void AgentLiveTest::rememberLoginWithoutVariableFails()
+{
+    useProfilesFile(R"({"servers":[]})");
+    const QByteArray before = profilesFile();
+    qunsetenv("OPCUA_LIVE_TEST_UNSET");
+    discoveredPort(kPort, QStringLiteral("Username"));
+    const Outcome outcome = run(QStringLiteral("connect"),
+                                {{QStringLiteral("candidate"), 1},
+                                 {QStringLiteral("name"), QStringLiteral("hmi-plc")},
+                                 {QStringLiteral("remember"), true},
+                                 {QStringLiteral("user"), QStringLiteral("hmi")},
+                                 {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_LIVE_TEST_UNSET")}});
+    QVERIFY(!outcome.error.isEmpty());
+    QVERIFY2(outcome.detail.contains(QStringLiteral("OPCUA_LIVE_TEST_UNSET")), qPrintable(outcome.detail));
+    QCOMPARE(profilesFile(), before);
 }
 
 QTEST_GUILESS_MAIN(AgentLiveTest)

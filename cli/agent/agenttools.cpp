@@ -60,6 +60,16 @@ constexpr int kDiscoveryPollMs = 100;
 
 /*!
  * \internal
+ * \brief Prefix of the environment variables an agent may name as a password.
+ *
+ * Without it an agent could have any variable of its process, such as an
+ * access token, sent as a password to a server it discovered. Profiles the
+ * user writes into the file may name any variable.
+ */
+constexpr QLatin1StringView kPasswordVariablePrefix("OPCUA_");
+
+/*!
+ * \internal
  * \brief A limit with its default (overridable per profile) and hard cap.
  */
 struct Limit
@@ -288,7 +298,9 @@ QList<ToolDefinition> definitions()
          QStringLiteral("Opens a read-only session to a server, which becomes a source. Give exactly "
                         "one of server (a profile), candidate or endpoint (a server discover found). "
                         "A discovered server is allowed for this session only; connect to one only "
-                        "when the user chose it."),
+                        "when the user chose it. With remember it is also stored as a profile for "
+                        "later sessions; use remember only when the user asks for it. Never ask for "
+                        "or pass a password."),
          schema({{QStringLiteral("server"),
                   property(QStringLiteral("string"), QStringLiteral("Profile name from the servers tool."))},
                  {QStringLiteral("candidate"), candidate},
@@ -302,7 +314,20 @@ QList<ToolDefinition> definitions()
                  {QStringLiteral("securityPolicy"),
                   property(QStringLiteral("string"),
                            QStringLiteral("Security policy of a discovered server, e.g. Basic256Sha256. "
-                                          "Default: any."))}})},
+                                          "Default: any."))},
+                 {QStringLiteral("remember"),
+                  property(QStringLiteral("boolean"),
+                           QStringLiteral("Store a discovered server as the profile name after "
+                                          "connecting. Needs name."))},
+                 {QStringLiteral("user"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("User name of a discovered server that needs a login. "
+                                          "Needs remember and passwordEnv."))},
+                 {QStringLiteral("passwordEnv"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Name of the environment variable holding the password, never "
+                                          "the password itself. The name must start with OPCUA_."))}}),
+         false},
         {QStringLiteral("disconnect"), QStringLiteral("Close a source"),
          QStringLiteral("Closes a server session or an opened snapshot."),
          schema({{QStringLiteral("source"), sourceProperty()}})},
@@ -865,8 +890,8 @@ void AgentTools::snapshotOpen(const QJsonObject &arguments, Reply reply)
     \brief Connects a live source.
     \param arguments Exactly one of \c server (a profile name), \c candidate (a
            number of the latest discover call) and \c endpoint (a discovered one);
-           a discovered server also takes \c name, \c securityMode and
-           \c securityPolicy.
+           a discovered server also takes \c name, \c securityMode,
+           \c securityPolicy, \c remember, \c user and \c passwordEnv.
     \param reply Receives the server facts or the reason of a failure.
 
     Only servers of the profiles file and servers a discover call of this
@@ -894,8 +919,10 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
         return;
     }
     for (const QString &key : {QStringLiteral("name"), QStringLiteral("securityMode"),
-                               QStringLiteral("securityPolicy")}) {
-        if (!arguments.value(key).toString().isEmpty()) {
+                               QStringLiteral("securityPolicy"), QStringLiteral("remember"),
+                               QStringLiteral("user"), QStringLiteral("passwordEnv")}) {
+        const QJsonValue value = arguments.value(key);
+        if (!value.toString().isEmpty() || value.toBool()) {
             reply({}, QStringLiteral("invalid arguments"),
                   QStringLiteral("%1 applies only to a discovered server; the profile defines it").arg(key));
             return;
@@ -919,7 +946,8 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
     \param arguments Arguments of connect with \c candidate or \c endpoint.
     \param reply Receives the server facts or the reason of a failure.
 
-    The server is allowed for this session only and gets an anonymous login.
+    The server is allowed for this session only and gets an anonymous login,
+    unless \c remember asks to store it as a profile, which may have a login.
     Anything no discover call returned is refused, so an agent cannot reach a
     server that was not looked for.
 */
@@ -929,19 +957,38 @@ void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
     QString name;
     QString securityMode;
     QString securityPolicy;
+    QString user;
+    QString passwordEnv;
     QString detail;
+    bool remember = false;
     int candidate = 0;
     if (!stringArgument(arguments, QStringLiteral("endpoint"), &endpoint, &detail)
         || !intArgument(arguments, QStringLiteral("candidate"), 0, &candidate, &detail)
         || !stringArgument(arguments, QStringLiteral("name"), &name, &detail)
         || !stringArgument(arguments, QStringLiteral("securityMode"), &securityMode, &detail)
-        || !stringArgument(arguments, QStringLiteral("securityPolicy"), &securityPolicy, &detail)) {
+        || !stringArgument(arguments, QStringLiteral("securityPolicy"), &securityPolicy, &detail)
+        || !boolArgument(arguments, QStringLiteral("remember"), false, &remember, &detail)
+        || !stringArgument(arguments, QStringLiteral("user"), &user, &detail)
+        || !stringArgument(arguments, QStringLiteral("passwordEnv"), &passwordEnv, &detail)) {
         reply({}, QStringLiteral("invalid arguments"), detail);
         return;
     }
     if (!securityMode.isEmpty() && !securityModes().contains(securityMode)) {
         reply({}, QStringLiteral("invalid arguments"),
               QStringLiteral("securityMode must be one of %1").arg(securityModes().join(QStringLiteral(", "))));
+        return;
+    }
+    name = name.trimmed();
+    if (remember && name.isEmpty())
+        detail = QStringLiteral("remember needs name");
+    else if (user.isEmpty() != passwordEnv.isEmpty())
+        detail = QStringLiteral("user and passwordEnv belong together");
+    else if (!user.isEmpty() && !remember)
+        detail = QStringLiteral("user and passwordEnv need remember");
+    else if (!passwordEnv.isEmpty() && !passwordEnv.startsWith(kPasswordVariablePrefix))
+        detail = QStringLiteral("passwordEnv must start with %1").arg(kPasswordVariablePrefix);
+    if (!detail.isEmpty()) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
         return;
     }
     const DiscoveredServer *server =
@@ -957,13 +1004,12 @@ void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
         return;
     }
     // A server whose logins are unknown gets the chance to refuse by itself.
-    if (!server->auth.isEmpty() && !server->auth.contains(QStringLiteral("Anonymous"))) {
+    if (user.isEmpty() && !server->auth.isEmpty() && !server->auth.contains(QStringLiteral("Anonymous"))) {
         reply({}, QStringLiteral("login required"),
-              QStringLiteral("%1 offers no anonymous login (%2); it needs a profile with user and passwordEnv")
+              QStringLiteral("%1 offers no anonymous login (%2); use remember with user and passwordEnv")
                   .arg(server->endpoint, server->auth.join(QStringLiteral(", "))));
         return;
     }
-    name = name.trimmed();
     if (name.isEmpty())
         name = defaultSourceName(*server);
     if (m_profiles.find(name)) {
@@ -971,8 +1017,56 @@ void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
               QStringLiteral("a profile is named %1; choose another name").arg(name));
         return;
     }
-    openLiveSource(transientProfile(*server, name, securityMode, securityPolicy),
-                   QStringLiteral("discovery"), std::move(reply));
+    ServerProfile profile = transientProfile(*server, name, securityMode, securityPolicy);
+    if (!user.isEmpty()) {
+        profile.auth = QStringLiteral("username");
+        profile.user = user;
+        profile.passwordEnv = passwordEnv;
+    }
+    if (!remember) {
+        openLiveSource(profile, QStringLiteral("discovery"), std::move(reply));
+        return;
+    }
+    const QPointer<AgentTools> self(this);
+    openLiveSource(profile, QStringLiteral("discovery"),
+                   [self, profile, reply](const QJsonObject &facts, const QString &error, const QString &detail) {
+                       if (!self || !error.isEmpty())
+                           reply(facts, error, detail);
+                       else
+                           reply(self->rememberProfile(profile, facts), {}, {});
+                   });
+}
+
+/*!
+    \brief Stores the connected \a profile in the profiles file.
+    \param profile Connection settings of a source that is connected now.
+    \param facts Result of the connect call.
+    \return \a facts with \c remembered, or with \c rememberError when it was not stored.
+
+    The file only grows: a profile with the same name or endpoint is never
+    replaced. The session stays open either way.
+*/
+QJsonObject AgentTools::rememberProfile(const ServerProfile &profile, QJsonObject facts)
+{
+    QString error = QStringLiteral("no server profiles file is in use");
+    if (m_profiles.path.isEmpty() || !appendProfile(m_profiles.path, profile, &error)) {
+        // Refusals read "<reason>: <profile>"; anything else is a file problem.
+        QString reason = error.section(QStringLiteral(": "), 0, 0);
+        if (reason != QLatin1String("name in use") && reason != QLatin1String("already allowed"))
+            reason = QStringLiteral("not stored");
+        facts.insert(QStringLiteral("rememberError"),
+                     QJsonObject{{QStringLiteral("error"), reason}, {QStringLiteral("detail"), error}});
+        return facts;
+    }
+    m_profiles.profiles.append(profile);
+    if (auto *live = qobject_cast<LiveSource *>(source(profile.name)))
+        live->setAllowedBy(QStringLiteral("profile"));
+    facts.insert(QStringLiteral("allowedBy"), QStringLiteral("profile"));
+    facts.insert(QStringLiteral("remembered"),
+                 QJsonObject{{QStringLiteral("name"), profile.name},
+                             {QStringLiteral("file"),
+                              QDir::toNativeSeparators(QFileInfo(m_profiles.path).absoluteFilePath())}});
+    return facts;
 }
 
 /*!

@@ -29,6 +29,8 @@ struct ToolDefinition
     QString description;
     /** JSON Schema of the arguments (an object schema). */
     QJsonObject inputSchema;
+    /** Whether clients may treat the tool as having no side effects (\c readOnlyHint). */
+    bool readOnly = true;
 };
 
 /** One running tools/call request; the handler answers it once with finish() or fail(). */

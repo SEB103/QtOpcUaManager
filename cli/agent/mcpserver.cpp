@@ -307,7 +307,7 @@ void McpServer::handleRequest(const QJsonObject &message)
                 {QStringLiteral("inputSchema"), tool.definition.inputSchema},
                 {QStringLiteral("annotations"),
                  QJsonObject{{QStringLiteral("title"), tool.definition.title},
-                             {QStringLiteral("readOnlyHint"), true},
+                             {QStringLiteral("readOnlyHint"), tool.definition.readOnly},
                              {QStringLiteral("destructiveHint"), false},
                              {QStringLiteral("openWorldHint"), false}}}});
         }

@@ -152,6 +152,10 @@ private slots:
     void connectRejectsUnknownSecurityMode();
     /*! A discovered server connects anonymously, unsecured only when it offers that. */
     void transientProfileDefaults();
+    /*! remember and login arguments are refused unless they belong together. */
+    void connectChecksRememberArguments();
+    /*! Only environment variables meant for OPC UA passwords can be named by the agent. */
+    void connectRefusesForeignPasswordVariable();
 
 private:
     /*!
@@ -630,6 +634,40 @@ void AgentToolsTest::transientProfileDefaults()
                                                               QStringLiteral("Basic256Sha256"));
     QCOMPARE(chosen.securityMode, QStringLiteral("Sign"));
     QCOMPARE(chosen.securityPolicy, QStringLiteral("Basic256Sha256"));
+}
+
+void AgentToolsTest::connectChecksRememberArguments()
+{
+    discovered(QStringLiteral("Anonymous"));
+    const QJsonObject candidate{{QStringLiteral("candidate"), 1}};
+    const auto with = [&candidate](const QJsonObject &more) {
+        QJsonObject arguments = candidate;
+        for (auto it = more.begin(); it != more.end(); ++it)
+            arguments.insert(it.key(), it.value());
+        return arguments;
+    };
+    const QJsonObject login{{QStringLiteral("user"), QStringLiteral("hmi")},
+                            {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_TEST_PW")}};
+    connectFails(with({{QStringLiteral("remember"), true}}), "invalid arguments", "name");
+    connectFails(with(login), "invalid arguments", "remember");
+    connectFails(with({{QStringLiteral("remember"), true}, {QStringLiteral("name"), QStringLiteral("x")},
+                       {QStringLiteral("user"), QStringLiteral("hmi")}}),
+                 "invalid arguments", "passwordEnv");
+    connectFails(with({{QStringLiteral("remember"), true}, {QStringLiteral("name"), QStringLiteral("x")},
+                       {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_TEST_PW")}}),
+                 "invalid arguments", "user");
+    connectFails({{QStringLiteral("server"), QStringLiteral("test-plc")}, {QStringLiteral("remember"), true}},
+                 "invalid arguments", "remember");
+    connectFails(with({{QStringLiteral("remember"), QStringLiteral("yes")}}), "invalid arguments", "remember");
+}
+
+void AgentToolsTest::connectRefusesForeignPasswordVariable()
+{
+    discovered(QStringLiteral("Username"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("x")},
+                  {QStringLiteral("remember"), true}, {QStringLiteral("user"), QStringLiteral("hmi")},
+                  {QStringLiteral("passwordEnv"), QStringLiteral("GITHUB_TOKEN")}},
+                 "invalid arguments", "OPCUA_");
 }
 
 QTEST_GUILESS_MAIN(AgentToolsTest)
