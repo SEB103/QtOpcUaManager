@@ -208,7 +208,7 @@
         \li \b{« Trouve les serveurs OPC UA. »} L’assistant appelle \c discover, qui
             parcourt les réseaux de ce PC sur le port 4840, et affiche une liste numérotée.
             Pour d’autres adresses, indiquez-les : « cherche dans 192.168.1.0/24 » (au plus
-            1024 adresses et 16 ports à la fois).
+            1024 adresses, 16 ports et 4096 combinaisons des deux à la fois).
         \li \b{« Connecte-toi au numéro 2. »} Le serveur n’est autorisé que pour cette
             session : après un redémarrage de l’assistant, il faut le retrouver.
         \li \b{« Connecte-toi au numéro 2 et retiens-le sous le nom line-3. »} Une fois la

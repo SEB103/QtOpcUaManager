@@ -759,7 +759,10 @@ int runTools(const QString &command, const Agent::ProfileSet &profiles, const QL
     const auto call = [&](const ToolCall &toolCall) {
         const auto answered = std::make_shared<bool>(false);
         tools.call(toolCall.tool, toolCall.arguments, cancel,
-                   [](double done, double total, const QString &message) {
+                   [last = -1.0](double done, double total, const QString &message) mutable {
+                       if (done == last)
+                           return;
+                       last = done;
                        qInfo().noquote() << QStringLiteral("progress: %1 of %2 %3").arg(done).arg(total).arg(message);
                    },
                    [answered, last, loopGuard](const QJsonObject &reply, const QString &replyError,

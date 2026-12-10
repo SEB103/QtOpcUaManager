@@ -6,10 +6,12 @@
 #include "core/apppaths.h"
 #include "core/iprange.h"
 #include "core/networkscanner.h"
+#include "core/opcuaendpointaddress.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
@@ -51,6 +53,12 @@ constexpr int kMaxFindLimit = 2000;
  * \brief Most address/port pairs one discover call may probe (hard cap).
  */
 constexpr qsizetype kMaxDiscoveryTargets = 4096;
+
+/*!
+ * \internal
+ * \brief Port discover scans when none is given.
+ */
+constexpr int kDefaultOpcUaPort = 4840;
 
 /*!
  * \internal
@@ -243,7 +251,8 @@ QStringList securityModes()
 bool sameConnection(const ServerProfile &a, const ServerProfile &b)
 {
     return sameEndpoint(a.endpoint, b.endpoint) && a.securityMode == b.securityMode
-           && a.securityPolicy == b.securityPolicy && a.auth == b.auth && a.user == b.user;
+           && a.securityPolicy == b.securityPolicy && a.auth == b.auth && a.user == b.user
+           && a.passwordEnv == b.passwordEnv;
 }
 
 /*!
@@ -273,7 +282,7 @@ QList<ToolDefinition> definitions()
     QJsonObject securityMode =
         property(QStringLiteral("string"),
                  QStringLiteral("Message security of a discovered server. Default: None when the server "
-                                "offers it, otherwise SignAndEncrypt."));
+                                "offers it and no securityPolicy is given, otherwise SignAndEncrypt."));
     securityMode.insert(QStringLiteral("enum"), QJsonArray::fromStringList(securityModes()));
 
     return {
@@ -286,21 +295,24 @@ QList<ToolDefinition> definitions()
          QStringLiteral("Scans the network for OPC UA servers and lists them as numbered candidates "
                         "for connect. Run it only when the user asks to find servers. Without "
                         "arguments it scans the local subnets of this PC on port 4840. A new "
-                        "discovery renumbers the candidates."),
+                        "discovery renumbers the candidates. A candidate with a profile is "
+                        "connected with that profile."),
          schema({{QStringLiteral("range"),
                   property(QStringLiteral("string"),
                            QStringLiteral("IPv4 addresses to scan: 10.10.1.0/24, 10.10.1.1-254 or a "
                                           "single address. Default: the local subnets."))},
                  {QStringLiteral("ports"),
                   property(QStringLiteral("string"),
-                           QStringLiteral("Ports to scan, e.g. 4840,48010-48012. Default: 4840."))}})},
+                           QStringLiteral("Ports to scan, e.g. 4840,48010-48012. Default: 4840."))}}),
+         false},
         {QStringLiteral("connect"), QStringLiteral("Connect to a server"),
          QStringLiteral("Opens a read-only session to a server, which becomes a source. Give exactly "
                         "one of server (a profile), candidate or endpoint (a server discover found). "
                         "A discovered server is allowed for this session only; connect to one only "
                         "when the user chose it. With remember it is also stored as a profile for "
-                        "later sessions; use remember only when the user asks for it. Never ask for "
-                        "or pass a password."),
+                        "later sessions; use remember only when the user asks for it. To remember a "
+                        "server that is connected already, disconnect it and connect again with "
+                        "remember. Never ask for or pass a password."),
          schema({{QStringLiteral("server"),
                   property(QStringLiteral("string"), QStringLiteral("Profile name from the servers tool."))},
                  {QStringLiteral("candidate"), candidate},
@@ -425,6 +437,56 @@ QList<ToolDefinition> definitions()
     };
 }
 
+/*!
+ * \internal
+ * \brief Returns the argument schemas of \a tool by argument name; empty for an unknown tool.
+ * \param tool Tool name.
+ */
+QJsonObject declaredArguments(const QString &tool)
+{
+    for (const ToolDefinition &definition : definitions()) {
+        if (definition.name == tool)
+            return definition.inputSchema.value(QStringLiteral("properties")).toObject();
+    }
+    return {};
+}
+
+/*!
+ * \internal
+ * \brief Returns \a arguments of \a tool as they may appear in the log.
+ * \param tool Tool name.
+ * \param arguments Arguments of the call, not validated yet.
+ *
+ * A model may pass a password although no tool takes one: as an argument it
+ * made up, or in place of the variable's name. Such values are left out.
+ */
+QJsonObject loggedArguments(const QString &tool, const QJsonObject &arguments)
+{
+    const QJsonObject declared = declaredArguments(tool);
+    QJsonObject logged = arguments;
+    for (auto it = logged.begin(); it != logged.end(); ++it) {
+        const bool misplaced = it.key() == QLatin1String("passwordEnv")
+                               && !it.value().toString().startsWith(kPasswordVariablePrefix);
+        if (misplaced || !declared.contains(it.key()))
+            it.value() = QStringLiteral("(not logged)");
+    }
+    return logged;
+}
+
+/*!
+ * \internal
+ * \brief Returns which discover call could find \a endpoint.
+ * \param endpoint Endpoint URL no discovery has returned.
+ */
+QString discoverHint(const QString &endpoint)
+{
+    const QUrl url = OpcUaEndpointAddress::normalizeDiscoveryUrl(endpoint);
+    if (QHostAddress(url.host()).protocol() != QAbstractSocket::IPv4Protocol)
+        return QStringLiteral("run discover with the IPv4 address of the server as range");
+    const QString range = QStringLiteral("run discover with range=%1").arg(url.host());
+    return url.port() == kDefaultOpcUaPort ? range : QStringLiteral("%1 ports=%2").arg(range).arg(url.port());
+}
+
 } // namespace
 
 /*!
@@ -494,9 +556,9 @@ bool resolveWritePath(const ProfileSet &profiles, const QString &requested, bool
     an operation of one source, after checking the arguments and the load
     limits. The same calls serve the MCP server (registerTools()) and the
     one-shot CLI commands (call()). Every call is logged under the category
-    \c opcua.agent with its arguments, duration and result size or error;
-    tool arguments carry no secrets (passwords stay in environment variables
-    named by the profiles).
+    \c opcua.agent with its arguments, duration and result size or error.
+    Passwords stay in environment variables named by the profiles; a value
+    that could be one passed by mistake is left out of the log.
 */
 
 /*!
@@ -566,7 +628,7 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
     QElapsedTimer timer;
     timer.start();
     const QString argumentText =
-        QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
+        QString::fromUtf8(QJsonDocument(loggedArguments(tool, arguments)).toJson(QJsonDocument::Compact));
     qCInfo(lcAgent).noquote() << "call" << tool << argumentText;
     const Reply answer = [tool, timer, reply](const QJsonObject &result, const QString &error,
                                               const QString &detail) {
@@ -595,7 +657,7 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
         return;
     }
     if (tool == QLatin1String("connect")) {
-        connectSource(arguments, answer);
+        connectSource(arguments, cancel, answer);
         return;
     }
     if (tool == QLatin1String("snapshot_open")) {
@@ -892,13 +954,25 @@ void AgentTools::snapshotOpen(const QJsonObject &arguments, Reply reply)
            number of the latest discover call) and \c endpoint (a discovered one);
            a discovered server also takes \c name, \c securityMode,
            \c securityPolicy, \c remember, \c user and \c passwordEnv.
+    \param cancel Set when the caller gives up; nothing is remembered then.
     \param reply Receives the server facts or the reason of a failure.
 
     Only servers of the profiles file and servers a discover call of this
     session found can be reached.
 */
-void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
+void AgentTools::connectSource(const QJsonObject &arguments, CancelToken cancel, Reply reply)
 {
+    // An invented argument such as "password" must not look accepted.
+    const QJsonObject declared = declaredArguments(QStringLiteral("connect"));
+    for (const QString &key : arguments.keys()) {
+        if (!declared.contains(key)) {
+            reply({}, QStringLiteral("invalid arguments"),
+                  QStringLiteral("connect has no argument %1; a password is never passed, only the name "
+                                 "of its environment variable (passwordEnv)")
+                      .arg(key));
+            return;
+        }
+    }
     QString server;
     QString endpoint;
     QString detail;
@@ -915,7 +989,7 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
         return;
     }
     if (server.isEmpty()) {
-        connectDiscovered(arguments, std::move(reply));
+        connectDiscovered(arguments, std::move(cancel), std::move(reply));
         return;
     }
     for (const QString &key : {QStringLiteral("name"), QStringLiteral("securityMode"),
@@ -944,14 +1018,17 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
 /*!
     \brief Connects a server found by a discover call.
     \param arguments Arguments of connect with \c candidate or \c endpoint.
+    \param cancel Set when the caller gives up; nothing is remembered then.
     \param reply Receives the server facts or the reason of a failure.
 
-    The server is allowed for this session only and gets an anonymous login,
-    unless \c remember asks to store it as a profile, which may have a login.
+    A server that has a profile is connected with it, unless other arguments ask
+    for a connection of its own. Any other server is allowed for this session
+    only and gets an anonymous login, unless \c remember asks to store it as a
+    profile, which may have a login.
     Anything no discover call returned is refused, so an agent cannot reach a
     server that was not looked for.
 */
-void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
+void AgentTools::connectDiscovered(const QJsonObject &arguments, CancelToken cancel, Reply reply)
 {
     QString endpoint;
     QString name;
@@ -997,17 +1074,36 @@ void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
         if (candidate > 0) {
             detail = QStringLiteral("the latest discovery has no candidate %1; run discover first").arg(candidate);
         } else {
-            detail = QStringLiteral("no discovery of this session found %1; run discover with range=%2")
-                         .arg(endpoint, QUrl(endpoint).host());
+            detail = QStringLiteral("no discovery of this session found %1; %2")
+                         .arg(endpoint, discoverHint(endpoint));
         }
         reply({}, QStringLiteral("unknown server"), detail);
+        return;
+    }
+    const ServerProfile *known = nullptr;
+    for (const ServerProfile &entry : std::as_const(m_profiles.profiles)) {
+        if (!known && sameEndpoint(entry.endpoint, server->endpoint))
+            known = &entry;
+        // Otherwise an agent could send the password of one server to another.
+        if (!passwordEnv.isEmpty() && entry.passwordEnv.compare(passwordEnv, Qt::CaseInsensitive) == 0
+            && !sameEndpoint(entry.endpoint, server->endpoint)) {
+            reply({}, QStringLiteral("invalid arguments"),
+                  QStringLiteral("%1 holds the password of the profile %2, which is another server")
+                      .arg(passwordEnv, entry.name));
+            return;
+        }
+    }
+    if (known && name.isEmpty() && securityMode.isEmpty() && securityPolicy.isEmpty()) {
+        openLiveSource(*known, QStringLiteral("profile"), std::move(reply));
         return;
     }
     // A server whose logins are unknown gets the chance to refuse by itself.
     if (user.isEmpty() && !server->auth.isEmpty() && !server->auth.contains(QStringLiteral("Anonymous"))) {
         reply({}, QStringLiteral("login required"),
-              QStringLiteral("%1 offers no anonymous login (%2); use remember with user and passwordEnv")
-                  .arg(server->endpoint, server->auth.join(QStringLiteral(", "))));
+              QStringLiteral("%1 offers no anonymous login (%2); %3")
+                  .arg(server->endpoint, server->auth.join(QStringLiteral(", ")),
+                       known ? QStringLiteral("connect with its profile: server=%1").arg(known->name)
+                             : QStringLiteral("use remember with user and passwordEnv")));
         return;
     }
     if (name.isEmpty())
@@ -1029,8 +1125,10 @@ void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
     }
     const QPointer<AgentTools> self(this);
     openLiveSource(profile, QStringLiteral("discovery"),
-                   [self, profile, reply](const QJsonObject &facts, const QString &error, const QString &detail) {
-                       if (!self || !error.isEmpty())
+                   [self, profile, cancel, reply](const QJsonObject &facts, const QString &error,
+                                                  const QString &detail) {
+                       // Whoever cancelled gets no answer, so would not learn of the new profile.
+                       if (!self || !error.isEmpty() || cancel->load())
                            reply(facts, error, detail);
                        else
                            reply(self->rememberProfile(profile, facts), {}, {});
@@ -1074,7 +1172,8 @@ QJsonObject AgentTools::rememberProfile(const ServerProfile &profile, QJsonObjec
     \param server A server found by a discover call.
     \param name Name of the source.
     \param securityMode Message security mode; empty for the default, which is
-           None when the server offers it, otherwise SignAndEncrypt.
+           None when the server offers it and no policy is given, otherwise
+           SignAndEncrypt.
     \param securityPolicy Security policy; empty accepts any.
 */
 ServerProfile AgentTools::transientProfile(const DiscoveredServer &server, const QString &name,
@@ -1085,7 +1184,8 @@ ServerProfile AgentTools::transientProfile(const DiscoveredServer &server, const
     profile.endpoint = server.endpoint;
     if (!securityMode.isEmpty())
         profile.securityMode = securityMode;
-    else if (!server.security.isEmpty() && !server.security.contains(QStringLiteral("None")))
+    else if ((!securityPolicy.isEmpty() && securityPolicy != QLatin1String("None"))
+             || (!server.security.isEmpty() && !server.security.contains(QStringLiteral("None"))))
         profile.securityMode = QStringLiteral("SignAndEncrypt");
     profile.securityPolicy = securityPolicy;
     return profile;

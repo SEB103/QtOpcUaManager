@@ -199,8 +199,8 @@
     \list 1
         \li \b{«Trova i server OPC UA.»} L’assistente chiama \c discover, che esplora le
             reti di questo PC sulla porta 4840, e mostra un elenco numerato. Per altri
-            indirizzi, indicali: «cerca in 192.168.1.0/24» (al massimo 1024 indirizzi e 16
-            porte alla volta).
+            indirizzi, indicali: «cerca in 192.168.1.0/24» (al massimo 1024 indirizzi, 16
+            porte e 4096 combinazioni dei due alla volta).
         \li \b{«Connettiti al numero 2.»} Il server è consentito solo per questa sessione:
             dopo un riavvio dell’assistente va trovato di nuovo.
         \li \b{«Connettiti al numero 2 e ricordalo come line-3.»} Quando la connessione

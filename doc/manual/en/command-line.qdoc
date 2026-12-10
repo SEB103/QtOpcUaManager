@@ -194,8 +194,8 @@
     \list 1
         \li \b{“Find the OPC UA servers.”} The assistant calls \c discover, which searches
             the networks of this PC on port 4840, and shows a numbered list. For other
-            addresses, name them: “search 192.168.1.0/24” (at most 1024 addresses and 16
-            ports at a time).
+            addresses, name them: “search 192.168.1.0/24” (at most 1024 addresses, 16
+            ports and 4096 combinations of both at a time).
         \li \b{“Connect to number 2.”} The server is allowed for this session only: after
             the assistant is restarted, it has to be found again.
         \li \b{“Connect to number 2 and remember it as line-3.”} Once the connection

@@ -18,6 +18,18 @@ using namespace TwinTest;
 
 namespace {
 
+QStringList g_log; //!< Lines captured by captureLog().
+
+/*!
+ * \internal
+ * \brief Keeps \a message for the secret checks.
+ * \param message Message text.
+ */
+void captureLog(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    g_log.append(message);
+}
+
 const QString kV = QStringLiteral("ns=2;s=|var|PLC 1.App.V");
 const QString kCount = QStringLiteral("ns=2;s=|var|PLC 1.App.V.Count");
 const QString kS = QStringLiteral("ns=2;s=|var|PLC 1.App.V.S");
@@ -156,6 +168,18 @@ private slots:
     void connectChecksRememberArguments();
     /*! Only environment variables meant for OPC UA passwords can be named by the agent. */
     void connectRefusesForeignPasswordVariable();
+    /*! The password variable of one server is not sent to another one. */
+    void connectRefusesPasswordVariableOfOtherServer();
+    /*! An argument connect does not have, such as a password, is refused. */
+    void connectRefusesUnknownArgument();
+    /*! A password passed by mistake does not reach the log. */
+    void misplacedPasswordIsNotLogged();
+    /*! The hint for an unknown endpoint names its port; a host name is no range. */
+    void undiscoveredHintIsUsable();
+    /*! A security policy without a mode asks for a secured session. */
+    void policyImpliesSecuredMode();
+    /*! The refusal of a server that needs a login names its profile. */
+    void loginRequiredNamesProfile();
 
 private:
     /*!
@@ -668,6 +692,98 @@ void AgentToolsTest::connectRefusesForeignPasswordVariable()
                   {QStringLiteral("remember"), true}, {QStringLiteral("user"), QStringLiteral("hmi")},
                   {QStringLiteral("passwordEnv"), QStringLiteral("GITHUB_TOKEN")}},
                  "invalid arguments", "OPCUA_");
+}
+
+void AgentToolsTest::connectRefusesPasswordVariableOfOtherServer()
+{
+    ProfileSet profiles;
+    ServerProfile other;
+    other.name = QStringLiteral("other-plc");
+    other.endpoint = QStringLiteral("opc.tcp://10.9.0.9:4840");
+    other.auth = QStringLiteral("username");
+    other.user = QStringLiteral("hmi");
+    other.passwordEnv = QStringLiteral("OPCUA_OTHER_PW");
+    profiles.profiles.append(other);
+    AgentTools tools(profiles);
+    NetworkScanResult row;
+    row.address = QStringLiteral("10.9.0.1");
+    row.port = 4840;
+    row.status = NetworkScanStatus::OpcUa;
+    row.authSummary = QStringLiteral("Username");
+    tools.discovery().replace({row});
+    QString error;
+    QString detail;
+    tools.call(QStringLiteral("connect"),
+               {{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("x")},
+                {QStringLiteral("remember"), true}, {QStringLiteral("user"), QStringLiteral("hmi")},
+                {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_OTHER_PW")}},
+               [&error, &detail](const QJsonObject &, const QString &e, const QString &d) {
+                   error = e;
+                   detail = d;
+               });
+    QCOMPARE(error, QStringLiteral("invalid arguments"));
+    QVERIFY2(detail.contains(QStringLiteral("other-plc")), qPrintable(detail));
+}
+
+void AgentToolsTest::connectRefusesUnknownArgument()
+{
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("password"), QStringLiteral("geheim")}},
+                 "invalid arguments", "password");
+}
+
+void AgentToolsTest::misplacedPasswordIsNotLogged()
+{
+    discovered(QStringLiteral("Username"));
+    g_log.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(captureLog);
+    const QJsonObject invented = callTool(QStringLiteral("connect"),
+                                          {{QStringLiteral("candidate"), 1},
+                                           {QStringLiteral("password"), QStringLiteral("geheim-1")}});
+    const QJsonObject misplaced = callTool(QStringLiteral("connect"),
+                                           {{QStringLiteral("candidate"), 1},
+                                            {QStringLiteral("user"), QStringLiteral("hmi")},
+                                            {QStringLiteral("passwordEnv"), QStringLiteral("geheim-2")}});
+    qInstallMessageHandler(previous);
+    QVERIFY(invented.value(QStringLiteral("isError")).toBool());
+    QVERIFY(misplaced.value(QStringLiteral("isError")).toBool());
+    const QString log = g_log.join(QLatin1Char('\n'));
+    QVERIFY(log.contains(QStringLiteral("candidate")));
+    QVERIFY2(!log.contains(QStringLiteral("geheim")), qPrintable(log));
+    QVERIFY(!QJsonDocument(misplaced).toJson().contains("geheim"));
+}
+
+void AgentToolsTest::undiscoveredHintIsUsable()
+{
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.9.9:48010")}}, "unknown server",
+                 "range=10.9.9.9 ports=48010");
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("10.9.9.9")}}, "unknown server", "range=10.9.9.9");
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://plc-host:4840")}}, "unknown server",
+                 "IPv4 address");
+}
+
+void AgentToolsTest::policyImpliesSecuredMode()
+{
+    DiscoveredServer server;
+    server.endpoint = QStringLiteral("opc.tcp://10.9.0.1:4840");
+    server.security = {QStringLiteral("None"), QStringLiteral("Basic256Sha256")};
+    QCOMPARE(AgentTools::transientProfile(server, QStringLiteral("x"), {}, QStringLiteral("Basic256Sha256"))
+                 .securityMode,
+             QStringLiteral("SignAndEncrypt"));
+    QCOMPARE(AgentTools::transientProfile(server, QStringLiteral("x"), {}, QStringLiteral("None")).securityMode,
+             QStringLiteral("None"));
+}
+
+void AgentToolsTest::loginRequiredNamesProfile()
+{
+    NetworkScanResult row;
+    row.address = QStringLiteral("127.0.0.1");
+    row.port = 4840;
+    row.status = NetworkScanStatus::OpcUa;
+    row.authSummary = QStringLiteral("Username");
+    m_tools->discovery().replace({row});
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("x")}},
+                 "login required", "server=test-plc");
 }
 
 QTEST_GUILESS_MAIN(AgentToolsTest)

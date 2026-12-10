@@ -201,7 +201,7 @@
         \li \b{„Finde die OPC-UA-Server.“} Der Assistent ruft \c discover auf, das die
             Netze dieses PCs auf Port 4840 durchsucht, und zeigt eine nummerierte Liste.
             Andere Adressen nennen Sie ihm: „Suche in 192.168.1.0/24“ (höchstens 1024
-            Adressen und 16 Ports auf einmal).
+            Adressen, 16 Ports und 4096 Kombinationen aus beiden auf einmal).
         \li \b{„Verbinde dich mit Nummer 2.“} Der Server ist nur für diese Sitzung
             erlaubt: Nach einem Neustart des Assistenten muss er erneut gefunden werden.
         \li \b{„Verbinde dich mit Nummer 2 und merke ihn dir als line-3.“} Sobald die

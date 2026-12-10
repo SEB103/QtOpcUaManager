@@ -218,10 +218,10 @@ void McpTest::handshakeAndToolsList()
     QStringList names;
     for (const QJsonValue &tool : tools) {
         names.append(tool.toObject().value(QStringLiteral("name")).toString());
-        // connect can store a profile, so clients must not treat it as read-only.
+        // connect can store a profile and discover scans the network: clients should ask first.
         QCOMPARE(tool.toObject().value(QStringLiteral("annotations")).toObject()
                      .value(QStringLiteral("readOnlyHint")).toBool(),
-                 names.last() != QLatin1String("connect"));
+                 names.last() != QLatin1String("connect") && names.last() != QLatin1String("discover"));
     }
     for (const char *expected : {"servers", "discover", "connect", "snapshot_open", "find", "describe_type", "read", "export"})
         QVERIFY2(names.contains(QLatin1String(expected)), expected);

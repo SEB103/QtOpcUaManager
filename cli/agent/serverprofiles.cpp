@@ -5,11 +5,13 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QSaveFile>
 #include <QSet>
 #include <QUrl>
 
 #include "core/apppaths.h"
+#include "core/opcuaendpointaddress.h"
 #include "snapshotrunner.h"
 
 /*!
@@ -27,6 +29,27 @@
 namespace Agent {
 
 namespace {
+
+/*!
+ * \internal
+ * \brief How long appendProfile() waits for another process writing the file.
+ */
+constexpr int kProfilesLockMs = 5000;
+
+/*!
+ * \internal
+ * \brief Returns whether \c servers of \a document is a list or missing.
+ * \param document The parsed servers.json document.
+ * \param error Receives the reason when it is something else.
+ */
+bool serversAreList(const QJsonObject &document, QString *error)
+{
+    const QJsonValue servers = document.value(QStringLiteral("servers"));
+    if (servers.isUndefined() || servers.isArray())
+        return true;
+    *error = QStringLiteral("\"servers\" must be a list of servers: [ { \"name\": ..., \"endpoint\": ... } ]");
+    return false;
+}
 
 /*!
  * \internal
@@ -75,6 +98,8 @@ const ServerProfile *ProfileSet::find(const QString &name) const
 */
 bool parseProfiles(const QJsonObject &document, ProfileSet *set, QString *error)
 {
+    if (!serversAreList(document, error))
+        return false;
     ProfileSet parsed;
     QSet<QString> names;
     for (const QJsonValue &entry : document.value(QStringLiteral("servers")).toArray()) {
@@ -270,12 +295,14 @@ QJsonObject profileFileJson(const ServerProfile &profile)
     \param b Second endpoint URL.
 
     Scheme and host compare case-insensitively, ports must be equal; paths
-    and a trailing slash are ignored. Unparsable URLs compare as trimmed text.
+    and a trailing slash are ignored. A missing scheme or port means the one
+    used for connecting, \c opc.tcp and 4840. Unparsable URLs compare as
+    trimmed text.
 */
 bool sameEndpoint(const QString &a, const QString &b)
 {
-    const QUrl left(a.trimmed());
-    const QUrl right(b.trimmed());
+    const QUrl left = OpcUaEndpointAddress::normalizeDiscoveryUrl(a);
+    const QUrl right = OpcUaEndpointAddress::normalizeDiscoveryUrl(b);
     if (!left.isValid() || !right.isValid() || left.host().isEmpty() || right.host().isEmpty())
         return a.trimmed().compare(b.trimmed(), Qt::CaseInsensitive) == 0;
     return left.scheme().compare(right.scheme(), Qt::CaseInsensitive) == 0
@@ -292,11 +319,21 @@ bool sameEndpoint(const QString &a, const QString &b)
     The file is read again as a JSON object, so keys and entries this program
     does not know survive; the new profile goes to the end of \c servers. A
     profile with the same name (\c {name in use: <name>}) or the same endpoint
-    (\c {already allowed: <name>}) is refused, and nothing is written. The file
-    is replaced atomically.
+    (\c {already allowed: <name>}) is refused, and nothing is written; so is a
+    file whose \c servers is not a list. The file is replaced atomically, and a
+    lock file keeps two processes from writing at the same time.
 */
 bool appendProfile(const QString &path, const ServerProfile &profile, QString *error)
 {
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        *error = QStringLiteral("cannot create the folder of %1").arg(QDir::toNativeSeparators(path));
+        return false;
+    }
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lock.tryLock(kProfilesLockMs)) {
+        *error = QStringLiteral("cannot lock %1 for writing").arg(QDir::toNativeSeparators(path));
+        return false;
+    }
     QJsonObject document;
     QFile existing(path);
     if (existing.exists()) {
@@ -315,6 +352,10 @@ bool appendProfile(const QString &path, const ServerProfile &profile, QString *e
         }
         document = parsed.object();
     }
+    if (!serversAreList(document, error)) {
+        *error = QStringLiteral("%1: %2").arg(QDir::toNativeSeparators(path), *error);
+        return false;
+    }
     QJsonArray servers = document.value(QStringLiteral("servers")).toArray();
     for (const QJsonValue &entry : std::as_const(servers)) {
         const QJsonObject object = entry.toObject();
@@ -331,10 +372,6 @@ bool appendProfile(const QString &path, const ServerProfile &profile, QString *e
     servers.append(profileFileJson(profile));
     document.insert(QStringLiteral("servers"), servers);
 
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
-        *error = QStringLiteral("cannot create the folder of %1").arg(QDir::toNativeSeparators(path));
-        return false;
-    }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)
         || file.write(QJsonDocument(document).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {

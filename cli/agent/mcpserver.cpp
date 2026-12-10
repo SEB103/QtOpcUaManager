@@ -189,8 +189,9 @@ void ToolCall::setCancelHandler(std::function<void()> handler)
     the result's \c _meta, and an unsupported version is error -32022.
     Missing \c clientCapabilities in \c _meta are tolerated.
 
-    Only tools are offered; every tool is read-only and says so in its
-    annotations. Batches (JSON arrays) are not supported.
+    Only tools are offered. No tool changes a server; a tool with another
+    effect (ToolDefinition::readOnly) says so in its annotations. Batches (JSON
+    arrays) are not supported.
 */
 
 /*!

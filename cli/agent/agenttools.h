@@ -62,9 +62,9 @@ private:
     /** Opens a snapshot source. */
     void snapshotOpen(const QJsonObject &arguments, Reply reply);
     /** Connects a live source from a server profile or a discovered server. */
-    void connectSource(const QJsonObject &arguments, Reply reply);
+    void connectSource(const QJsonObject &arguments, CancelToken cancel, Reply reply);
     /** Connects the server the discover calls found for the candidate or endpoint in \a arguments. */
-    void connectDiscovered(const QJsonObject &arguments, Reply reply);
+    void connectDiscovered(const QJsonObject &arguments, CancelToken cancel, Reply reply);
     /** Stores \a profile, whose source is connected, in the profiles file; returns \a facts with the outcome. */
     QJsonObject rememberProfile(const ServerProfile &profile, QJsonObject facts);
     /** Opens (or reuses) the live source of \a profile; \a allowedBy says what allows it. */

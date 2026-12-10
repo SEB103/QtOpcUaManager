@@ -78,6 +78,12 @@ private slots:
     void loadSetsPath();
     /*! Endpoints compare by scheme, host (any case) and port only. */
     void sameEndpointIgnoresCaseAndPath();
+    /*! A missing scheme or port means opc.tcp and 4840, as when connecting. */
+    void sameEndpointKnowsDefaults();
+    /*! A file whose servers are not a list is refused, not read as empty. */
+    void rejectsServersThatAreNoList();
+    /*! Such a file is not overwritten either. */
+    void appendKeepsServersThatAreNoList();
 };
 
 void ServerProfilesTest::parsesValidFile()
@@ -405,6 +411,44 @@ void ServerProfilesTest::sameEndpointIgnoresCaseAndPath()
     QVERIFY(sameEndpoint(QStringLiteral("opc.tcp://LOCALHOST:4840/"), QStringLiteral("opc.tcp://localhost:4840")));
     QVERIFY(!sameEndpoint(QStringLiteral("opc.tcp://localhost:4840"), QStringLiteral("opc.tcp://localhost:4841")));
     QVERIFY(!sameEndpoint(QStringLiteral("opc.tcp://a:4840"), QStringLiteral("opc.tcp://b:4840")));
+}
+
+void ServerProfilesTest::sameEndpointKnowsDefaults()
+{
+    const QString full = QStringLiteral("opc.tcp://10.9.0.1:4840");
+    QVERIFY(sameEndpoint(QStringLiteral("opc.tcp://10.9.0.1"), full));
+    QVERIFY(sameEndpoint(QStringLiteral("10.9.0.1:4840"), full));
+    QVERIFY(sameEndpoint(full, QStringLiteral("10.9.0.1")));
+    QVERIFY(!sameEndpoint(QStringLiteral("10.9.0.1:4841"), full));
+    QVERIFY(!sameEndpoint(QString(), full));
+}
+
+void ServerProfilesTest::rejectsServersThatAreNoList()
+{
+    ProfileSet set;
+    QString error;
+    const QJsonObject document{{QStringLiteral("servers"),
+                                QJsonObject{{QStringLiteral("line-3"), QJsonObject()}}}};
+    QVERIFY(!parseProfiles(document, &set, &error));
+    QVERIFY2(error.contains(QStringLiteral("servers")), qPrintable(error));
+}
+
+void ServerProfilesTest::appendKeepsServersThatAreNoList()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("servers.json"));
+    const QByteArray content = R"({"servers":{"line-3":{"endpoint":"opc.tcp://10.9.0.3:4840"}}})";
+    writeFile(path, content);
+    ServerProfile profile;
+    profile.name = QStringLiteral("new");
+    profile.endpoint = QStringLiteral("opc.tcp://10.9.0.1:4840");
+    QString error;
+    QVERIFY(!appendProfile(path, profile, &error));
+    QVERIFY(!error.isEmpty());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), content);
 }
 
 QTEST_GUILESS_MAIN(ServerProfilesTest)

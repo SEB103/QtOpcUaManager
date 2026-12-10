@@ -142,6 +142,8 @@ private slots:
     void discoverBusyWhileRunning();
     /*! A cancelled discover answers as incomplete and keeps the candidates of the one before. */
     void discoverCancelKeepsCandidates();
+    /*! The number of a server that has a profile connects with that profile. */
+    void connectByCandidateUsesProfile();
     /*! A discovered server connects by its number and answers reads, allowed by the discovery. */
     void connectByCandidate();
     /*! A discovered server connects by its endpoint under a chosen name. */
@@ -157,6 +159,8 @@ private slots:
     void rememberAlreadyAllowedKeepsSession();
     /*! A failed connection leaves the profiles file alone. */
     void rememberNotWrittenWhenConnectFails();
+    /*! A cancelled call stores nothing, although its connection still succeeds. */
+    void rememberSkippedWhenCancelled();
     /*! A login uses the named variable; the file gets the name, nothing gets the password. */
     void rememberLoginUsesPasswordEnv();
     /*! An unset password variable fails the connection and stores nothing. */
@@ -912,8 +916,18 @@ void AgentLiveTest::discoverFixture()
                  .value(QStringLiteral("servers")).toArray().size(), 1);
 }
 
+void AgentLiveTest::connectByCandidateUsesProfile()
+{
+    discoverFixture();
+    const QJsonObject connected = ok(QStringLiteral("connect"), {{QStringLiteral("candidate"), 1}});
+    QCOMPARE(connected.value(QStringLiteral("source")).toString(), QStringLiteral("fixture"));
+    QCOMPARE(connected.value(QStringLiteral("allowedBy")).toString(), QStringLiteral("profile"));
+    QCOMPARE(connected.value(QStringLiteral("root")).toString(), kRoot);
+}
+
 void AgentLiveTest::connectByCandidate()
 {
+    useProfilesFile(R"({"servers":[]})");
     discoverFixture();
     const QJsonObject connected = ok(QStringLiteral("connect"), {{QStringLiteral("candidate"), 1}});
     const QString source = QStringLiteral("127.0.0.1-%1").arg(kPort);
@@ -1054,6 +1068,27 @@ void AgentLiveTest::rememberNotWrittenWhenConnectFails()
                                                             {QStringLiteral("remember"), true}});
     QVERIFY(outcome.answered);
     QVERIFY(!outcome.error.isEmpty());
+    QCOMPARE(profilesFile(), before);
+    QVERIFY(ok(QStringLiteral("servers")).value(QStringLiteral("profiles")).toArray().isEmpty());
+}
+
+void AgentLiveTest::rememberSkippedWhenCancelled()
+{
+    useProfilesFile(R"({"servers":[]})");
+    const QByteArray before = profilesFile();
+    discoveredPort(kPort, QStringLiteral("Anonymous"));
+    auto outcome = std::make_shared<Outcome>();
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_tools->call(QStringLiteral("connect"),
+                  {{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("late")},
+                   {QStringLiteral("remember"), true}},
+                  cancel, [](double, double, const QString &) {},
+                  [outcome](const QJsonObject &result, const QString &error, const QString &detail) {
+                      *outcome = {true, result, error, detail};
+                  });
+    cancel->store(true);
+    QTRY_VERIFY_WITH_TIMEOUT(outcome->answered, 15000);
+    QVERIFY(!outcome->result.contains(QStringLiteral("remembered")));
     QCOMPARE(profilesFile(), before);
     QVERIFY(ok(QStringLiteral("servers")).value(QStringLiteral("profiles")).toArray().isEmpty());
 }
