@@ -39,6 +39,13 @@
         \c inverseName and \c symmetric of reference types, the
         \c binaryEncodingId and \c definition (DataTypeDefinition, when the
         server provides one; otherwise \c definitionStatus) of DataTypes.
+    \li \c typeDictionaries (snapshots) holds the server's OPC Binary type
+        dictionaries outside namespace 0 as node objects, parents first: each
+        dictionary, its properties and its descriptions, always with values. A
+        description's \c descriptionOf lists the encodings whose HasDescription
+        names it. Empty when the server has none; absent when they were not
+        captured. \c completion.typeDictionaryErrors counts failed Browses and
+        reads, which do not make the snapshot incomplete.
     \li Each node's \c browseIndex is its position in its parent's Browse
         result (the declaration order on CODESYS); \c browse.childrenTruncated
         marks a node whose children the node limit dropped.
@@ -435,6 +442,29 @@ QStringList browsePaths(const QList<CloneNode> &nodes, const QString &rootBrowse
 
 /*!
  * \internal
+ * \brief Returns the \c typeDictionaries array of \a completion.
+ * \param completion Outcome of the traversal.
+ */
+QJsonArray typeDictionariesArray(const CloneCompletion &completion)
+{
+    QList<CloneNode> nodes;
+    for (const TypeDictionaryNode &entry : completion.typeDictionaries)
+        nodes.append(entry.node);
+    const QStringList paths = browsePaths(nodes, QStringLiteral("/Types/DataTypes/OPC Binary"));
+    QJsonArray array;
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        // The values describe types, so a snapshot without values has them too.
+        QJsonObject object = nodeObject(nodes.at(i), paths.at(i), true);
+        const QStringList &encodings = completion.typeDictionaries.at(i).descriptionOf;
+        if (!encodings.isEmpty())
+            object.insert(QStringLiteral("descriptionOf"), QJsonArray::fromStringList(encodings));
+        array.append(object);
+    }
+    return array;
+}
+
+/*!
+ * \internal
  * \brief Returns the \c dataTypes array and counts the unresolved types into \a unresolved.
  */
 QJsonArray dataTypesArray(const QList<CloneNode> &nodes, int &unresolved)
@@ -600,6 +630,8 @@ QJsonObject completionWithSwitch(const CloneCompletion &completion, int unresolv
     QJsonObject object = completionObject(completion, unresolvedTypes, report);
     if (completion.typeCatalogMissing > 0)
         object.insert(QStringLiteral("typeCatalogMissing"), completion.typeCatalogMissing);
+    if (completion.typeDictionaryErrors > 0)
+        object.insert(QStringLiteral("typeDictionaryErrors"), completion.typeDictionaryErrors);
     if (completion.browseProvider.contains(QLatin1Char('+')))
         object.insert(QStringLiteral("nodesBrowsedBeforeSwitch"),
                       completion.nodesBrowsedBeforeSwitch);
@@ -732,6 +764,8 @@ QJsonObject AddressSpaceSnapshot::toJson(const SnapshotInput &input)
         }
         document.insert(QStringLiteral("typeCatalog"), catalog);
     }
+    if (input.completion.typeDictionariesCaptured)
+        document.insert(QStringLiteral("typeDictionaries"), typeDictionariesArray(input.completion));
     if (!input.completion.ancestors.isEmpty()) {
         QJsonArray ancestors;
         for (const AncestorNode &ancestor : input.completion.ancestors) {

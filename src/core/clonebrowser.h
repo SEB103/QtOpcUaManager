@@ -187,6 +187,15 @@ struct CloneNode
 Q_DECLARE_METATYPE(CloneNode)
 Q_DECLARE_METATYPE(QList<CloneNode>)
 
+/** One node of a captured type dictionary: the dictionary, a property or a description. */
+struct TypeDictionaryNode
+{
+    /** The node with its attributes and value, as a captured node. */
+    CloneNode node;
+    /** Encodings whose HasDescription reference names this node. */
+    QStringList descriptionOf;
+};
+
 /** How thoroughly a traversal explores the address space. */
 enum class TraversalProfile {
     /** Fast, for Server Studio clones: leaf probes and template-built arrays allowed. */
@@ -431,6 +440,12 @@ struct CloneCompletion
     QList<TypeCatalogEntry> typeCatalog;
     /** Referenced types the catalog could not describe (timeout or error); twin facts only. */
     int typeCatalogMissing = 0;
+    /** Whether the server's type dictionaries were looked for and the server answered; twin facts only. */
+    bool typeDictionariesCaptured = false;
+    /** Type dictionaries outside namespace 0, parents before children; twin facts only. */
+    QList<TypeDictionaryNode> typeDictionaries;
+    /** Browses and attribute reads of the type dictionaries that failed. */
+    int typeDictionaryErrors = 0;
 
     /** Returns whether the traversal finished within its limits. */
     bool isComplete() const { return state == State::Complete; }
@@ -621,6 +636,7 @@ private:
     qint64 oldestReadAgeMs() const;
     void startIdentityRead();
     void startTypeCatalog();
+    void startTypeDictionaries();
     void applyIdentity(const QList<QOpcUaReadResult> &results);
     void publishIfReady();
     void publishResult();

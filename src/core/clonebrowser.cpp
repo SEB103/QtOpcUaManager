@@ -17,6 +17,7 @@
 #include "cloneattributes.h"
 #include "directbrowseprovider.h"
 #include "qtbrowseprovider.h"
+#include "typedictionaryreader.h"
 
 /*!
  * \internal
@@ -2193,7 +2194,7 @@ void CloneBrowser::finish(CloneCompletion::State state)
  * \brief Describes the types outside namespace 0 that the captured nodes and
  * the ancestors reference (ReferenceTypes, TypeDefinitions, DataTypes).
  *
- * Ends the twin-facts phase; the result is published once it has finished.
+ * The type dictionaries follow, since the catalog names the encodings.
  */
 void CloneBrowser::startTypeCatalog()
 {
@@ -2211,10 +2212,37 @@ void CloneBrowser::startTypeCatalog()
         m_completion.typeCatalog = catalog->entries();
         m_completion.typeCatalogMissing = catalog->missingCount();
         catalog->deleteLater();
+        startTypeDictionaries();
+    });
+    catalog->start();
+}
+
+/*!
+ * \internal
+ * \brief Captures the server's type dictionaries and the descriptions of the
+ * encodings in the type catalog.
+ *
+ * Ends the twin-facts phase; the result is published once it has finished. A
+ * dictionary that cannot be read does not make the result incomplete.
+ */
+void CloneBrowser::startTypeDictionaries()
+{
+    QStringList encodingIds;
+    for (const TypeCatalogEntry &entry : std::as_const(m_completion.typeCatalog))
+        encodingIds.append(entry.binaryEncodingId);
+
+    auto *reader = new TypeDictionaryReader(
+        m_client, encodingIds,
+        m_completion.server.operationLimits.value(QStringLiteral("MaxNodesPerRead")), this);
+    connect(reader, &TypeDictionaryReader::finished, this, [this, reader]() {
+        m_completion.typeDictionariesCaptured = reader->captured();
+        m_completion.typeDictionaries = reader->nodes();
+        m_completion.typeDictionaryErrors = reader->errorCount();
+        reader->deleteLater();
         m_factsPending = false;
         publishIfReady();
     });
-    catalog->start();
+    reader->start();
 }
 
 /*!

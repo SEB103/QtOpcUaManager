@@ -118,6 +118,9 @@ private slots:
     /*! The type catalog is written with only the members that are set. */
     void writesTypeCatalog();
 
+    /*! The type dictionaries are written with their values, also in a snapshot without values. */
+    void writesTypeDictionaries();
+
 private:
     /*! Returns a variable \a name under \a parent of DataType \a typeId with \a base. */
     static CloneNode variable(const QString &name, const QString &parent, const QString &typeId,
@@ -887,6 +890,57 @@ void AddressSpaceSnapshotTest::writesTypeCatalog()
 
     QVERIFY(!AddressSpaceSnapshot::toJson(inputWith({probeNode()}))
                  .contains(QStringLiteral("typeCatalog")));
+}
+
+void AddressSpaceSnapshotTest::writesTypeDictionaries()
+{
+    const QByteArray bytes("<broken\0xml", 11);
+    TypeDictionaryNode dictionary;
+    dictionary.node = variable(QStringLiteral("Dictionary"), QString(), QStringLiteral("ns=0;i=15"),
+                               QStringLiteral("ByteString"), QStringLiteral("ByteString"),
+                               Resolution::BuiltIn);
+    dictionary.node.parentNodeId = QStringLiteral("ns=0;i=93");
+    dictionary.node.value = bytes;
+    dictionary.node.valueRead = true;
+    TypeDictionaryNode description;
+    description.node = variable(QStringLiteral("ST_Button"), dictionary.node.nodeId,
+                                QStringLiteral("ns=0;i=12"), QStringLiteral("String"),
+                                QStringLiteral("String"), Resolution::BuiltIn);
+    description.descriptionOf = {QStringLiteral("ns=2;i=101")};
+
+    SnapshotInput input = inputWith({probeNode()}, false);
+    input.completion.typeDictionariesCaptured = true;
+    input.completion.typeDictionaries = {dictionary, description};
+    QJsonObject document = AddressSpaceSnapshot::toJson(input);
+    const QJsonArray array = document.value(QStringLiteral("typeDictionaries")).toArray();
+    QCOMPARE(array.size(), 2);
+    const QJsonObject first = array.at(0).toObject();
+    QCOMPARE(first.value(QStringLiteral("nodeId")).toString(), dictionary.node.nodeId);
+    QCOMPARE(first.value(QStringLiteral("parentNodeId")).toString(), QStringLiteral("ns=0;i=93"));
+    QVERIFY(!first.contains(QStringLiteral("descriptionOf")));
+    // The snapshot has no values, but a dictionary is type information.
+    const QJsonObject value = first.value(QStringLiteral("variable")).toObject()
+                                  .value(QStringLiteral("value")).toObject();
+    QCOMPARE(value.value(QStringLiteral("data")).toString(), QString::fromLatin1(bytes.toBase64()));
+    QCOMPARE(array.at(1).toObject().value(QStringLiteral("descriptionOf")).toArray(),
+             (QJsonArray{QStringLiteral("ns=2;i=101")}));
+    QVERIFY(!document.value(QStringLiteral("completion")).toObject()
+                 .contains(QStringLiteral("typeDictionaryErrors")));
+
+    // A server without dictionaries, and errors that leave the snapshot complete.
+    input.completion.typeDictionaries.clear();
+    input.completion.typeDictionaryErrors = 2;
+    document = AddressSpaceSnapshot::toJson(input);
+    QVERIFY(document.value(QStringLiteral("typeDictionaries")).isArray());
+    QVERIFY(document.value(QStringLiteral("typeDictionaries")).toArray().isEmpty());
+    const QJsonObject completion = document.value(QStringLiteral("completion")).toObject();
+    QCOMPARE(completion.value(QStringLiteral("typeDictionaryErrors")).toInt(), 2);
+    const QJsonObject plain =
+        AddressSpaceSnapshot::toJson(inputWith({probeNode()}, false));
+    QCOMPARE(completion.value(QStringLiteral("complete")),
+             plain.value(QStringLiteral("completion")).toObject().value(QStringLiteral("complete")));
+
+    QVERIFY(!plain.contains(QStringLiteral("typeDictionaries")));
 }
 
 void AddressSpaceSnapshotTest::omitsUnreadValueRank()

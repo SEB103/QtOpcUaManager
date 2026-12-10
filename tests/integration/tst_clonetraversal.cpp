@@ -44,6 +44,7 @@
 #include "core/clonebrowser.h"
 #include "core/qtbrowseprovider.h"
 #include "core/snapshotcompleteness.h"
+#include "core/typedictionaryreader.h"
 #include "qmlapi/opcuamanager.h"
 #include "qmlapi/serversnapshotcontroller.h"
 #include "qmlapi/serverstudio.h"
@@ -87,6 +88,36 @@ constexpr UA_UInt32 kButtonTypeId = 6000;
  * \brief Numeric id of the Default Binary encoding node of ST_Button.
  */
 constexpr UA_UInt32 kButtonEncodingId = 6001;
+
+/*!
+ * \internal
+ * \brief Numeric id of the type dictionary below OPC Binary.
+ */
+constexpr UA_UInt32 kDictionaryId = 9000;
+
+/*!
+ * \internal
+ * \brief Numeric id of the NamespaceUri property of the type dictionary.
+ */
+constexpr UA_UInt32 kDictionaryUriId = 9001;
+
+/*!
+ * \internal
+ * \brief Numeric id of the description of ST_Button in the type dictionary.
+ */
+constexpr UA_UInt32 kDescriptionId = 9002;
+
+/*!
+ * \internal
+ * \brief Value of the type dictionary: not well-formed, with a NUL byte.
+ */
+const QByteArray kDictionaryBytes("<broken\0xml", 11);
+
+/*!
+ * \internal
+ * \brief Makes the server refuse to read the value of the type dictionary.
+ */
+std::atomic<bool> gDictionaryFails{false};
 
 /*!
  * \internal
@@ -483,7 +514,7 @@ private:
                     == UA_STATUSCODE_GOOD;
 
         ok = ok && buildStructures() && buildTables() && buildFaults() && buildLeaks()
-             && buildCatalog();
+             && buildCatalog() && buildDictionary();
 
         // Children added in an order that differs from the alphabetical one.
         const UA_NodeId order = UA_NODEID_STRING(m_ns, const_cast<char *>("Order"));
@@ -614,6 +645,79 @@ private:
                     == UA_STATUSCODE_GOOD;
         return ok
                && addEmptyVariable("Catalog.Button2", catalog, buttonType, UA_VALUERANK_SCALAR, 0);
+    }
+
+    /*!
+     * \brief Data-source read of the type dictionary; fails while gDictionaryFails is set.
+     */
+    static UA_StatusCode readDictionary(UA_Server *, const UA_NodeId *, void *, const UA_NodeId *,
+                                        void *, UA_Boolean, const UA_NumericRange *,
+                                        UA_DataValue *value)
+    {
+        if (gDictionaryFails) {
+            value->hasStatus = true;
+            value->status = UA_STATUSCODE_BADRESPONSETOOLARGE;
+            return UA_STATUSCODE_GOOD;
+        }
+        UA_ByteString bytes;
+        bytes.length = size_t(kDictionaryBytes.size());
+        bytes.data = reinterpret_cast<UA_Byte *>(const_cast<char *>(kDictionaryBytes.constData()));
+        value->hasValue = true;
+        return UA_Variant_setScalarCopy(&value->value, &bytes, &UA_TYPES[UA_TYPES_BYTESTRING]);
+    }
+
+    /*!
+     * \brief Adds a type dictionary below OPC Binary: its NamespaceUri and the
+     * description of ST_Button, which the Default Binary encoding names.
+     */
+    bool buildDictionary()
+    {
+        const auto text = [](const char *value) {
+            return UA_LOCALIZEDTEXT(const_cast<char *>("en-US"), const_cast<char *>(value));
+        };
+        const UA_NodeId dictionary = UA_NODEID_NUMERIC(m_ns, kDictionaryId);
+        UA_VariableAttributes attr = UA_VariableAttributes_default;
+        attr.displayName = text("TestDictionary");
+        attr.dataType = UA_TYPES[UA_TYPES_BYTESTRING].typeId;
+        attr.valueRank = UA_VALUERANK_SCALAR;
+        attr.accessLevel = UA_ACCESSLEVELMASK_READ;
+        bool ok = UA_Server_addDataSourceVariableNode(
+                      m_server, dictionary, UA_NODEID_NUMERIC(0, UA_NS0ID_OPCBINARYSCHEMA_TYPESYSTEM),
+                      UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                      UA_QUALIFIEDNAME(m_ns, const_cast<char *>("TestDictionary")),
+                      UA_NODEID_NUMERIC(0, UA_NS0ID_DATATYPEDICTIONARYTYPE), attr,
+                      UA_DataSource{readDictionary, nullptr}, nullptr, nullptr)
+                  == UA_STATUSCODE_GOOD;
+
+        attr = UA_VariableAttributes_default;
+        attr.displayName = text("NamespaceUri");
+        attr.dataType = UA_TYPES[UA_TYPES_STRING].typeId;
+        attr.valueRank = UA_VALUERANK_SCALAR;
+        UA_String uri = UA_STRING(const_cast<char *>("urn:test:dictionary"));
+        UA_Variant_setScalar(&attr.value, &uri, &UA_TYPES[UA_TYPES_STRING]);
+        ok = ok
+             && UA_Server_addVariableNode(
+                    m_server, UA_NODEID_NUMERIC(m_ns, kDictionaryUriId), dictionary,
+                    UA_NODEID_NUMERIC(0, UA_NS0ID_HASPROPERTY),
+                    UA_QUALIFIEDNAME(0, const_cast<char *>("NamespaceUri")),
+                    UA_NODEID_NUMERIC(0, UA_NS0ID_PROPERTYTYPE), attr, nullptr, nullptr)
+                    == UA_STATUSCODE_GOOD;
+
+        attr.displayName = text("ST_Button");
+        UA_String description = UA_STRING(const_cast<char *>("ST_Button"));
+        UA_Variant_setScalar(&attr.value, &description, &UA_TYPES[UA_TYPES_STRING]);
+        return ok
+               && UA_Server_addVariableNode(
+                      m_server, UA_NODEID_NUMERIC(m_ns, kDescriptionId), dictionary,
+                      UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT),
+                      UA_QUALIFIEDNAME(m_ns, const_cast<char *>("ST_Button")),
+                      UA_NODEID_NUMERIC(0, UA_NS0ID_DATATYPEDESCRIPTIONTYPE), attr, nullptr,
+                      nullptr)
+                      == UA_STATUSCODE_GOOD
+               && UA_Server_addReference(m_server, UA_NODEID_NUMERIC(m_ns, kButtonEncodingId),
+                                         UA_NODEID_NUMERIC(0, UA_NS0ID_HASDESCRIPTION),
+                                         UA_EXPANDEDNODEID_NUMERIC(m_ns, kDescriptionId), true)
+                      == UA_STATUSCODE_GOOD;
     }
 
     bool buildStructures()
@@ -1100,6 +1204,21 @@ private slots:
 
     /*! With twin facts, every non-standard type the nodes reference is described. */
     void capturesTypeCatalog();
+
+    /*! With twin facts, the type dictionaries are captured with their values. */
+    void capturesTypeDictionaries();
+
+    /*! The dictionaries depend neither on the values nor on the node limit of the snapshot. */
+    void dictionaryIndependentOfValuesAndLimit();
+
+    /*! A dictionary the server refuses to read is counted and changes nothing else. */
+    void dictionaryReadErrorIsCounted();
+
+    /*! Without twin facts no dictionary is captured. */
+    void noTwinFactsNoDictionary();
+
+    /*! A reader without a client finishes at once. */
+    void readerWithoutClient();
 
     /*! The direct session reports a refused Browse as Failed with its status. */
     void directBrowseRecordsDeniedBrowse();
@@ -2651,6 +2770,114 @@ void CloneTraversalTest::capturesTypeCatalog()
 
     for (const TypeCatalogEntry &candidate : result.completion.typeCatalog)
         QVERIFY2(!candidate.nodeId.startsWith(QLatin1String("ns=0;")), qPrintable(candidate.nodeId));
+}
+
+namespace {
+
+/*!
+ * \internal
+ * \brief Returns the captured dictionary node \a id of namespace \a ns, or a default one.
+ */
+TypeDictionaryNode dictionaryNode(const CloneCompletion &completion, quint16 ns, UA_UInt32 id)
+{
+    const QString nodeId = QStringLiteral("ns=%1;i=%2").arg(ns).arg(id);
+    for (const TypeDictionaryNode &candidate : completion.typeDictionaries) {
+        if (candidate.node.nodeId == nodeId)
+            return candidate;
+    }
+    return {};
+}
+
+} // namespace
+
+void CloneTraversalTest::capturesTypeDictionaries()
+{
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    const Result result = run(m_server.nodeId("Catalog"), options);
+    QVERIFY(result.finished);
+    const CloneCompletion &completion = result.completion;
+    const quint16 ns = m_server.ns();
+    QVERIFY(completion.typeDictionariesCaptured);
+    QCOMPARE(completion.typeDictionaryErrors, 0);
+    QCOMPARE(completion.typeDictionaries.size(), 3);
+
+    const CloneNode dictionary = dictionaryNode(completion, ns, kDictionaryId).node;
+    QCOMPARE(completion.typeDictionaries.first().node.nodeId, dictionary.nodeId);
+    QCOMPARE(dictionary.browseName, QStringLiteral("TestDictionary"));
+    QCOMPARE(dictionary.browseNameNamespace, ns);
+    QCOMPARE(dictionary.displayName, QStringLiteral("TestDictionary"));
+    QCOMPARE(dictionary.nodeClass, 2);
+    QVERIFY(dictionary.isVariable);
+    QCOMPARE(dictionary.parentNodeId, QStringLiteral("ns=0;i=93"));
+    QCOMPARE(dictionary.referenceTypeId, QStringLiteral("ns=0;i=47"));
+    QCOMPARE(dictionary.typeDefinitionId, QStringLiteral("ns=0;i=72"));
+    QCOMPARE(dictionary.dataTypeId, QStringLiteral("ns=0;i=15"));
+    QCOMPARE(dictionary.valueRank, -1);
+    QCOMPARE(dictionary.accessLevel, 1);
+    QCOMPARE(dictionary.value.toByteArray(), kDictionaryBytes);
+
+    const CloneNode uri = dictionaryNode(completion, ns, kDictionaryUriId).node;
+    QCOMPARE(uri.parentNodeId, dictionary.nodeId);
+    QCOMPARE(uri.referenceTypeId, QStringLiteral("ns=0;i=46"));
+    QCOMPARE(uri.value.toString(), QStringLiteral("urn:test:dictionary"));
+
+    const TypeDictionaryNode description = dictionaryNode(completion, ns, kDescriptionId);
+    QCOMPARE(description.node.typeDefinitionId, QStringLiteral("ns=0;i=69"));
+    QCOMPARE(description.node.value.toString(), QStringLiteral("ST_Button"));
+    QCOMPARE(description.descriptionOf,
+             QStringList{QStringLiteral("ns=%1;i=%2").arg(ns).arg(kButtonEncodingId)});
+}
+
+void CloneTraversalTest::dictionaryIndependentOfValuesAndLimit()
+{
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    options.readValues = false;
+    options.maxNodes = 1;
+    const Result result = run(m_server.nodeId("Catalog"), options);
+    QVERIFY(result.finished);
+    QVERIFY(result.completion.nodeLimitReached);
+    QCOMPARE(result.completion.typeDictionaries.size(), 3);
+    QCOMPARE(dictionaryNode(result.completion, m_server.ns(), kDictionaryId).node.value.toByteArray(),
+             kDictionaryBytes);
+}
+
+void CloneTraversalTest::dictionaryReadErrorIsCounted()
+{
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    gDictionaryFails = true;
+    const Result result = run(m_server.nodeId("Catalog"), options);
+    gDictionaryFails = false;
+    QVERIFY(result.finished);
+    QCOMPARE(result.completion.state, CloneCompletion::State::Complete);
+    QVERIFY(result.completion.typeDictionariesCaptured);
+    QCOMPARE(result.completion.typeDictionaryErrors, 1);
+    QCOMPARE(result.completion.typeDictionaries.size(), 3);
+    const CloneNode dictionary =
+        dictionaryNode(result.completion, m_server.ns(), kDictionaryId).node;
+    QVERIFY(dictionary.valueRead);
+    QCOMPARE(dictionary.valueStatus, quint32(UA_STATUSCODE_BADRESPONSETOOLARGE));
+    QCOMPARE(dictionary.dataTypeId, QStringLiteral("ns=0;i=15"));
+}
+
+void CloneTraversalTest::noTwinFactsNoDictionary()
+{
+    const Result result = run(m_server.nodeId("Catalog"));
+    QVERIFY(result.finished);
+    QVERIFY(!result.completion.typeDictionariesCaptured);
+    QVERIFY(result.completion.typeDictionaries.isEmpty());
+}
+
+void CloneTraversalTest::readerWithoutClient()
+{
+    TypeDictionaryReader reader(nullptr, {}, 0);
+    QSignalSpy finishedSpy(&reader, &TypeDictionaryReader::finished);
+    reader.start();
+    QCOMPARE(finishedSpy.size(), 1);
+    QVERIFY(!reader.captured());
+    QCOMPARE(reader.errorCount(), 0);
 }
 
 void CloneTraversalTest::cleanupTestCase()

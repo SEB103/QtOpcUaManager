@@ -73,6 +73,8 @@ target_sources(OpcUaCore
         core/twinfactsreader.h
         core/typecatalogreader.cpp
         core/typecatalogreader.h
+        core/typedictionaryreader.cpp
+        core/typedictionaryreader.h
         core/structurednodereader.cpp
         core/structurednodereader.h
         models/attributesmodel.cpp
