@@ -19,6 +19,8 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-10
+
 ### Added
 - **Autostart server**: *Server Studio > Autostart server…* deploys the open server project
   or static twin to a background host, `OpcUaServerHost.exe`, which keeps it running without
@@ -32,7 +34,16 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 - **Installer**: an option (off by default) that allows the OPC UA server through Windows
   Firewall; the host is stopped before an update or uninstall, and uninstalling removes the
   logon entry and the firewall rule.
-- **Manual**: the autostart server is described in all six languages.
+- **Finding servers from an assistant**: the MCP server has a `discover` tool that searches
+  the local networks, or a range named by the user, for OPC UA servers. A server found this
+  way can be connected for the session and, on request, remembered in `servers.json`.
+  `opcuamanager-cli discover` runs the same search once.
+- **Server snapshot**: the OPC Binary type dictionaries of the server are captured with the
+  snapshot, always with their content, and compared by `diff`.
+- **Static twin**: the captured type dictionaries are published unchanged, with the references
+  that tell which description belongs to which structure.
+- **Manual**: the autostart server and finding servers from an assistant are described in all
+  six languages.
 
 ### Changed
 - The OPC UA server refuses to start on a port that another program holds on IPv4 or IPv6.
@@ -43,6 +54,11 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 - The UI-language selectors (launcher and Settings) and the active-language indicator in
   the top bar show the upper-case ISO 639-1 language code (EN, DE, FR, IT, RU, UK) instead
   of a country flag; the country-flag images were removed.
+
+### Fixed
+- **Static twin**: structures that contain two-dimensional arrays, and two-dimensional arrays
+  of structures, are read and written as a whole. A structure whose values changed while the
+  snapshot was taken is no longer served by its members only.
 
 ## [1.6.0] - 2026-12-08
 
@@ -433,6 +449,7 @@ built-in server studio.
   `packaging/product.json`; installed-vs-portable data locations are handled by
   `AppPaths`.
 
+[1.7.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.0
 [1.6.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.6.0
 [1.5.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.5.0
 [1.4.1]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.4.1
