@@ -623,7 +623,7 @@ int runMcp(const QStringList &arguments)
     QCommandLineParser parser;
     parser.setApplicationDescription(
         QStringLiteral("Runs the read-only MCP server for AI agents over stdin/stdout.\n"
-                       "Live servers come only from the server profiles file."));
+                       "Live servers come from the server profiles file or a discovery."));
     const QCommandLineOption config(
         QStringLiteral("config"),
         QStringLiteral("Server profiles file (default: servers.json in the configuration directory)."),

@@ -69,6 +69,9 @@
             \li Ein statisches Twin-Projekt (\c{*.uaserver}) schreiben, das einen Snapshot
                 bereitstellt.
         \row
+            \li \c discover
+            \li OPC-UA-Server im lokalen Netz oder in einem angegebenen Bereich suchen.
+        \row
             \li \c find
             \li Knoten nach Namens- oder Pfadmuster suchen (\c * und \c{?}).
         \row
@@ -141,8 +144,8 @@
     eine Datei (\c{--log <file>}, standardmäßig \c{mcp-<date>.log} im Protokollordner).
     \c{--config <file>} wählt eine andere Profildatei.
 
-    Der Assistent erreicht nur die Server aus der Profildatei und nur lesend. Er hat
-    diese Werkzeuge:
+    Der Assistent erreicht die Server aus der Profildatei und die Server, die er auf
+    Ihren Wunsch gefunden hat, und nur lesend. Er hat diese Werkzeuge:
 
     \table
         \header
@@ -152,8 +155,11 @@
             \li \c servers
             \li Die konfigurierten Server und die geöffneten Quellen.
         \row
+            \li \c discover
+            \li OPC-UA-Server im Netz suchen.
+        \row
             \li \c connect, \c disconnect
-            \li Eine Sitzung zu einem konfigurierten Server öffnen oder schließen.
+            \li Eine Sitzung zu einem konfigurierten oder gefundenen Server öffnen oder schließen.
         \row
             \li \c snapshot_open
             \li Eine Snapshot-Datei als Offline-Quelle öffnen.
@@ -186,10 +192,50 @@
     Snapshots braucht während des Ladens etwa das Dreieinhalbfache der Dateigröße an
     Arbeitsspeicher.
 
+    \section2 Server finden
+
+    Ein Server muss nicht erst in einer Datei stehen, damit Sie ihn verwenden können.
+    Bitten Sie den Assistenten zum Beispiel:
+
+    \list 1
+        \li \b{„Finde die OPC-UA-Server.“} Der Assistent ruft \c discover auf, das die
+            Netze dieses PCs auf Port 4840 durchsucht, und zeigt eine nummerierte Liste.
+            Andere Adressen nennen Sie ihm: „Suche in 192.168.1.0/24“ (höchstens 1024
+            Adressen und 16 Ports auf einmal).
+        \li \b{„Verbinde dich mit Nummer 2.“} Der Server ist nur für diese Sitzung
+            erlaubt: Nach einem Neustart des Assistenten muss er erneut gefunden werden.
+        \li \b{„Verbinde dich mit Nummer 2 und merke ihn dir als line-3.“} Sobald die
+            Verbindung steht, wird der Server auch in \c servers.json eingetragen. Danach
+            genügt „Verbinde dich mit line-3“.
+    \endlist
+
+    \c discover sucht nur nach Servern; es öffnet keine Sitzung. Durchsuchen Sie nur
+    Netze, in denen Sie das dürfen: Ein überwachtes Anlagennetz kann die Suche als
+    Portscan melden.
+
+    Ein Server ohne anonyme Anmeldung braucht einen Benutzernamen und ein Passwort. Legen
+    Sie das Passwort in einer Umgebungsvariablen ab, deren Name mit \c{OPCUA_} beginnt,
+    und starten Sie den Assistenten aus derselben Konsole:
+
+    \badcode
+    $env:OPCUA_LINE3_PASSWORD = Read-Host "Passwort"
+    \endcode
+
+    Sagen Sie dann: „Verbinde dich mit Nummer 2 als Benutzer operator, das Passwort steht
+    in OPCUA_LINE3_PASSWORD, und merke ihn dir als line-3.“ Nennen Sie dem Assistenten
+    nie das Passwort selbst.
+
+    Dieselbe Suche auf der Befehlszeile:
+
+    \badcode
+    & "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" discover --range 192.168.1.0/24
+    \endcode
+
     \section2 Serverprofile
 
-    \c servers.json listet die Server, die der Assistent verwenden darf. Fehlt die Datei,
-    gibt es keine Server; Snapshot-Dateien lassen sich trotzdem öffnen.
+    \c servers.json listet die Server auf, die der Assistent immer verwenden darf. Fehlt
+    die Datei, ist kein Server konfiguriert: Server lassen sich trotzdem finden und
+    Snapshot-Dateien öffnen.
 
     \badcode
     {
@@ -325,8 +371,13 @@
     \list
         \li Der Server schreibt nie Werte und ruft nie Methoden auf, egal, was der
             Assistent verlangt.
-        \li Nur Server aus der Profildatei sind erreichbar; der Assistent kann keine
-            Endpunkte hinzufügen.
+        \li Erreichbar sind nur Server aus der Profildatei und Server, die \c discover in
+            derselben Sitzung gefunden hat; jede andere Adresse wird abgelehnt.
+        \li Der Assistent ist angewiesen, nur auf Ihren Wunsch zu suchen, sich zu verbinden
+            und Server zu merken. Wenn Sie jeden Schritt bestätigen möchten, behalten Sie
+            die Rückfrage des Clients für \c discover und \c connect bei.
+        \li Das Merken fügt \c servers.json nur Einträge hinzu; vorhandene werden nie
+            geändert.
         \li Passwörter kommen nur aus Umgebungsvariablen; sie erscheinen nie in
             Werkzeugergebnissen, auf der Standardausgabe oder im Protokoll.
         \li \c export schreibt nur in den Exportordner oder einen \c{writeDirs}-Ordner.

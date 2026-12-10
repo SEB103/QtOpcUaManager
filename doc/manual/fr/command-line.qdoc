@@ -72,6 +72,9 @@
             \li Écrire un projet de jumeau statique (\c{*.uaserver}) qui sert un
                 instantané.
         \row
+            \li \c discover
+            \li Rechercher des serveurs OPC UA dans le réseau local ou une plage donnée.
+        \row
             \li \c find
             \li Rechercher des nœuds par motif de nom ou de chemin (\c * et \c{?}).
         \row
@@ -146,8 +149,8 @@
     \c{mcp-<date>.log} dans le dossier des journaux). \c{--config <file>} choisit un autre
     fichier de profils.
 
-    L’assistant n’atteint que les serveurs listés dans le fichier de profils, et
-    uniquement en lecture. Il dispose de ces outils :
+    L’assistant atteint les serveurs listés dans le fichier de profils et ceux qu’il a
+    trouvés à votre demande, uniquement en lecture. Il dispose de ces outils :
 
     \table
         \header
@@ -157,8 +160,11 @@
             \li \c servers
             \li Les serveurs configurés et les sources ouvertes.
         \row
+            \li \c discover
+            \li Rechercher des serveurs OPC UA dans le réseau.
+        \row
             \li \c connect, \c disconnect
-            \li Ouvrir ou fermer une session vers un serveur configuré.
+            \li Ouvrir ou fermer une session vers un serveur configuré ou trouvé.
         \row
             \li \c snapshot_open
             \li Ouvrir un fichier d’instantané comme source hors ligne.
@@ -193,10 +199,50 @@
     instantané demande, pendant le chargement, environ trois fois et demie la taille du
     fichier en mémoire.
 
+    \section2 Trouver des serveurs
+
+    Un serveur n’a pas besoin de figurer d’abord dans un fichier pour être utilisé.
+    Demandez par exemple à l’assistant :
+
+    \list 1
+        \li \b{« Trouve les serveurs OPC UA. »} L’assistant appelle \c discover, qui
+            parcourt les réseaux de ce PC sur le port 4840, et affiche une liste numérotée.
+            Pour d’autres adresses, indiquez-les : « cherche dans 192.168.1.0/24 » (au plus
+            1024 adresses et 16 ports à la fois).
+        \li \b{« Connecte-toi au numéro 2. »} Le serveur n’est autorisé que pour cette
+            session : après un redémarrage de l’assistant, il faut le retrouver.
+        \li \b{« Connecte-toi au numéro 2 et retiens-le sous le nom line-3. »} Une fois la
+            connexion établie, le serveur est aussi ajouté à \c servers.json. Ensuite,
+            « connecte-toi à line-3 » suffit.
+    \endlist
+
+    \c discover cherche seulement des serveurs ; il n’ouvre aucune session. Ne parcourez
+    que des réseaux où vous en avez le droit : un réseau d’installation surveillé peut
+    signaler la recherche comme un balayage de ports.
+
+    Un serveur sans connexion anonyme exige un nom d’utilisateur et un mot de passe.
+    Placez le mot de passe dans une variable d’environnement dont le nom commence par
+    \c{OPCUA_} et démarrez l’assistant depuis la même console :
+
+    \badcode
+    $env:OPCUA_LINE3_PASSWORD = Read-Host "Mot de passe"
+    \endcode
+
+    Demandez ensuite : « connecte-toi au numéro 2 avec l’utilisateur operator, le mot de
+    passe est dans OPCUA_LINE3_PASSWORD, et retiens-le sous le nom line-3. » Ne donnez
+    jamais le mot de passe lui-même à l’assistant.
+
+    La même recherche en ligne de commande :
+
+    \badcode
+    & "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" discover --range 192.168.1.0/24
+    \endcode
+
     \section2 Profils de serveurs
 
-    \c servers.json liste les serveurs que l’assistant peut utiliser. Un fichier absent
-    signifie aucun serveur ; les fichiers d’instantané peuvent toujours être ouverts.
+    \c servers.json énumère les serveurs que l’assistant peut toujours utiliser. Sans ce
+    fichier, aucun serveur n’est configuré : il reste possible d’en trouver et d’ouvrir
+    des fichiers d’instantané.
 
     \badcode
     {
@@ -332,8 +378,13 @@
     \list
         \li Le serveur n’écrit jamais de valeurs et n’appelle jamais de méthodes, quoi
             que demande l’assistant.
-        \li Seuls les serveurs du fichier de profils sont accessibles ; l’assistant ne
-            peut pas ajouter de points de terminaison.
+        \li Seuls sont accessibles les serveurs du fichier de profils et ceux que
+            \c discover a trouvés dans la même session ; toute autre adresse est refusée.
+        \li L’assistant a pour consigne de ne chercher, se connecter et retenir un serveur
+            qu’à votre demande. Pour confirmer chaque étape, conservez la demande
+            d’approbation du client pour \c discover et \c connect.
+        \li Retenir un serveur ne fait qu’ajouter une entrée à \c servers.json ; les
+            entrées existantes ne sont jamais modifiées.
         \li Les mots de passe ne proviennent que de variables d’environnement ; ils
             n’apparaissent jamais dans les résultats des outils, sur la sortie standard
             ni dans le journal.
