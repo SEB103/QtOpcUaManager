@@ -21,6 +21,7 @@
 #include <QOpcUaClient>
 #include <QOpcUaEndpointDescription>
 #include <QOpcUaExtensionObject>
+#include <QOpcUaMultiDimensionalArray>
 #include <QOpcUaNode>
 #include <QOpcUaProvider>
 #include <QOpcUaReferenceDescription>
@@ -30,6 +31,7 @@
 #include <open62541/server_config_default.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <thread>
 
@@ -53,7 +55,37 @@ constexpr quint16 kTwinPort = 48452;
 constexpr quint16 kOldTwinPort = 48453;
 constexpr quint16 kSupertypeTwinPort = 48455;
 constexpr quint16 kInconsistentTwinPort = 48456;
+constexpr quint16 kChangedTwinPort = 48457;
 constexpr UA_UInt32 kMaxNodesPerRead = 77;
+
+/*!
+ * \internal
+ * \brief Returns the ExtensionObject with \a encodingId and \a body.
+ */
+QOpcUaExtensionObject extensionObject(const QString &encodingId, const QByteArray &body)
+{
+    QOpcUaExtensionObject object;
+    object.setEncodingTypeId(encodingId);
+    object.setEncoding(QOpcUaExtensionObject::Encoding::ByteString);
+    object.setEncodedBody(body);
+    return object;
+}
+
+/*!
+ * \internal
+ * \brief Returns four ST_Inner values as an array with \a dimensions.
+ * \param values iValue of the elements, row by row.
+ * \param dimensions ArrayDimensions of the array.
+ */
+QVariant cellsValue(const QList<qint16> &values, const QList<quint32> &dimensions)
+{
+    QVariantList elements;
+    for (const qint16 value : values) {
+        elements.append(QVariant::fromValue(extensionObject(
+            kInnerEncoding, QByteArray(1, char(value)) + QByteArray(1, '\0'))));
+    }
+    return QVariant::fromValue(QOpcUaMultiDimensionalArray(elements, dimensions));
+}
 
 } // namespace
 
@@ -96,6 +128,19 @@ private slots:
     void ancestorsMatch();
     /*! An array of structures reads as one ExtensionObject per element node. */
     void arrayOfStructuresWholeRead();
+    /*! A structure with a two-dimensional array of structures reads as one body. */
+    void gridWholeRead();
+    /*! A two-dimensional array of structures reads with its dimensions. */
+    void multiDimensionalArrayRead();
+    /*! Writing the structure updates every element of its two-dimensional array. */
+    void gridWholeWrite();
+    /*! Writing the two-dimensional array updates its elements. */
+    void multiDimensionalArrayWrite();
+    /*! An array with other dimensions is rejected and changes nothing. */
+    void wrongDimensionsRejected();
+    /*! An array of which an element node is missing is served by field; the twin starts. */
+    void missingGridElementServedByField();
+
     /*! A write of an array of structures with one bad element changes nothing. */
     void partialArrayWriteRejected();
     /*! A body whose array member has another length than the layout is rejected. */
@@ -137,6 +182,14 @@ private:
     /*! Writes \a value as \a type to \a nodeId through \a client; returns the status. */
     QOpcUa::UaStatusCode writeValue(QOpcUaClient *client, const QString &nodeId,
                                     const QVariant &value, QOpcUa::Types type);
+    /*! Returns the document of the fixture's snapshot. */
+    QJsonObject snapshotDocument() const;
+    /*!
+        Serves the snapshot \a document on kChangedTwinPort, calls \a check with a
+        connected client and stops the twin; returns whether the twin was ready.
+    */
+    bool withTwinOf(const QJsonObject &document, const std::function<void(QOpcUaClient *)> &check,
+                    QStringList *twinLines = nullptr);
     /*! Writes the twin project for \a snapshot to \a path. */
     static bool writeProject(const QString &path, const QString &snapshot, quint16 port);
 
@@ -187,6 +240,46 @@ bool TwinRuntimeTest::startRuntime(QProcess &process, const QString &projectPath
     }
     qWarning("runtime output: %s", output.constData());
     return false;
+}
+
+QJsonObject TwinRuntimeTest::snapshotDocument() const
+{
+    QFile file(m_snapshot);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+bool TwinRuntimeTest::withTwinOf(const QJsonObject &document,
+                                 const std::function<void(QOpcUaClient *)> &check,
+                                 QStringList *twinLines)
+{
+    const QString snapshot = m_dir.filePath(QStringLiteral("changed.uasnapshot.json"));
+    const QString project = m_dir.filePath(QStringLiteral("changed.uaserver"));
+    QFile out(snapshot);
+    if (!out.open(QIODevice::WriteOnly))
+        return false;
+    out.write(QJsonDocument(document).toJson());
+    out.close();
+    QProcess runtime;
+    QStringList lines;
+    if (!writeProject(project, snapshot, kChangedTwinPort)
+        || !startRuntime(runtime, project, kChangedTwinPort, &lines))
+        return false;
+    if (twinLines)
+        *twinLines = lines;
+    std::unique_ptr<QOpcUaClient> client = connectTo(kChangedTwinPort);
+    if (client) {
+        check(client.get());
+        client->disconnectFromEndpoint();
+    }
+    runtime.write("STOP\n");
+    runtime.closeWriteChannel();
+    if (!runtime.waitForFinished(5000)) {
+        runtime.kill();
+        runtime.waitForFinished(5000);
+    }
+    return client != nullptr;
 }
 
 std::unique_ptr<QOpcUaClient> TwinRuntimeTest::connectTo(quint16 port)
@@ -247,6 +340,7 @@ void TwinRuntimeTest::initTestCase()
         || !m_provider.availableBackends().contains(QStringLiteral("open62541")))
         QSKIP("runtime, CLI or open62541 client backend not available");
     QVERIFY(m_dir.isValid());
+    m_fixture.setGrid(true);
     QVERIFY2(m_fixture.start(), "fixture server failed to start");
 
     m_snapshot = m_dir.filePath(QStringLiteral("plc.uasnapshot.json"));
@@ -392,6 +486,7 @@ void TwinRuntimeTest::reportListsSimplifications()
     QVERIFY2(report.contains(QStringLiteral("whole")), qPrintable(report));
     // The 2-byte enumeration was fitted to the captured body.
     QVERIFY2(report.contains(QStringLiteral("ST_Panel (verified)")), qPrintable(report));
+    QVERIFY2(report.contains(QStringLiteral("ST_Grid (verified)")), qPrintable(report));
 }
 
 void TwinRuntimeTest::buildsFromOldSnapshot()
@@ -509,6 +604,82 @@ void TwinRuntimeTest::arrayOfStructuresWholeRead()
     QCOMPARE(values.at(0).value<QOpcUaExtensionObject>().encodedBody(), QByteArray::fromHex("0100"));
     QCOMPARE(values.at(1).value<QOpcUaExtensionObject>().encodedBody(), QByteArray::fromHex("0200"));
     QCOMPARE(values.at(1).value<QOpcUaExtensionObject>().encodingTypeId(), kInnerEncoding);
+}
+
+void TwinRuntimeTest::gridWholeRead()
+{
+    QOpcUa::UaStatusCode status = QOpcUa::UaStatusCode::BadInternalError;
+    const auto grid = readValue(m_client.get(), kGrid, &status).value<QOpcUaExtensionObject>();
+    QCOMPARE(status, QOpcUa::UaStatusCode::Good);
+    QCOMPARE(grid.encodingTypeId(), kGridEncoding);
+    QCOMPARE(grid.encodedBody(), gridBody({1, 2, 3, 4}));
+}
+
+void TwinRuntimeTest::multiDimensionalArrayRead()
+{
+    const auto cells = readValue(m_client.get(), kCells).value<QOpcUaMultiDimensionalArray>();
+    QCOMPARE(cells.arrayDimensions(), (QList<quint32>{2, 2}));
+    QCOMPARE(cells.valueArray().size(), 4);
+    QCOMPARE(cells.valueArray().at(2).value<QOpcUaExtensionObject>().encodedBody(),
+             QByteArray::fromHex("0300"));
+}
+
+void TwinRuntimeTest::gridWholeWrite()
+{
+    QCOMPARE(writeValue(m_client.get(), kGrid,
+                        QVariant::fromValue(extensionObject(kGridEncoding, gridBody({5, 6, 7, 8}))),
+                        QOpcUa::Types::ExtensionObject),
+             QOpcUa::UaStatusCode::Good);
+    QCOMPARE(readValue(m_client.get(), cellId(2, 1) + QStringLiteral(".iValue")).toInt(), 7);
+    QCOMPARE(writeValue(m_client.get(), kGrid,
+                        QVariant::fromValue(extensionObject(kGridEncoding, gridBody({1, 2, 3, 4}))),
+                        QOpcUa::Types::ExtensionObject),
+             QOpcUa::UaStatusCode::Good);
+}
+
+void TwinRuntimeTest::multiDimensionalArrayWrite()
+{
+    QCOMPARE(writeValue(m_client.get(), kCells, cellsValue({1, 9, 3, 4}, {2, 2}),
+                        QOpcUa::Types::ExtensionObject),
+             QOpcUa::UaStatusCode::Good);
+    QCOMPARE(readValue(m_client.get(), cellId(1, 2) + QStringLiteral(".iValue")).toInt(), 9);
+    QCOMPARE(readValue(m_client.get(), kGrid).value<QOpcUaExtensionObject>().encodedBody(),
+             gridBody({1, 9, 3, 4}));
+    QCOMPARE(writeValue(m_client.get(), kCells, cellsValue({1, 2, 3, 4}, {2, 2}),
+                        QOpcUa::Types::ExtensionObject),
+             QOpcUa::UaStatusCode::Good);
+}
+
+void TwinRuntimeTest::wrongDimensionsRejected()
+{
+    QVERIFY(!QOpcUa::isSuccessStatus(writeValue(m_client.get(), kCells,
+                                                cellsValue({5, 6, 7, 8}, {4, 1}),
+                                                QOpcUa::Types::ExtensionObject)));
+    const QVariantList plain =
+        cellsValue({5, 6, 7, 8}, {2, 2}).value<QOpcUaMultiDimensionalArray>().valueArray();
+    QVERIFY(!QOpcUa::isSuccessStatus(
+        writeValue(m_client.get(), kCells, plain, QOpcUa::Types::ExtensionObject)));
+    QCOMPARE(readValue(m_client.get(), kGrid).value<QOpcUaExtensionObject>().encodedBody(),
+             gridBody({1, 2, 3, 4}));
+}
+
+void TwinRuntimeTest::missingGridElementServedByField()
+{
+    QJsonObject document = snapshotDocument();
+    QJsonArray nodes;
+    for (const QJsonValue &node : document.value(QStringLiteral("nodes")).toArray()) {
+        if (!node.toObject().value(QStringLiteral("nodeId")).toString().startsWith(cellId(2, 2)))
+            nodes.append(node);
+    }
+    document.insert(QStringLiteral("nodes"), nodes);
+    QOpcUa::UaStatusCode status = QOpcUa::UaStatusCode::Good;
+    int member = 0;
+    QVERIFY(withTwinOf(document, [&](QOpcUaClient *client) {
+        readValue(client, kGrid, &status);
+        member = readValue(client, cellId(1, 1) + QStringLiteral(".iValue")).toInt();
+    }));
+    QVERIFY2(!QOpcUa::isSuccessStatus(status), qPrintable(QOpcUa::statusToString(status)));
+    QCOMPARE(member, 1);
 }
 
 void TwinRuntimeTest::partialArrayWriteRejected()

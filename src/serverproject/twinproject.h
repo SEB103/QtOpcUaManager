@@ -19,8 +19,14 @@ ServerProject::ProjectData makeTwinProject(const QString &snapshotPath, const Tw
 QStringList knownSimplifications(const TwinModel &model);
 
 /**
+ * Returns how sure \a layout is: "verified", "verified, N value(s) changed
+ * while capturing" or "unverified".
+ */
+QString verificationText(const Layout &layout);
+
+/**
  * Returns what a twin of \a model serves: nodes, structure types served whole
- * (with "verified"/"unverified") and by field (with the reason), completeness
+ * (with verificationText()) and by field (with the reason), completeness
  * and the simplifications.
  */
 QJsonObject twinReport(const TwinModel &model, const QHash<QString, Layout> &layouts);

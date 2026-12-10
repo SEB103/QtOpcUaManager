@@ -8,6 +8,7 @@
 
 #include <deque>
 #include <utility>
+#include <vector>
 
 #include <open62541/server.h>
 
@@ -19,7 +20,7 @@ struct TwinReport
 {
     /** Captured nodes built. */
     int nodes = 0;
-    /** Structure types served whole: name -> "verified" or "unverified". */
+    /** Structure types served whole: name -> Twin::verificationText(). */
     QMap<QString, QString> wholeTypes;
     /** Structure types served by field only: name -> reason. */
     QMap<QString, QString> byFieldTypes;
@@ -64,6 +65,7 @@ public:
         QList<Variable *> members;        //!< Members in layout order (whole structures).
         QList<Variable *> elements;       //!< Element variables (arrays of structures).
         int expectedElements = -1;        //!< Elements an array of structures must have.
+        std::vector<UA_UInt32> arrayDimensions; //!< Dimensions of a multi-dimensional array of structures.
         TwinRuntime *runtime = nullptr;   //!< Owner, for the layouts.
     };
 

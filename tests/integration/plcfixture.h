@@ -4,6 +4,7 @@
 // open62541 server shaped like a CODESYS PLC, shared by integration tests.
 
 #include <QByteArray>
+#include <QList>
 #include <QString>
 #include <QUuid>
 
@@ -55,6 +56,29 @@ inline const QString kNote = QStringLiteral("ns=3;s=V_HMI.Note");
 inline const QString kPanels = QStringLiteral("ns=3;s=V_HMI.Panels");
 inline const QString kPanels1Value = QStringLiteral("ns=3;s=V_HMI.Panels[1].iValue");
 inline const QString kInnerEncoding = QStringLiteral("ns=2;i=3011");
+inline const QString kGrid = QStringLiteral("ns=3;s=V_HMI.Grid");
+inline const QString kCells = QStringLiteral("ns=3;s=V_HMI.Grid.aCells");
+inline const QString kGridEncoding = QStringLiteral("ns=2;i=3021");
+
+/** Returns the NodeId of the element [\a row, \a column] (from 1) of V_HMI.Grid.aCells. */
+inline QString cellId(int row, int column)
+{
+    return QStringLiteral("%1[%2,%3]").arg(kCells).arg(row).arg(column);
+}
+
+/**
+ * Returns the body of ST_Grid {aCells ST_Inner[2,2]}: the total element count
+ * and the elements row by row, as CODESYS writes it.
+ * \param values iValue of the four elements.
+ */
+inline QByteArray gridBody(const QList<qint16> &values)
+{
+    QByteArray body;
+    body.append(char(values.size())).append(3, '\0');
+    for (const qint16 value : values)
+        body.append(char(value & 0xFF)).append(char((value >> 8) & 0xFF));
+    return body;
+}
 
 } // namespace PlcFixtureData
 
@@ -148,6 +172,12 @@ public:
      */
     void setBulkNodes(int count) { m_bulkNodes = count; }
 
+    /**
+     * Adds V_HMI.Grid, a structure with the two-dimensional array of structures
+     * aCells, when \a grid is set; call before start().
+     */
+    void setGrid(bool grid) { m_grid = grid; }
+
     /** Accepts the user name \a user with \a password besides anonymous logins; call before start(). */
     void setLogin(const QByteArray &user, const QByteArray &password)
     {
@@ -222,7 +252,8 @@ private:
                                               UA_QUALIFIEDNAME(2, const_cast<char *>("FB_Base")),
                                               abstractAttr, nullptr, nullptr)
                       == UA_STATUSCODE_GOOD
-               && addStructType(3000, 3001, "ST_Panel") && addStructType(3010, 3011, "ST_Inner");
+               && addStructType(3000, 3001, "ST_Panel") && addStructType(3010, 3011, "ST_Inner")
+               && (!m_grid || addStructType(3020, 3021, "ST_Grid"));
     }
 
     bool addVariable(const UA_NodeId &id, const UA_NodeId &parent, const UA_NodeId &reference,
@@ -261,6 +292,62 @@ private:
                                          UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr,
                                          nullptr, nullptr)
                == UA_STATUSCODE_GOOD;
+    }
+
+    /** Adds V_HMI.Grid below \a root: aCells[2,2] with iValue 1 to 4, elements as child nodes. */
+    bool buildGrid(const UA_NodeId &root)
+    {
+        const UA_Byte rw = UA_ACCESSLEVELMASK_READ | UA_ACCESSLEVELMASK_WRITE;
+        const UA_NodeId hasComponent = UA_NODEID_NUMERIC(0, UA_NS0ID_HASCOMPONENT);
+        const UA_NodeId grid = UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Grid"));
+        const UA_NodeId cells = UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Grid.aCells"));
+        const QByteArray body = gridBody({1, 2, 3, 4});
+        UA_ExtensionObject holder;
+        if (!addVariable(grid, root, hasComponent, "Grid", UA_NODEID_NUMERIC(2, 3020),
+                         structValue(3021, body, &holder), rw))
+            return false;
+
+        QByteArray bodies[4];
+        UA_ExtensionObject elements[4];
+        for (int i = 0; i < 4; ++i) {
+            bodies[i] = QByteArray(1, char(i + 1)) + QByteArray(1, '\0');
+            structValue(3011, bodies[i], &elements[i]);
+        }
+        UA_UInt32 dimensions[2] = {2, 2};
+        UA_VariableAttributes attr = UA_VariableAttributes_default;
+        attr.displayName = text("aCells");
+        attr.dataType = UA_NODEID_NUMERIC(2, 3010);
+        attr.valueRank = 2;
+        attr.arrayDimensions = dimensions;
+        attr.arrayDimensionsSize = 2;
+        attr.accessLevel = rw;
+        attr.userAccessLevel = rw;
+        UA_Variant_setArray(&attr.value, elements, 4, &UA_TYPES[UA_TYPES_EXTENSIONOBJECT]);
+        attr.value.arrayDimensions = dimensions;
+        attr.value.arrayDimensionsSize = 2;
+        if (UA_Server_addVariableNode(m_server, cells, grid, hasComponent,
+                                      UA_QUALIFIEDNAME(3, const_cast<char *>("aCells")),
+                                      UA_NODEID_NUMERIC(0, UA_NS0ID_BASEDATAVARIABLETYPE), attr,
+                                      nullptr, nullptr)
+            != UA_STATUSCODE_GOOD)
+            return false;
+        for (int i = 0; i < 4; ++i) {
+            const QByteArray element = cellId(i / 2 + 1, i % 2 + 1).mid(7).toUtf8(); // without ns=3;s=
+            const QByteArray name = element.mid(int(sizeof("V_HMI.Grid.")) - 1);
+            const QByteArray member = element + ".iValue";
+            const UA_NodeId elementId = UA_NODEID_STRING(3, const_cast<char *>(element.constData()));
+            UA_ExtensionObject elementHolder;
+            UA_Int16 value = UA_Int16(i + 1);
+            UA_Variant v;
+            UA_Variant_setScalar(&v, &value, &UA_TYPES[UA_TYPES_INT16]);
+            if (!addVariable(elementId, cells, hasComponent, name.constData(),
+                             UA_NODEID_NUMERIC(2, 3010), structValue(3011, bodies[i], &elementHolder),
+                             rw)
+                || !addVariable(UA_NODEID_STRING(3, const_cast<char *>(member.constData())), elementId,
+                                hasComponent, "iValue", UA_TYPES[UA_TYPES_INT16].typeId, v, rw))
+                return false;
+        }
+        return true;
     }
 
     static UA_Variant structValue(UA_UInt32 encodingId, const QByteArray &body,
@@ -416,6 +503,8 @@ private:
                                UA_TYPES[UA_TYPES_INT32].typeId, v, rw);
         UA_NodeId_clear(&opaque);
 
+        ok = ok && (!m_grid || buildGrid(root));
+
         if (ok && m_bulkNodes > 0) {
             const UA_NodeId bulk = UA_NODEID_STRING(3, const_cast<char *>("V_HMI.Bulk"));
             UA_ObjectAttributes folder = UA_ObjectAttributes_default;
@@ -442,6 +531,7 @@ private:
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
     int m_bulkNodes = 0; //!< Variables of the V_HMI.Bulk folder; 0 means no folder.
+    bool m_grid = false;        //!< Whether V_HMI.Grid is added.
     QByteArray m_loginUser;     //!< Accepted user name; empty for anonymous logins only.
     QByteArray m_loginPassword; //!< Password of m_loginUser.
     std::thread m_thread;

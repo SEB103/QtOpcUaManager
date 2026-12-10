@@ -4,6 +4,7 @@
 
 #include <QtTest>
 
+#include "serverproject/twinproject.h"
 #include "serverproject/twinstructure.h"
 #include "twintestdocument.h"
 
@@ -571,6 +572,7 @@ void TwinStructureTest::strictVerificationHasNoChangedValues()
     const Twin::Layout layout = Twin::deriveLayouts(wideModel(wideBody({}))).value(kWide);
     QVERIFY(layout.verified);
     QCOMPARE(layout.changedValues, 0);
+    QCOMPARE(Twin::verificationText(layout), QStringLiteral("verified"));
 }
 
 void TwinStructureTest::toleratesChangedValue()
@@ -579,6 +581,8 @@ void TwinStructureTest::toleratesChangedValue()
     QVERIFY2(layout.wholeReadable, qPrintable(layout.reason));
     QVERIFY(layout.verified);
     QCOMPARE(layout.changedValues, 1);
+    QCOMPARE(Twin::verificationText(layout),
+             QStringLiteral("verified, 1 value(s) changed while capturing"));
 }
 
 void TwinStructureTest::toleratesChangedValueWithEnum()

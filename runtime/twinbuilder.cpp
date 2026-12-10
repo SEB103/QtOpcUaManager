@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QSet>
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -210,6 +211,12 @@ UA_StatusCode readTwinValue(UA_Server *, const UA_NodeId *, void *, const UA_Nod
             }
             UA_Variant_setArray(&value->value, array, size_t(variable->elements.size()),
                                 &UA_TYPES[UA_TYPES_EXTENSIONOBJECT]);
+            if (!variable->arrayDimensions.empty()
+                && UA_Array_copy(variable->arrayDimensions.data(), variable->arrayDimensions.size(),
+                                 reinterpret_cast<void **>(&value->value.arrayDimensions),
+                                 &UA_TYPES[UA_TYPES_UINT32])
+                       == UA_STATUSCODE_GOOD)
+                value->value.arrayDimensionsSize = variable->arrayDimensions.size();
         } else {
             bool ok = false;
             const QByteArray body = runtime->encodeStructure(variable, &ok);
@@ -266,6 +273,11 @@ UA_StatusCode writeTwinValue(UA_Server *, const UA_NodeId *, void *, const UA_No
         if (variable->valueRank >= 1) {
             if (UA_Variant_isScalar(&value->value)
                 || value->value.arrayLength != size_t(variable->elements.size()))
+                return UA_STATUSCODE_BADTYPEMISMATCH;
+            if (!variable->arrayDimensions.empty()
+                && !std::equal(variable->arrayDimensions.cbegin(), variable->arrayDimensions.cend(),
+                               value->value.arrayDimensions,
+                               value->value.arrayDimensions + value->value.arrayDimensionsSize))
                 return UA_STATUSCODE_BADTYPEMISMATCH;
             QList<QByteArray> bodies;
             for (size_t i = 0; i < value->value.arrayLength; ++i) {
@@ -836,11 +848,11 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
                 if (node.builtInBase == QLatin1String("Structure")) {
                     variable.structTypeId = node.dataTypeId;
                     variable.whole = m_layouts.value(node.dataTypeId).wholeReadable;
-                    if (node.valueRank >= 1) {
-                        if (!node.arrayDimensions.isEmpty() && node.arrayDimensions.first() > 0)
-                            variable.expectedElements = int(node.arrayDimensions.first());
-                        else if (node.hasValue && node.value.typeId() == QMetaType::QVariantList)
-                            variable.expectedElements = int(node.value.toList().size());
+                    if (node.valueRank >= 1)
+                        variable.expectedElements = Twin::elementCount(node);
+                    if (node.valueRank > 1 && !node.arrayDimensions.contains(0u)) {
+                        variable.arrayDimensions.assign(node.arrayDimensions.cbegin(),
+                                                        node.arrayDimensions.cend());
                     }
                 } else if (node.hasValue
                            && !TwinValues::toVariant(node.value, node.variantType, &variable.value)) {
@@ -985,8 +997,7 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
                                  ? it.key()
                                  : model.dataTypes.value(it.key()).name;
         if (it->wholeReadable)
-            report->wholeTypes.insert(name, it->verified ? QStringLiteral("verified")
-                                                         : QStringLiteral("unverified"));
+            report->wholeTypes.insert(name, Twin::verificationText(it.value()));
         else
             report->byFieldTypes.insert(name, it->reason);
     }

@@ -95,6 +95,19 @@ QStringList knownSimplifications(const TwinModel &model)
 }
 
 /*!
+ * \brief Returns how sure the layout of the whole-served type \a layout is.
+ * \param layout A layout from deriveLayouts().
+ */
+QString verificationText(const Layout &layout)
+{
+    if (!layout.verified)
+        return QStringLiteral("unverified");
+    if (layout.changedValues == 0)
+        return QStringLiteral("verified");
+    return QStringLiteral("verified, %1 value(s) changed while capturing").arg(layout.changedValues);
+}
+
+/*!
  * \brief Returns what a twin of \a model serves.
  * \param model The snapshot model.
  * \param layouts Layouts from deriveLayouts().
@@ -106,7 +119,7 @@ QJsonObject twinReport(const TwinModel &model, const QHash<QString, Layout> &lay
     for (auto it = layouts.constBegin(); it != layouts.constEnd(); ++it) {
         const QString name = typeName(model, it.key());
         if (it->wholeReadable)
-            whole.insert(name, it->verified ? QStringLiteral("verified") : QStringLiteral("unverified"));
+            whole.insert(name, verificationText(it.value()));
         else
             byField.insert(name, it->reason);
     }
