@@ -241,6 +241,12 @@ QJsonArray fieldsJson(const Twin::TwinModel &model, const QList<Twin::Field> &fi
             object.insert(QStringLiteral("width"), field.width);
         if (field.elementCount >= 0)
             object.insert(QStringLiteral("elementCount"), field.elementCount);
+        if (!field.arrayDimensions.isEmpty()) {
+            QJsonArray dimensions;
+            for (const quint32 length : field.arrayDimensions)
+                dimensions.append(double(length));
+            object.insert(QStringLiteral("arrayDimensions"), dimensions);
+        }
         if (!field.nestedTypeId.isEmpty()) {
             object.insert(QStringLiteral("nestedType"),
                           QJsonObject{{QStringLiteral("nodeId"), field.nestedTypeId},

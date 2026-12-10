@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 /*!
@@ -19,16 +20,22 @@
     body is the OPC UA binary encoding of its members in declaration order:
     scalars little-endian, Strings and ByteStrings as Int32 length plus bytes,
     arrays as Int32 length plus elements, nested structures inline without a
-    header. One deviation: an enumeration member takes the width of its IEC
+    header. A multi-dimensional array of structures is one Int32 with the total
+    number of elements plus the elements in browse order (\c{[1,1] [1,2] ...});
+    its dimensions are not in the body. One deviation: an enumeration member takes the width of its IEC
     base type (often 2 bytes), although it is read as Int32.
 
     The members of a type are the variables below one of its instances (not
     properties), in browse order, which is the declaration order. Enumeration
     widths are found by encoding the captured probe body of the type with
     widths 4, 2 and 1 for all its enumerations; the layout counts as verified
-    when the encoding reproduces the captured body byte for byte. A type is
-    served whole only when its layout is complete and either verified or free
-    of enumerations; every other type is served by field only, with a reason.
+    when the encoding reproduces the captured body byte for byte. Values that
+    changed between reading the members and reading the body are tolerated: a
+    layout also counts as verified when it consumes the body exactly, its
+    decoded values encode to the body again and at least 90 % of them equal the
+    captured members. A type is served whole only when its layout is complete
+    and either verified or free of enumerations and multi-dimensional arrays;
+    every other type is served by field only, with a reason.
 */
 
 namespace Twin {
@@ -391,6 +398,64 @@ bool decodeFields(const QByteArray &in, qsizetype &pos, const QString &typeId,
 
 /*!
  * \internal
+ * \brief Counts the scalar values of two structures of \a typeId and how many are equal.
+ * \param typeId Structure DataType of both.
+ * \param layouts Layouts with the fields of the type.
+ * \param left Field values of the first structure.
+ * \param right Field values of the second structure.
+ * \param total Receives the added number of values.
+ * \param equal Receives the added number of values with the same encoding.
+ * \param depth Recursion depth (nested structures).
+ * \return false when the structures do not have the same shape.
+ */
+bool countEqualValues(const QString &typeId, const QHash<QString, Layout> &layouts,
+                      const QVariantList &left, const QVariantList &right, int *total, int *equal,
+                      int depth = 0)
+{
+    const auto it = layouts.constFind(typeId);
+    if (depth > 32 || it == layouts.constEnd() || left.size() != it->fields.size()
+        || right.size() != it->fields.size())
+        return false;
+    for (qsizetype i = 0; i < it->fields.size(); ++i) {
+        const Field &field = it->fields.at(i);
+        const bool array = field.valueRank >= 1;
+        const QVariantList a = array ? left.at(i).toList() : QVariantList{left.at(i)};
+        const QVariantList b = array ? right.at(i).toList() : QVariantList{right.at(i)};
+        if (a.size() != b.size())
+            return false;
+        for (qsizetype e = 0; e < a.size(); ++e) {
+            if (field.builtIn == QLatin1String("Structure")) {
+                if (!countEqualValues(field.nestedTypeId, layouts, a.at(e).toList(),
+                                      b.at(e).toList(), total, equal, depth + 1))
+                    return false;
+                continue;
+            }
+            QByteArray first;
+            QByteArray second;
+            if (!encodeScalar(first, field.builtIn, field.width, a.at(e))
+                || !encodeScalar(second, field.builtIn, field.width, b.at(e)))
+                return false;
+            ++*total;
+            if (first == second)
+                ++*equal;
+        }
+    }
+    return true;
+}
+
+/*!
+ * \internal
+ * \brief Returns the elements of the array value \a value (a list or a multi-dimensional map).
+ */
+QVariantList arrayElements(const QVariant &value)
+{
+    if (value.typeId() == QMetaType::QVariantMap)
+        return value.toMap().value(QStringLiteral("elements")).toList();
+    return value.toList();
+}
+
+/*!
+ * \internal
  * \brief Returns the captured body of the structure value of \a node; empty when none.
  */
 QByteArray capturedBody(const TwinNode &node)
@@ -472,7 +537,7 @@ private:
         if (node.valueRank < 1)
             return {probe, capturedBody(node)};
         const QList<qsizetype> elements = memberIndices(m_model, node.nodeId);
-        const QVariantList bodies = node.hasValue ? node.value.toList() : QVariantList();
+        const QVariantList bodies = node.hasValue ? arrayElements(node.value) : QVariantList();
         if (elements.isEmpty() || bodies.isEmpty())
             return {-1, {}};
         return {elements.first(), bodies.first().toMap().value(QStringLiteral("body")).toByteArray()};
@@ -499,10 +564,8 @@ private:
      */
     int elementCountOf(const TwinNode &member) const
     {
-        if (!member.arrayDimensions.isEmpty() && member.arrayDimensions.first() > 0)
-            return int(member.arrayDimensions.first());
-        if (member.hasValue && member.value.typeId() == QMetaType::QVariantList)
-            return int(member.value.toList().size());
+        if (const int count = elementCount(member); count >= 0)
+            return count;
         const QList<qsizetype> elements = memberIndices(m_model, member.nodeId);
         return elements.isEmpty() ? -1 : int(elements.size());
     }
@@ -551,12 +614,20 @@ private:
             }
             Field field;
             field.name = member.browseName;
-            if (member.valueRank > 1) {
-                reason = QStringLiteral("member type unknown: %1 (multi-dimensional)").arg(field.name);
-                break;
-            }
             field.valueRank = member.valueRank >= 1 ? 1 : -1;
             const DataTypeInfo type = m_model.dataTypes.value(member.dataTypeId);
+            if (member.valueRank > 1) {
+                // Only arrays of structures are known to be encoded element by element.
+                if (type.builtInBase != QLatin1String("Structure") || type.isEnumeration()) {
+                    reason =
+                        QStringLiteral("member type unknown: %1 (multi-dimensional)").arg(field.name);
+                    break;
+                }
+                field.arrayDimensions = member.arrayDimensions;
+                // Marks the member as multi-dimensional when the server gave no dimensions.
+                if (field.arrayDimensions.isEmpty())
+                    field.arrayDimensions.fill(0, member.valueRank);
+            }
             if (type.isEnumeration()) {
                 field.builtIn = QStringLiteral("Enumeration");
             } else if (type.builtInBase == QLatin1String("Structure")) {
@@ -643,6 +714,14 @@ private:
                     QStringLiteral("enumeration width unknown (no captured body)");
                 return;
             }
+            for (const Field &field : m_layouts.value(typeId).fields) {
+                if (field.arrayDimensions.isEmpty())
+                    continue;
+                m_layouts[typeId].reason =
+                    QStringLiteral("multi-dimensional member not verified (no captured body): %1")
+                        .arg(field.name);
+                return;
+            }
             markEncodable(typeId, false);
             return;
         }
@@ -654,18 +733,47 @@ private:
             return;
         }
         const QList<int> widths = ownEnums.isEmpty() ? QList<int>{0} : QList<int>{4, 2, 1};
-        for (const int width : widths) {
-            for (const qsizetype index : ownEnums)
-                m_layouts[typeId].fields[index].width = width;
-            bool encoded = false;
-            if (encode(typeId, m_layouts, values, &encoded) == body && encoded) {
-                markEncodable(typeId, true);
-                return;
+        for (const bool tolerant : {false, true}) {
+            for (const int width : widths) {
+                for (const qsizetype index : ownEnums)
+                    m_layouts[typeId].fields[index].width = width;
+                const int changed = changedValues(typeId, values, body, tolerant);
+                if (changed >= 0) {
+                    markEncodable(typeId, true);
+                    m_layouts[typeId].changedValues = changed;
+                    return;
+                }
             }
         }
         for (const qsizetype index : ownEnums)
             m_layouts[typeId].fields[index].width = 0;
         m_layouts[typeId].reason = QStringLiteral("does not match the captured body");
+    }
+
+    /*!
+     * \internal
+     * \brief Returns how many values of \a body differ from \a values, or -1 when the
+     * layout of \a typeId does not fit \a body.
+     * \param typeId Structure DataType whose layout is tried.
+     * \param values Captured member values.
+     * \param body Captured body.
+     * \param tolerant Whether a tenth of the values may differ: the members and the
+     * body are read one after the other, and a running server changes values in between.
+     */
+    int changedValues(const QString &typeId, const QVariantList &values, const QByteArray &body,
+                      bool tolerant) const
+    {
+        bool ok = false;
+        if (!tolerant)
+            return encode(typeId, m_layouts, values, &ok) == body && ok ? 0 : -1;
+        const QVariantList decoded = decode(typeId, m_layouts, body, &ok);
+        if (!ok || encode(typeId, m_layouts, decoded, &ok) != body || !ok)
+            return -1;
+        int total = 0;
+        int equal = 0;
+        if (!countEqualValues(typeId, m_layouts, values, decoded, &total, &equal))
+            return -1;
+        return equal * 10LL >= total * 9LL ? total - equal : -1;
     }
 
     /*!
@@ -693,6 +801,29 @@ private:
 };
 
 } // namespace
+
+/*!
+ * \brief Returns the number of elements of the array variable \a node.
+ * \param node An array of any dimension.
+ *
+ * The product of the ArrayDimensions when every length is known, otherwise
+ * the length of the captured value; -1 when neither is known.
+ */
+int elementCount(const TwinNode &node)
+{
+    qint64 product = node.arrayDimensions.isEmpty() ? 0 : 1;
+    for (const quint32 length : node.arrayDimensions)
+        product = std::min<qint64>(product * length, std::numeric_limits<int>::max());
+    if (product > 0)
+        return int(product);
+    if (!node.hasValue)
+        return -1;
+    if (node.value.typeId() == QMetaType::QVariantList
+        || (node.value.typeId() == QMetaType::QVariantMap
+            && node.value.toMap().contains(QStringLiteral("elements"))))
+        return int(arrayElements(node.value).size());
+    return -1;
+}
 
 /*!
  * \brief Returns the member nodes of the instance \a nodeId in declaration order.

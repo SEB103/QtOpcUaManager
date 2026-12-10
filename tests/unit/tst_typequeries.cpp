@@ -153,6 +153,8 @@ private slots:
     void ambiguousNameListsCandidates();
     /*! Fields come in declaration order with their built-in types and widths. */
     void describesFieldsInDeclarationOrder();
+    /*! A multi-dimensional member lists its dimensions besides its total element count. */
+    void listsDimensionsOfMembers();
     /*! The derived layout reproduced the captured body. */
     void reportsVerifiedLayout();
     /*! Variables of the DataType are listed as instances. */
@@ -205,6 +207,19 @@ void TypeQueriesTest::describesFieldsInDeclarationOrder()
                  .value(QStringLiteral("name")).toString(),
              QStringLiteral("ST_Inner"));
     QCOMPARE(fields.at(4).toObject().value(QStringLiteral("valueRank")).toInt(), 1);
+}
+
+void TypeQueriesTest::listsDimensionsOfMembers()
+{
+    const Twin::TwinModel m = model();
+    QHash<QString, Twin::Layout> layouts = Twin::deriveLayouts(m);
+    layouts[kPanelType].fields[4].arrayDimensions = {3, 1};
+    const QJsonArray fields =
+        describeType(m, layouts, kPanelType).value(QStringLiteral("fields")).toArray();
+    QCOMPARE(fields.at(4).toObject().value(QStringLiteral("arrayDimensions")).toArray(),
+             (QJsonArray{3, 1}));
+    QCOMPARE(fields.at(4).toObject().value(QStringLiteral("elementCount")).toInt(), 3);
+    QVERIFY(!fields.at(0).toObject().contains(QStringLiteral("arrayDimensions")));
 }
 
 void TypeQueriesTest::reportsVerifiedLayout()

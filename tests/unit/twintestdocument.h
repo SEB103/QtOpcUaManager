@@ -53,10 +53,13 @@ inline QJsonObject dataType(const QString &nodeId, const QString &name, const QS
     return type;
 }
 
-/** A variable node \a nodeId below \a parent with \a dataTypeId and a JSON \a value object. */
+/**
+ * A variable node \a nodeId below \a parent with \a dataTypeId, a JSON \a value
+ * object and, for arrays, \a valueRank and \a arrayDimensions.
+ */
 inline QJsonObject variable(const QString &nodeId, const QString &parent, const QString &name,
                             const QString &dataTypeId, int browseIndex, const QJsonObject &value,
-                            int valueRank = -1)
+                            int valueRank = -1, const QJsonArray &arrayDimensions = {})
 {
     QJsonObject node{
         {QStringLiteral("nodeId"), nodeId},
@@ -73,6 +76,11 @@ inline QJsonObject variable(const QString &nodeId, const QString &parent, const 
                       QJsonArray{QStringLiteral("CurrentRead"), QStringLiteral("CurrentWrite")}},
                      {QStringLiteral("userAccessLevel"), QJsonArray{QStringLiteral("CurrentRead")}},
                      {QStringLiteral("value"), value}}}};
+    if (!arrayDimensions.isEmpty()) {
+        QJsonObject attributes = node.value(QStringLiteral("variable")).toObject();
+        attributes.insert(QStringLiteral("arrayDimensions"), arrayDimensions);
+        node.insert(QStringLiteral("variable"), attributes);
+    }
     if (!parent.isEmpty())
         node.insert(QStringLiteral("parentNodeId"), parent);
     if (browseIndex >= 0)

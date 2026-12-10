@@ -20,12 +20,14 @@ struct Field
     QString builtIn;
     /** Bytes of an enumeration member in the body (1, 2 or 4). */
     int width = 0;
-    /** -1 scalar, 1 one-dimensional array (Int32 length + elements). */
+    /** -1 scalar, 1 array of any dimension (Int32 total length + elements). */
     int valueRank = -1;
     /** DataType of a nested structure (or of its elements). */
     QString nestedTypeId;
     /** Elements of an array member (ArrayDimensions or captured length); -1 for scalars. */
     int elementCount = -1;
+    /** Length of each dimension of a multi-dimensional array member; empty otherwise. */
+    QList<quint32> arrayDimensions;
 };
 
 /** How a structure DataType is laid out in an ExtensionObject body. */
@@ -43,6 +45,8 @@ struct Layout
     bool wholeReadable = false;
     /** Whether the layout reproduced a body captured from the server. */
     bool verified = false;
+    /** Values of the captured body that differ from the captured members (changed in between). */
+    int changedValues = 0;
     /** Why the type is served by field only; empty when wholeReadable. */
     QString reason;
 };
@@ -69,6 +73,12 @@ QByteArray encode(const QString &typeId, const QHash<QString, Layout> &layouts,
 /** Returns the field values of the \a typeId \a body; \a ok is false when the body does not match the layout. */
 QVariantList decode(const QString &typeId, const QHash<QString, Layout> &layouts,
                     const QByteArray &body, bool *ok);
+
+/**
+ * Returns the number of elements of the array variable \a node: the product of
+ * its ArrayDimensions or the captured length; -1 when neither is known.
+ */
+int elementCount(const TwinNode &node);
 
 /** Returns the member nodes of the instance \a nodeId in declaration order (variables, no properties). */
 QList<qsizetype> memberIndices(const TwinModel &model, const QString &nodeId);

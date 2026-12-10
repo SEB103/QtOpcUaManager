@@ -155,6 +155,26 @@ private slots:
     void incompleteBrowseNotWhole();
     /*! A type without a known encoding id is not served whole. */
     void wholeNeedsEncoding();
+
+    /*! A multi-dimensional array of structures is a total count and the elements in browse order. */
+    void multiDimensionalMember();
+    /*! Without a captured body a type with a multi-dimensional member is not served whole. */
+    void multiDimensionalNeedsBody();
+    /*! A multi-dimensional member of a simple type is not supported. */
+    void multiDimensionalScalarsStayByField();
+    /*! A probe that is a multi-dimensional array verifies with its first element. */
+    void multiDimensionalProbe();
+
+    /*! A layout verified byte for byte reports no changed values. */
+    void strictVerificationHasNoChangedValues();
+    /*! A value that changed while the snapshot was taken does not reject the layout. */
+    void toleratesChangedValue();
+    /*! The tolerance also fits enumeration widths. */
+    void toleratesChangedValueWithEnum();
+    /*! A layout with more than a tenth of the values different is rejected. */
+    void rejectsManyChangedValues();
+    /*! A body with bytes left over is rejected whatever its values are. */
+    void rejectsWrongLengthBody();
 };
 
 void TwinStructureTest::encodesScalarsAndStrings()
@@ -389,6 +409,202 @@ void TwinStructureTest::wholeNeedsEncoding()
     const Twin::Layout layout = Twin::deriveLayouts(model).value(kS);
     QVERIFY(!layout.wholeReadable);
     QVERIFY2(layout.reason.contains(QStringLiteral("encoding")), qPrintable(layout.reason));
+}
+
+namespace {
+
+const QString kGrid = QStringLiteral("ns=2;i=500");
+const QString kWide = QStringLiteral("ns=2;i=600");
+
+/*!
+ * \internal
+ * \brief Returns the twin model of \a document.
+ * \param document Snapshot document.
+ */
+Twin::TwinModel parsed(const QJsonObject &document)
+{
+    Twin::TwinModel model;
+    QString error;
+    if (!Twin::parseModel(document, &model, &error))
+        qWarning("parse failed: %s", qPrintable(error));
+    return model;
+}
+
+/*!
+ * \internal
+ * \brief Returns a model of Grid {aCells Inner {i Int16} [2,2]} with i = 1, 2, 3, 4.
+ * \param probeBody Body of Grid's own value; empty for no probe.
+ * \param innerProbe Whether Inner's probe is the array aCells, read whole.
+ */
+Twin::TwinModel gridModel(const QByteArray &probeBody, bool innerProbe = false)
+{
+    const QString root = QStringLiteral("ns=2;s=Root");
+    const QString cells = QStringLiteral("ns=2;s=Root.aCells");
+    const QString innerEncoding = QStringLiteral("ns=2;i=211");
+    const QJsonObject skipped{{QStringLiteral("skipped"), QStringLiteral("structure")}};
+    QJsonArray types = builtInTypes();
+    types.append(dataType(kGrid, QStringLiteral("Grid"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")}, probeBody.isEmpty() ? QString() : root,
+                          QStringLiteral("ns=2;i=501")));
+    types.append(dataType(kInner, QStringLiteral("Inner"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")}, innerProbe ? cells : QString(),
+                          innerEncoding));
+    QJsonArray elements;
+    for (int i = 1; i <= 4; ++i) {
+        elements.append(body(QByteArray(1, char(i)) + QByteArray(1, '\0'), innerEncoding)
+                            .value(QStringLiteral("data")));
+    }
+    const QJsonObject arrayValue =
+        innerProbe ? value(QJsonObject{{QStringLiteral("dimensions"), QJsonArray{2, 2}},
+                                       {QStringLiteral("elements"), elements}},
+                           QStringLiteral("ExtensionObject"))
+                   : skipped;
+    QJsonArray nodes{
+        variable(root, QString(), QStringLiteral("Root"), kGrid, -1,
+                 probeBody.isEmpty() ? skipped : body(probeBody, QStringLiteral("ns=2;i=501"))),
+        variable(cells, root, QStringLiteral("aCells"), kInner, 0, arrayValue, 2,
+                 QJsonArray{2, 2})};
+    for (int i = 0; i < 4; ++i) {
+        const QString name = QStringLiteral("aCells[%1,%2]").arg(i / 2 + 1).arg(i % 2 + 1);
+        const QString element = QStringLiteral("ns=2;s=Root.") + name;
+        nodes.append(variable(element, cells, name, kInner, i, skipped));
+        nodes.append(variable(element + QStringLiteral(".i"), element, QStringLiteral("i"), kInt16,
+                              0, value(i + 1, QStringLiteral("Int16"))));
+    }
+    return parsed(TwinTest::document(nodes, types));
+}
+
+/*!
+ * \internal
+ * \brief Returns a model of Wide {m0 … m9 Int16 = 1, optionally e Enum = 2} with a probe.
+ * \param probeBody Body of Wide's own value.
+ * \param withEnum Whether the enumeration member follows the ten integers.
+ */
+Twin::TwinModel wideModel(const QByteArray &probeBody, bool withEnum = false)
+{
+    const QString root = QStringLiteral("ns=2;s=Root");
+    QJsonArray types = builtInTypes();
+    types.append(dataType(kE, QStringLiteral("E"), QStringLiteral("Int32"),
+                          {QStringLiteral("ns=0;i=29")}));
+    types.append(dataType(kWide, QStringLiteral("Wide"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")}, root, QStringLiteral("ns=2;i=601")));
+    QJsonArray nodes{variable(root, QString(), QStringLiteral("Root"), kWide, -1,
+                              body(probeBody, QStringLiteral("ns=2;i=601")))};
+    for (int i = 0; i < 10; ++i) {
+        const QString name = QStringLiteral("m%1").arg(i);
+        nodes.append(variable(root + QLatin1Char('.') + name, root, name, kInt16, i,
+                              value(1, QStringLiteral("Int16"))));
+    }
+    if (withEnum) {
+        nodes.append(variable(root + QStringLiteral(".e"), root, QStringLiteral("e"), kE, 10,
+                              value(2, QStringLiteral("Int32"))));
+    }
+    return parsed(TwinTest::document(nodes, types));
+}
+
+/*!
+ * \internal
+ * \brief Returns the body of ten Int16 values 1, with 7 at the positions \a changed.
+ * \param changed Positions of the values that differ from the captured members.
+ */
+QByteArray wideBody(const QList<int> &changed)
+{
+    QByteArray bytes;
+    for (int i = 0; i < 10; ++i)
+        bytes.append(changed.contains(i) ? '\x07' : '\x01').append('\0');
+    return bytes;
+}
+
+} // namespace
+
+void TwinStructureTest::multiDimensionalMember()
+{
+    const Twin::TwinModel model =
+        gridModel(QByteArray::fromHex("04000000" "0100" "0200" "0300" "0400"));
+    const Twin::Layout layout = Twin::deriveLayouts(model).value(kGrid);
+    QVERIFY2(layout.wholeReadable, qPrintable(layout.reason));
+    QVERIFY(layout.verified);
+    QCOMPARE(layout.fields.size(), 1);
+    QCOMPARE(layout.fields.at(0).valueRank, 1);
+    QCOMPARE(layout.fields.at(0).elementCount, 4);
+    QCOMPARE(layout.fields.at(0).arrayDimensions, (QList<quint32>{2, 2}));
+}
+
+void TwinStructureTest::multiDimensionalNeedsBody()
+{
+    const Twin::Layout layout = Twin::deriveLayouts(gridModel(QByteArray())).value(kGrid);
+    QVERIFY(!layout.encodable);
+    QVERIFY(!layout.wholeReadable);
+    QCOMPARE(layout.reason,
+             QStringLiteral("multi-dimensional member not verified (no captured body): aCells"));
+}
+
+void TwinStructureTest::multiDimensionalScalarsStayByField()
+{
+    const QString root = QStringLiteral("ns=2;s=Root");
+    QJsonArray types = builtInTypes();
+    types.append(dataType(kGrid, QStringLiteral("Grid"), QStringLiteral("Structure"),
+                          {QStringLiteral("ns=0;i=22")}, root, QStringLiteral("ns=2;i=501")));
+    const QJsonObject data{{QStringLiteral("dimensions"), QJsonArray{2, 2}},
+                           {QStringLiteral("elements"), QJsonArray{1, 2, 3, 4}}};
+    const Twin::TwinModel model = parsed(TwinTest::document(
+        {variable(root, QString(), QStringLiteral("Root"), kGrid, -1,
+                  body(QByteArray::fromHex("04000000" "0100" "0200" "0300" "0400"),
+                       QStringLiteral("ns=2;i=501"))),
+         variable(QStringLiteral("ns=2;s=Root.aCells"), root, QStringLiteral("aCells"), kInt16, 0,
+                  value(data, QStringLiteral("Int16")), 2, QJsonArray{2, 2})},
+        types));
+    const Twin::Layout layout = Twin::deriveLayouts(model).value(kGrid);
+    QVERIFY(!layout.wholeReadable);
+    QVERIFY2(layout.reason.contains(QStringLiteral("multi-dimensional")), qPrintable(layout.reason));
+}
+
+void TwinStructureTest::multiDimensionalProbe()
+{
+    const Twin::Layout layout = Twin::deriveLayouts(gridModel(QByteArray(), true)).value(kInner);
+    QVERIFY2(layout.wholeReadable, qPrintable(layout.reason));
+    QVERIFY(layout.verified);
+}
+
+void TwinStructureTest::strictVerificationHasNoChangedValues()
+{
+    const Twin::Layout layout = Twin::deriveLayouts(wideModel(wideBody({}))).value(kWide);
+    QVERIFY(layout.verified);
+    QCOMPARE(layout.changedValues, 0);
+}
+
+void TwinStructureTest::toleratesChangedValue()
+{
+    const Twin::Layout layout = Twin::deriveLayouts(wideModel(wideBody({3}))).value(kWide);
+    QVERIFY2(layout.wholeReadable, qPrintable(layout.reason));
+    QVERIFY(layout.verified);
+    QCOMPARE(layout.changedValues, 1);
+}
+
+void TwinStructureTest::toleratesChangedValueWithEnum()
+{
+    const Twin::Layout layout =
+        Twin::deriveLayouts(wideModel(wideBody({3}) + QByteArray::fromHex("0200"), true))
+            .value(kWide);
+    QVERIFY2(layout.wholeReadable, qPrintable(layout.reason));
+    QCOMPARE(layout.fields.at(10).width, 2);
+    QCOMPARE(layout.changedValues, 1);
+}
+
+void TwinStructureTest::rejectsManyChangedValues()
+{
+    const Twin::Layout layout = Twin::deriveLayouts(wideModel(wideBody({3, 4}))).value(kWide);
+    QVERIFY(!layout.wholeReadable);
+    QVERIFY2(layout.reason.contains(QStringLiteral("does not match")), qPrintable(layout.reason));
+    QCOMPARE(layout.changedValues, 0);
+}
+
+void TwinStructureTest::rejectsWrongLengthBody()
+{
+    const Twin::Layout layout =
+        Twin::deriveLayouts(wideModel(wideBody({}) + QByteArray(1, '\0'))).value(kWide);
+    QVERIFY(!layout.wholeReadable);
+    QVERIFY2(layout.reason.contains(QStringLiteral("does not match")), qPrintable(layout.reason));
 }
 
 QTEST_GUILESS_MAIN(TwinStructureTest)
