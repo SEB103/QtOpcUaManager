@@ -30,8 +30,10 @@
 
     The reader browses the dictionaries outside namespace 0, their children and
     the HasDescription references of the given encodings, a few at a time, then
-    reads the attributes and values of the nodes found, whole nodes per request.
-    The values are read even when the snapshot has none: they describe types.
+    reads the attributes and values of the nodes found. The values are read even
+    when the snapshot has none: they describe types. A dictionary's own value,
+    often many kilobytes, is read alone and last, so a server that cannot send
+    it costs nothing else; a Read that is too large is halved until it fits.
     After kTimeoutMs without an answer it reports what it has.
 */
 
@@ -63,9 +65,15 @@ constexpr int kConcurrentBrowses = 4;
 
 /*!
  * \internal
+ * \brief NodeId of the DataTypeDictionaryType, the type of the dictionaries.
+ */
+const QString kDictionaryType = QStringLiteral("ns=0;i=72");
+
+/*!
+ * \internal
  * \brief Most attributes one Read asks for when the server sets no limit.
  */
-constexpr quint32 kMaxReadItems = 500;
+constexpr quint32 kMaxReadItems = 250;
 
 /*!
  * \internal
@@ -82,6 +90,27 @@ constexpr QOpcUa::NodeAttribute kAttributes[] = {
     QOpcUa::NodeAttribute::ArrayDimensions, QOpcUa::NodeAttribute::AccessLevel,
     QOpcUa::NodeAttribute::UserAccessLevel, QOpcUa::NodeAttribute::Value,
 };
+
+/*!
+ * \internal
+ * \brief Returns a key of \a attribute of \a nodeId, to compare a request with an answer.
+ */
+QString readKey(const QString &nodeId, QOpcUa::NodeAttribute attribute)
+{
+    return QString::number(int(attribute)) + QLatin1Char('|') + nodeId;
+}
+
+/*!
+ * \internal
+ * \brief Returns whether a Read that failed with \a status may succeed in smaller parts.
+ */
+bool isTooLarge(QOpcUa::UaStatusCode status)
+{
+    return status == QOpcUa::UaStatusCode::BadTooManyOperations
+           || status == QOpcUa::UaStatusCode::BadResponseTooLarge
+           || status == QOpcUa::UaStatusCode::BadRequestTooLarge
+           || status == QOpcUa::UaStatusCode::BadEncodingLimitsExceeded;
+}
 
 } // namespace
 
@@ -100,9 +129,8 @@ TypeDictionaryReader::TypeDictionaryReader(QOpcUaClient *client, const QStringLi
 {
     m_encodingIds.removeAll(QString());
     m_encodingIds.removeDuplicates();
-    const quint32 items =
-        maxNodesPerRead == 0 ? kMaxReadItems : std::min(maxNodesPerRead, kMaxReadItems);
-    m_nodesPerRead = std::max(1, int(items / std::size(kAttributes)));
+    m_itemsPerRead =
+        int(maxNodesPerRead == 0 ? kMaxReadItems : std::min(maxNodesPerRead, kMaxReadItems));
 }
 
 /*!
@@ -119,10 +147,11 @@ void TypeDictionaryReader::start()
     m_idle->setSingleShot(true);
     connect(m_idle, &QTimer::timeout, this, [this]() {
         m_errors += m_openBrowses + int(m_tasks.size());
-        m_errors += int(std::count_if(m_nodes.cbegin(), m_nodes.cend(),
-                                      [](const TypeDictionaryNode &entry) {
-                                          return !entry.node.attributesRead;
-                                      }));
+        if (!m_reading)
+            queueReads();
+        m_reads.prepend(m_openRead);
+        for (const QList<QOpcUaReadItem> &items : std::as_const(m_reads))
+            giveUpReads(items, quint32(QOpcUa::UaStatusCode::BadTimeout));
         finish();
     });
     m_idle->start(kTimeoutMs);
@@ -145,7 +174,9 @@ void TypeDictionaryReader::pump()
         startBrowse(m_tasks.takeFirst());
     if (m_finished || m_reading || m_openBrowses > 0 || !m_tasks.isEmpty())
         return;
-    m_reading = true;
+    queueReads();
+    m_readConnection = connect(m_client, &QOpcUaClient::readNodeAttributesFinished, this,
+                               &TypeDictionaryReader::handleRead);
     readNext();
 }
 
@@ -245,58 +276,109 @@ void TypeDictionaryReader::addNodes(const QString &parentId,
 
 /*!
  * \internal
- * \brief Reads the attributes of the next nodes; finishes when there are none left.
- *
- * The result signal of the client is shared; the answer is claimed by the set
- * of its node ids.
+ * \brief Queues the Reads of the attributes of all nodes, the dictionaries' values last.
+ */
+void TypeDictionaryReader::queueReads()
+{
+    m_reading = true;
+    QList<QOpcUaReadItem> items;
+    QList<QOpcUaReadItem> dictionaryValues;
+    for (TypeDictionaryNode &entry : m_nodes) {
+        for (const QOpcUa::NodeAttribute attribute : kAttributes) {
+            CloneAttributes::markRequested(entry.node, attribute);
+            const bool dictionaryValue = attribute == QOpcUa::NodeAttribute::Value
+                                         && entry.node.typeDefinitionId == kDictionaryType;
+            (dictionaryValue ? dictionaryValues : items)
+                .append(QOpcUaReadItem(entry.node.nodeId, attribute));
+        }
+    }
+    for (qsizetype i = 0; i < items.size(); i += m_itemsPerRead)
+        m_reads.append(items.mid(i, m_itemsPerRead));
+    for (const QOpcUaReadItem &item : std::as_const(dictionaryValues))
+        m_reads.append({item});
+}
+
+/*!
+ * \internal
+ * \brief Sends the next Read; finishes when there is none left.
  */
 void TypeDictionaryReader::readNext()
 {
-    disconnect(m_readConnection);
-    if (m_finished || m_nextRead >= m_nodes.size()) {
-        finish();
+    while (!m_finished && !m_reads.isEmpty()) {
+        m_openRead = m_reads.takeFirst();
+        if (m_client->readNodeAttributes(m_openRead))
+            return;
+        giveUpReads(m_openRead, quint32(QOpcUa::UaStatusCode::BadNotConnected));
+        m_openRead.clear();
+    }
+    finish();
+}
+
+/*!
+ * \internal
+ * \brief Applies the answer to the Read that is open and goes on with the next one.
+ * \param results Answers to the attributes; empty when the Read failed as a whole.
+ * \param status Service-level status.
+ *
+ * The signal is shared with the other users of the client: an answer is claimed
+ * when it names exactly the attributes asked for, and a failure, which names
+ * none, while a Read is open. A Read that was too large is halved.
+ */
+void TypeDictionaryReader::handleRead(const QList<QOpcUaReadResult> &results,
+                                      QOpcUa::UaStatusCode status)
+{
+    if (m_finished || m_openRead.isEmpty())
+        return;
+    if (results.isEmpty()) {
+        if (status == QOpcUa::UaStatusCode::Good)
+            return;
+        m_idle->start(kTimeoutMs);
+        const QList<QOpcUaReadItem> items = std::exchange(m_openRead, {});
+        if (isTooLarge(status) && items.size() > 1) {
+            const qsizetype half = items.size() / 2;
+            m_reads.prepend(items.mid(half));
+            m_reads.prepend(items.first(half));
+        } else {
+            giveUpReads(items, quint32(status));
+        }
+        readNext();
         return;
     }
-    QList<QOpcUaReadItem> items;
-    m_readIds.clear();
-    for (int count = 0; count < m_nodesPerRead && m_nextRead < m_nodes.size(); ++count) {
-        CloneNode &node = m_nodes[m_nextRead++].node;
-        m_readIds.insert(node.nodeId);
-        for (const QOpcUa::NodeAttribute attribute : kAttributes) {
-            CloneAttributes::markRequested(node, attribute);
-            items.append(QOpcUaReadItem(node.nodeId, attribute));
-        }
+
+    QSet<QString> asked;
+    for (const QOpcUaReadItem &item : std::as_const(m_openRead))
+        asked.insert(readKey(item.nodeId(), item.attribute()));
+    QSet<QString> answered;
+    for (const QOpcUaReadResult &result : results)
+        answered.insert(readKey(result.nodeId(), result.attribute()));
+    if (answered != asked)
+        return;
+    m_idle->start(kTimeoutMs);
+    m_openRead.clear();
+    for (const QOpcUaReadResult &result : results) {
+        CloneNode &node = m_nodes[m_index.value(result.nodeId())].node;
+        const QString error = CloneAttributes::applyResult(
+            node, result.attribute(), quint32(result.statusCode()), result.value(),
+            result.sourceTimestamp(), result.serverTimestamp());
+        if (!error.isEmpty())
+            ++m_errors;
     }
-    m_readConnection = connect(
-        m_client, &QOpcUaClient::readNodeAttributesFinished, this,
-        [this](const QList<QOpcUaReadResult> &results, QOpcUa::UaStatusCode status) {
-            QSet<QString> answered;
-            for (const QOpcUaReadResult &result : results)
-                answered.insert(result.nodeId());
-            if (answered != m_readIds)
-                return;
-            m_idle->start(kTimeoutMs);
-            const bool good = status == QOpcUa::UaStatusCode::Good;
-            for (const QOpcUaReadResult &result : results) {
-                CloneNode &node = m_nodes[m_index.value(result.nodeId())].node;
-                if (!good) {
-                    CloneAttributes::markUnanswered(node, result.attribute(), quint32(status));
-                    continue;
-                }
-                const QString error = CloneAttributes::applyResult(
-                    node, result.attribute(), quint32(result.statusCode()), result.value(),
-                    result.sourceTimestamp(), result.serverTimestamp());
-                if (!error.isEmpty())
-                    ++m_errors;
-            }
-            if (!good)
-                m_errors += int(m_readIds.size());
-            readNext();
-        });
-    if (!m_client->readNodeAttributes(items)) {
-        m_errors += int(m_readIds.size());
-        readNext();
+    readNext();
+}
+
+/*!
+ * \internal
+ * \brief Records that \a items were not answered.
+ * \param items Attributes of a Read that failed as a whole or never got an answer.
+ * \param status Service-level status of the failure.
+ */
+void TypeDictionaryReader::giveUpReads(const QList<QOpcUaReadItem> &items, quint32 status)
+{
+    for (const QOpcUaReadItem &item : items) {
+        CloneAttributes::markUnanswered(m_nodes[m_index.value(item.nodeId())].node,
+                                        item.attribute(), status);
     }
+    m_errors += int(items.size());
 }
 
 /*!

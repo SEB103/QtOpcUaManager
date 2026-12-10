@@ -752,11 +752,16 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
     }
 
     // Captured nodes and the nodes of the type dictionaries, parents first. A
-    // whole-server snapshot may hold the dictionaries among its nodes as well.
+    // whole-server snapshot may hold the dictionaries among its nodes as well,
+    // but without their values when it was taken without values.
+    QHash<QString, const Twin::TwinNode *> dictionaryNodes;
+    for (const Twin::TwinNode &node : model.dictionaryNodes)
+        dictionaryNodes.insert(node.nodeId, &node);
     QList<const Twin::TwinNode *> nodes;
     QSet<QString> nodeIds;
     for (const Twin::TwinNode &node : model.nodes) {
-        nodes.append(&node);
+        const Twin::TwinNode *dictionaryNode = dictionaryNodes.value(node.nodeId);
+        nodes.append(dictionaryNode && dictionaryNode->hasValue ? dictionaryNode : &node);
         nodeIds.insert(node.nodeId);
     }
     for (const Twin::TwinNode &node : model.dictionaryNodes) {

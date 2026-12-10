@@ -782,12 +782,14 @@ void LiveSource::serverInfo(CancelToken cancel, Reply reply)
     \param done Receives the outcome; not called when the call was cancelled
            or the session was lost.
     \param values Whether variable values are read too.
+    \param dictionaries Whether the type dictionaries of the server are read
+           too; only a snapshot file needs them.
 
     The traversal is the snapshot's Strict traversal without values: the
     same attributes, DataType facts and completeness rule as a snapshot.
 */
 void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done,
-                          bool values)
+                          bool values, bool dictionaries)
 {
     if (jobCancelled()) {
         dropCancelledJob();
@@ -798,6 +800,7 @@ void LiveSource::traverse(const QString &root, int maxDepth, int maxNodes, Progr
     SnapshotRequest request =
         makeSnapshotRequest(SnapshotScopeKind::Node, root, values, maxNodes, 0, SnapshotStrategy::Strict);
     request.options.maxDepth = maxDepth;
+    request.options.captureTypeDictionaries = dictionaries;
     m_traversalDone = std::move(done);
     m_traversalProgress = std::move(progress);
     m_traversalMaxNodes = maxNodes;
@@ -1820,7 +1823,7 @@ void LiveSource::exportSubtree(const QString &rootRef, const QString &filePath, 
                                {QStringLiteral("elapsedMs"), double(result.elapsedMs)}},
                               {}, {});
                      },
-                     values);
+                     values, true);
         });
     });
 }

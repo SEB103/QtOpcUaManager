@@ -121,6 +121,18 @@ std::atomic<bool> gDictionaryFails{false};
 
 /*!
  * \internal
+ * \brief Makes the server take its time to read the value of the type dictionary.
+ */
+std::atomic<bool> gDictionarySlow{false};
+
+/*!
+ * \internal
+ * \brief Set when the server starts to read the value of the type dictionary.
+ */
+std::atomic<bool> gDictionaryRead{false};
+
+/*!
+ * \internal
  * \brief Numeric id of the custom reference type HasLocalVar (a HasComponent subtype).
  */
 constexpr UA_UInt32 kLocalVarRefId = 7000;
@@ -217,6 +229,18 @@ UA_StatusCode activateSessionRecording(UA_Server *server, UA_AccessControl *ac,
     }
     return status;
 }
+
+/*!
+ * \internal
+ * \brief Enforced MaxNodesPerRead the server loop applies next; -1 when nothing is pending.
+ */
+std::atomic<int> gPendingReadLimit{-1};
+
+/*!
+ * \internal
+ * \brief Enforced MaxNodesPerRead last applied by the server loop.
+ */
+std::atomic<int> gAppliedReadLimit{-1};
 
 /*!
  * \internal
@@ -355,6 +379,10 @@ public:
                     UA_Server_getConfig(m_server)->maxNodesPerBrowse = UA_UInt32(limit);
                     gAppliedBrowseLimit = limit;
                 }
+                if (const int limit = gPendingReadLimit.exchange(-1); limit >= 0) {
+                    UA_Server_getConfig(m_server)->maxNodesPerRead = UA_UInt32(limit);
+                    gAppliedReadLimit = limit;
+                }
                 // An artificial delay after each iteration makes every request
                 // wait, like a busy embedded PLC.
                 if (const int delay = m_delayMs.load())
@@ -401,6 +429,21 @@ public:
         while (gAppliedBrowseLimit.load() != limit && timer.elapsed() < 5000)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return gAppliedBrowseLimit.load() == limit;
+    }
+
+    /*!
+     * \brief Makes the server refuse Reads of more than \a limit attributes;
+     * returns once the server loop applied it.
+     * \param limit Attributes per Read request the server accepts; 0 is no limit.
+     */
+    bool setReadLimit(int limit)
+    {
+        gPendingReadLimit = limit;
+        QElapsedTimer timer;
+        timer.start();
+        while (gAppliedReadLimit.load() != limit && timer.elapsed() < 5000)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return gAppliedReadLimit.load() == limit;
     }
 
     /*!
@@ -654,6 +697,9 @@ private:
                                         void *, UA_Boolean, const UA_NumericRange *,
                                         UA_DataValue *value)
     {
+        gDictionaryRead = true;
+        if (gDictionarySlow)
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
         if (gDictionaryFails) {
             value->hasStatus = true;
             value->status = UA_STATUSCODE_BADRESPONSETOOLARGE;
@@ -1214,7 +1260,13 @@ private slots:
     /*! A dictionary the server refuses to read is counted and changes nothing else. */
     void dictionaryReadErrorIsCounted();
 
-    /*! Without twin facts no dictionary is captured. */
+    /*! Reads the server refuses as too large are repeated in smaller parts. */
+    void dictionaryReadIsSplit();
+
+    /*! A dictionary too large to send costs its own value only. */
+    void dictionaryTooLargeKeepsTheRest();
+
+    /*! Without twin facts, or with facts alone, no dictionary is captured. */
     void noTwinFactsNoDictionary();
 
     /*! A reader without a client finishes at once. */
@@ -2794,6 +2846,7 @@ void CloneTraversalTest::capturesTypeDictionaries()
 {
     CloneOptions options;
     options.captureTwinFacts = true;
+    options.captureTypeDictionaries = true;
     const Result result = run(m_server.nodeId("Catalog"), options);
     QVERIFY(result.finished);
     const CloneCompletion &completion = result.completion;
@@ -2833,6 +2886,7 @@ void CloneTraversalTest::dictionaryIndependentOfValuesAndLimit()
 {
     CloneOptions options;
     options.captureTwinFacts = true;
+    options.captureTypeDictionaries = true;
     options.readValues = false;
     options.maxNodes = 1;
     const Result result = run(m_server.nodeId("Catalog"), options);
@@ -2847,6 +2901,7 @@ void CloneTraversalTest::dictionaryReadErrorIsCounted()
 {
     CloneOptions options;
     options.captureTwinFacts = true;
+    options.captureTypeDictionaries = true;
     gDictionaryFails = true;
     const Result result = run(m_server.nodeId("Catalog"), options);
     gDictionaryFails = false;
@@ -2862,12 +2917,69 @@ void CloneTraversalTest::dictionaryReadErrorIsCounted()
     QCOMPARE(dictionary.dataTypeId, QStringLiteral("ns=0;i=15"));
 }
 
+void CloneTraversalTest::dictionaryReadIsSplit()
+{
+    // The server does not say what it accepts: the reader asks for too much.
+    QVERIFY(m_server.setReadLimit(4));
+    TypeDictionaryReader reader(
+        m_client, {QStringLiteral("ns=%1;i=%2").arg(m_server.ns()).arg(kButtonEncodingId)}, 0);
+    QSignalSpy finishedSpy(&reader, &TypeDictionaryReader::finished);
+    reader.start();
+    const bool finished = finishedSpy.wait(10000);
+    QVERIFY(m_server.setReadLimit(200));
+    QVERIFY(finished);
+    QVERIFY(reader.captured());
+    QCOMPARE(reader.errorCount(), 0);
+    QCOMPARE(reader.nodes().size(), 3);
+    for (const TypeDictionaryNode &entry : reader.nodes())
+        QVERIFY2(!entry.node.value.toString().isEmpty(), qPrintable(entry.node.nodeId));
+    QCOMPARE(reader.nodes().first().node.value.toByteArray(), kDictionaryBytes);
+}
+
+void CloneTraversalTest::dictionaryTooLargeKeepsTheRest()
+{
+    TypeDictionaryReader reader(
+        m_client, {QStringLiteral("ns=%1;i=%2").arg(m_server.ns()).arg(kButtonEncodingId)}, 0);
+    QSignalSpy finishedSpy(&reader, &TypeDictionaryReader::finished);
+    gDictionaryRead = false;
+    gDictionarySlow = true;
+    reader.start();
+    // A fault of the whole request, as the backend reports it: without results.
+    const bool reading = QTest::qWaitFor([]() { return gDictionaryRead.load(); }, 5000);
+    emit m_client->readNodeAttributesFinished({}, QOpcUa::UaStatusCode::BadResponseTooLarge);
+    const bool finished = !finishedSpy.isEmpty() || finishedSpy.wait(5000);
+    gDictionarySlow = false;
+    QVERIFY(reading);
+    QVERIFY(finished);
+    QCOMPARE(finishedSpy.size(), 1);
+    QVERIFY(reader.captured());
+    QCOMPARE(reader.errorCount(), 1);
+    QCOMPARE(reader.nodes().size(), 3);
+    const CloneNode dictionary = reader.nodes().first().node;
+    QVERIFY(!dictionary.value.isValid());
+    QVERIFY(!CloneAttributes::answeredGood(dictionary, QOpcUa::NodeAttribute::Value));
+    QCOMPARE(dictionary.dataTypeId, QStringLiteral("ns=0;i=15"));
+    for (qsizetype i = 1; i < reader.nodes().size(); ++i)
+        QVERIFY(!reader.nodes().at(i).node.value.toString().isEmpty());
+    // The late answer of the server is nobody's any more.
+    QTest::qWait(700);
+    QCOMPARE(finishedSpy.size(), 1);
+}
+
 void CloneTraversalTest::noTwinFactsNoDictionary()
 {
     const Result result = run(m_server.nodeId("Catalog"));
     QVERIFY(result.finished);
     QVERIFY(!result.completion.typeDictionariesCaptured);
     QVERIFY(result.completion.typeDictionaries.isEmpty());
+
+    CloneOptions options;
+    options.captureTwinFacts = true;
+    const Result facts = run(m_server.nodeId("Catalog"), options);
+    QVERIFY(facts.finished);
+    QVERIFY(!facts.completion.typeCatalog.isEmpty());
+    QVERIFY(!facts.completion.typeDictionariesCaptured);
+    QVERIFY(facts.completion.typeDictionaries.isEmpty());
 }
 
 void CloneTraversalTest::readerWithoutClient()

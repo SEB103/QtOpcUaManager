@@ -37,6 +37,7 @@ SnapshotRequest makeSnapshotRequest(SnapshotScopeKind kind, const QString &nodeI
     request.options.copyTemplateMetadata = false;
     request.options.probeStructureValues = true;
     request.options.captureTwinFacts = true;
+    request.options.captureTypeDictionaries = true;
     if (strategy == SnapshotStrategy::Strict) {
         request.scope.strategy = QStringLiteral("strict");
         request.options.profile = TraversalProfile::Strict;

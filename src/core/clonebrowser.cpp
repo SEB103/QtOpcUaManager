@@ -2223,10 +2223,16 @@ void CloneBrowser::startTypeCatalog()
  * encodings in the type catalog.
  *
  * Ends the twin-facts phase; the result is published once it has finished. A
- * dictionary that cannot be read does not make the result incomplete.
+ * dictionary that cannot be read does not make the result incomplete. Without
+ * CloneOptions::captureTypeDictionaries the phase ends at once.
  */
 void CloneBrowser::startTypeDictionaries()
 {
+    if (!m_options.captureTypeDictionaries) {
+        m_factsPending = false;
+        publishIfReady();
+        return;
+    }
     QStringList encodingIds;
     for (const TypeCatalogEntry &entry : std::as_const(m_completion.typeCatalog))
         encodingIds.append(entry.binaryEncodingId);

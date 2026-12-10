@@ -290,6 +290,8 @@ struct CloneOptions
      * ancestors of the root and the server's operation limits (Read and Browse only).
      */
     bool captureTwinFacts = false;
+    /** Whether the server's type dictionaries are read with the twin facts. */
+    bool captureTypeDictionaries = false;
 };
 
 Q_DECLARE_METATYPE(CloneOptions)

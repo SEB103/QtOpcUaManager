@@ -5,11 +5,14 @@
 #include <QList>
 #include <QMetaObject>
 #include <QObject>
+#include <QOpcUaReadItem>
+#include <QOpcUaReadResult>
 #include <QSet>
 #include <QString>
 #include <QStringList>
 
 #include <functional>
+#include <utility>
 
 #include "clonebrowser.h"
 
@@ -63,20 +66,23 @@ private:
     void startBrowse(const BrowseTask &task);
     void addNodes(const QString &parentId, const QList<QOpcUaReferenceDescription> &references,
                   bool dictionaries);
+    void queueReads();
     void readNext();
+    void handleRead(const QList<QOpcUaReadResult> &results, QOpcUa::UaStatusCode status);
+    void giveUpReads(const QList<QOpcUaReadItem> &items, quint32 status);
     void finish();
 
     QOpcUaClient *m_client = nullptr;     //!< Client of the live session.
     QStringList m_encodingIds;            //!< Encodings to browse HasDescription from.
-    int m_nodesPerRead = 1;               //!< Nodes whose attributes one Read asks for.
+    int m_itemsPerRead = 1;               //!< Most attributes one Read asks for.
     QList<BrowseTask> m_tasks;            //!< Browses not sent yet.
     int m_openBrowses = 0;                //!< Browses not answered yet.
     QList<std::pair<QString, QString>> m_descriptions; //!< Encoding and the description it names.
     QList<TypeDictionaryNode> m_nodes;    //!< Nodes found so far.
     QHash<QString, qsizetype> m_index;    //!< Index into m_nodes by NodeId.
-    qsizetype m_nextRead = 0;             //!< First node whose attributes are not requested yet.
-    QSet<QString> m_readIds;              //!< Nodes of the Read being answered.
-    QMetaObject::Connection m_readConnection; //!< Claims the answer of the current Read.
+    QList<QList<QOpcUaReadItem>> m_reads; //!< Reads not sent yet.
+    QList<QOpcUaReadItem> m_openRead;     //!< The Read not answered yet; empty when none is.
+    QMetaObject::Connection m_readConnection; //!< Receives the answers to the Reads.
     QTimer *m_idle = nullptr;             //!< Gives up when no answer arrives for a while.
     int m_errors = 0;                     //!< Failed Browses and attribute reads.
     bool m_captured = false;              //!< The Browse for dictionaries was answered Good.

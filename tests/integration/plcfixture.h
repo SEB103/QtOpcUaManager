@@ -190,6 +190,9 @@ public:
      */
     void setTypeDictionary(bool dictionary) { m_dictionary = dictionary; }
 
+    /** Returns how often the value of the type dictionary was read. */
+    int dictionaryReads() const { return m_dictionaryReads; }
+
     /** Accepts the user name \a user with \a password besides anonymous logins; call before start(). */
     void setLogin(const QByteArray &user, const QByteArray &password)
     {
@@ -380,6 +383,13 @@ private:
                == UA_STATUSCODE_GOOD;
     }
 
+    /** Counts the reads of the type dictionary in the fixture \a context. */
+    static void countDictionaryRead(UA_Server *, const UA_NodeId *, void *, const UA_NodeId *,
+                                    void *context, const UA_NumericRange *, const UA_DataValue *)
+    {
+        ++static_cast<PlcFixture *>(context)->m_dictionaryReads;
+    }
+
     /** Adds the type dictionary, its NamespaceUri and the description of ST_Panel. */
     bool buildDictionary()
     {
@@ -399,10 +409,16 @@ private:
         UA_ExpandedNodeId target;
         UA_ExpandedNodeId_init(&target);
         target.nodeId = description;
+        UA_ValueCallback counter;
+        counter.onRead = countDictionaryRead;
+        counter.onWrite = nullptr;
         return addDictionaryVariable(dictionary,
                                      UA_NODEID_NUMERIC(0, UA_NS0ID_OPCBINARYSCHEMA_TYPESYSTEM),
                                      UA_NS0ID_HASCOMPONENT, 2, "IecVarAccess",
                                      UA_NS0ID_DATATYPEDICTIONARYTYPE, bytesValue)
+               && UA_Server_setNodeContext(m_server, dictionary, this) == UA_STATUSCODE_GOOD
+               && UA_Server_setVariableNode_valueCallback(m_server, dictionary, counter)
+                      == UA_STATUSCODE_GOOD
                && addDictionaryVariable(UA_NODEID_NUMERIC(2, 9001), dictionary,
                                         UA_NS0ID_HASPROPERTY, 0, "NamespaceUri",
                                         UA_NS0ID_PROPERTYTYPE, uriValue)
@@ -594,6 +610,7 @@ private:
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
     int m_bulkNodes = 0; //!< Variables of the V_HMI.Bulk folder; 0 means no folder.
+    std::atomic<int> m_dictionaryReads{0}; //!< Reads of the type dictionary's value.
     bool m_dictionary = false;  //!< Whether the type dictionary is added.
     bool m_grid = false;        //!< Whether V_HMI.Grid is added.
     QByteArray m_loginUser;     //!< Accepted user name; empty for anonymous logins only.

@@ -147,7 +147,8 @@ private slots:
     void dictionaryIsReadOnly();
     /*! The report counts the dictionaries, descriptions and references. */
     void reportListsDictionary();
-    /*! A dictionary that is also among the captured nodes is built once. */
+    /*! A dictionary that is also among the captured nodes is built once, with its value. */
+    void dictionaryCapturedTwice_data();
     void dictionaryCapturedTwice();
     /*! A description of an encoding the twin does not have leaves no dangling reference. */
     void danglingDescription();
@@ -758,14 +759,30 @@ void TwinRuntimeTest::reportListsDictionary()
              qPrintable(m_twinLines.join(QLatin1Char('\n'))));
 }
 
+void TwinRuntimeTest::dictionaryCapturedTwice_data()
+{
+    QTest::addColumn<bool>("values");
+    QTest::newRow("with values") << true;
+    // The values are read for the dictionaries only.
+    QTest::newRow("without values") << false;
+}
+
 void TwinRuntimeTest::dictionaryCapturedTwice()
 {
+    QFETCH(bool, values);
     QJsonObject document = snapshotDocument();
     QJsonArray nodes = document.value(QStringLiteral("nodes")).toArray();
     const QJsonArray dictionaries = document.value(QStringLiteral("typeDictionaries")).toArray();
     QCOMPARE(dictionaries.size(), 3);
-    for (const QJsonValue &node : dictionaries)
+    for (const QJsonValue &entry : dictionaries) {
+        QJsonObject node = entry.toObject();
+        if (!values) {
+            QJsonObject variable = node.value(QStringLiteral("variable")).toObject();
+            variable.remove(QStringLiteral("value"));
+            node.insert(QStringLiteral("variable"), variable);
+        }
         nodes.append(node);
+    }
     document.insert(QStringLiteral("nodes"), nodes);
     QByteArray bytes;
     QStringList described;

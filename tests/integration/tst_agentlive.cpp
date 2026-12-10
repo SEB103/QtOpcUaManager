@@ -131,6 +131,8 @@ private slots:
 
     /*! export writes a loadable v2 snapshot of the subtree below the data directory. */
     void exportWritesSnapshot();
+    /*! Queries leave the type dictionary of the server alone; an exported snapshot carries it. */
+    void dictionaryOnlyReadForExport();
     /*! export refuses to replace an existing file without overwrite. */
     void exportRefusesExisting();
     /*! export refuses a path outside the data directory and the write directories. */
@@ -810,6 +812,40 @@ void AgentLiveTest::exportWritesSnapshot()
     QVERIFY(model.indexOf(kPanel) >= 0);
     QVERIFY(model.nodes.at(model.indexOf(kCount)).hasValue);
     QFile::remove(expected);
+}
+
+void AgentLiveTest::dictionaryOnlyReadForExport()
+{
+    PlcFixture fixture(48467);
+    fixture.setTypeDictionary(true);
+    QVERIFY(fixture.start());
+    ProfileSet profiles;
+    ServerProfile profile;
+    profile.name = QStringLiteral("dictionary");
+    profile.endpoint = QStringLiteral("opc.tcp://127.0.0.1:48467");
+    profile.role = QStringLiteral("test-plc");
+    profile.root = kRoot;
+    profiles.profiles.append(profile);
+    m_tools = std::make_unique<AgentTools>(profiles);
+    ok(QStringLiteral("connect"), {{QStringLiteral("server"), profile.name}});
+    QCOMPARE(ok(QStringLiteral("describe_node"), {{QStringLiteral("node"), kPanel}})
+                 .value(QStringLiteral("nodeId")).toString(),
+             kPanel);
+    QCOMPARE(fixture.dictionaryReads(), 0);
+
+    const QString name = QStringLiteral("dictionary.uasnapshot.json");
+    const QString path = AppPaths::instance().dataDir() + QStringLiteral("/exports/") + name;
+    QFile::remove(path);
+    ok(QStringLiteral("export"), {{QStringLiteral("path"), name}, {QStringLiteral("root"), kPanel}});
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(QJsonDocument::fromJson(file.readAll()).object()
+                 .value(QStringLiteral("typeDictionaries")).toArray().size(),
+             3);
+    file.close();
+    QFile::remove(path);
+    QCOMPARE(fixture.dictionaryReads(), 1);
+    ok(QStringLiteral("disconnect"), {{QStringLiteral("source"), profile.name}});
 }
 
 void AgentLiveTest::exportRefusesExisting()

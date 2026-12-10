@@ -108,9 +108,9 @@ private:
     bool jobCancelled() const;
     /** Drops the running call unanswered because it was cancelled. */
     void dropCancelledJob();
-    /** Browses below \a root down to \a maxDepth levels and at most \a maxNodes nodes into the cache, with \a values. */
+    /** Browses below \a root down to \a maxDepth levels and at most \a maxNodes nodes into the cache, with \a values and \a dictionaries. */
     void traverse(const QString &root, int maxDepth, int maxNodes, Progress progress, TraversalDone done,
-                  bool values = false);
+                  bool values = false, bool dictionaries = false);
     /** Merges a finished traversal into the cache and reports it. */
     void handleCloneReady(quint64 requestId, const QList<CloneNode> &nodes, const QStringList &namespaceUris,
                           const CloneCompletion &completion);
