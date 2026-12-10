@@ -119,6 +119,11 @@
     \c completion section, and reported in a dialog. A snapshot may contain plant data;
     it is only written to the local file you choose.
 
+    The OPC Binary type dictionaries of the server, from which clients learn how
+    structures are laid out, are always saved with their content, even without
+    \e{Include values}. They hold no process values, but they do name the structure types
+    and fields of the PLC program.
+
     \section1 Trends
 
     Selected variables can be plotted over time in the trend panel. The trend keeps a

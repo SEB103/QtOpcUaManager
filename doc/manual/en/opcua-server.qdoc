@@ -39,6 +39,39 @@
     The project is checked by a validator before it is built or started
     (\l{ServerProject}{ServerProject::Validator}).
 
+    \section1 Static twin
+
+    A static twin is a server project that serves a saved snapshot instead of nodes you
+    design. With it, client software can be developed and tested against the structure of
+    a real PLC without the machine, and is then simply pointed at the real server. The
+    twin is a standalone copy; it has no connection to the PLC.
+
+    \list 1
+        \li Save a snapshot of the server with \e{Include values} on (see
+            \l {OPC UA Client}).
+        \li In Server Studio, choose \e{New Twin…}, then the snapshot and the file for the
+            twin project. On the command line, \c{opcuamanager-cli twin} does the same.
+        \li Start the server as for any other project.
+    \endlist
+
+    The project refers to the snapshot file, so keep that file in place. The address space
+    is not edited in the designer; port, security and users apply as for any project.
+
+    The twin serves:
+
+    \list
+        \li the nodes with their original NodeIds, names, data types, access rights and
+            captured values. Clients can write the variables that are writable on the
+            source; a restart brings the captured values back.
+        \li structures as a whole, for reading and writing, also when they contain
+            two-dimensional arrays. A structure whose layout cannot be determined reliably
+            from the snapshot is available member by member only; Studio shows how many
+            structure types are served whole.
+        \li the type dictionaries of the source, unchanged, so that a client which reads
+            structure layouts from them works as with the PLC. Snapshots saved before
+            version 1.7.0 hold no type dictionaries; save a new one to get them.
+    \endlist
+
     \section1 Endpoint and security
 
     The endpoint configuration sets the port and application name. The security

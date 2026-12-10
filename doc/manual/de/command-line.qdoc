@@ -63,11 +63,12 @@
             \li Einen Adressraum-Snapshot (\c{*.uasnapshot.json}) eines Servers schreiben.
         \row
             \li \c diff
-            \li Zwei Snapshot-Dateien nach Namespace-URI und Identifier vergleichen.
+            \li Zwei Snapshot-Dateien nach Namespace-URI und Identifier vergleichen,
+                einschließlich ihrer Typ-Dictionaries, wenn beide Dateien sie enthalten.
         \row
             \li \c twin
-            \li Ein statisches Twin-Projekt (\c{*.uaserver}) schreiben, das einen Snapshot
-                bereitstellt.
+            \li Das Projekt eines statischen Zwillings (\c{*.uaserver}) schreiben, das einen
+                Snapshot bereitstellt (siehe \l {OPC UA Server}).
         \row
             \li \c discover
             \li OPC-UA-Server im lokalen Netz oder in einem angegebenen Bereich suchen.
@@ -79,7 +80,8 @@
             \li Einen Knoten beschreiben: Attribute, Mitglieder und Eigenschaften.
         \row
             \li \c describe-type
-            \li Einen DataType beschreiben: Felder, Layout und Instanzen.
+            \li Einen DataType beschreiben: Felder mit ihren Array-Dimensionen, Layout und
+                Instanzen.
         \row
             \li \c read
             \li Aktuelle Werte lesen; Strukturen werden dekodiert.

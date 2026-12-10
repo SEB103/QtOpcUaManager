@@ -2,7 +2,9 @@
 
 OpcUaManager is a Qt Quick desktop application for discovering OPC UA servers, selecting endpoints, connecting with supported authentication modes, and browsing the server address space.
 
-The project is currently in the stabilization phase before further product development.
+It also contains Server Studio for designing and running local OPC UA servers, *static twins*
+(standalone servers built from a snapshot of a real one), and a command-line client that
+doubles as a read-only MCP server for AI assistants.
 
 **Download latest release:** <https://github.com/SEB103/QtOpcUaManager/releases/latest>
 (Windows installer, portable ZIP and the source code archives). See
@@ -87,7 +89,7 @@ widely adopted.
 | Program | Purpose |
 |---|---|
 | `appOpcUaManager.exe` | The desktop application: OPC UA client and Server Studio, the designer for local OPC UA servers. |
-| `opcuamanager-cli.exe` | Command-line client (snapshots, comparison, search, reading) and read-only MCP server for AI assistants. |
+| `opcuamanager-cli.exe` | Command-line client (server discovery, snapshots, comparison, static twins, search, reading) and read-only MCP server for AI assistants. |
 | `OpcUaServerRuntime.exe` | The OPC UA server (open62541). Started by Server Studio or by the autostart host. |
 | `OpcUaServerHost.exe` | The autostart server: keeps one deployed server project running in the background and, if enabled, starts it at logon. |
 

@@ -41,6 +41,44 @@
     Das Projekt wird vor dem Bauen oder Starten von einem Validator geprüft
     (\l{ServerProject}{ServerProject::Validator}).
 
+    \section1 Statischer Zwilling
+
+    Ein statischer Zwilling ist ein Server-Projekt, das statt selbst entworfener Knoten
+    einen gespeicherten Snapshot bereitstellt. Damit lässt sich Client-Software ohne die
+    Maschine gegen die Struktur einer echten SPS entwickeln und testen und danach einfach
+    mit dem echten Server verbinden. Der Zwilling ist eine eigenständige Kopie; er hat
+    keine Verbindung zur SPS.
+
+    \list 1
+        \li Speichern Sie einen Snapshot des Servers mit eingeschaltetem
+            \e{Werte einschließen} (siehe \l {OPC UA Client}).
+        \li Wählen Sie im Server Studio \e{Neuer Zwilling…}, dann den Snapshot und die
+            Datei für das Zwillingsprojekt. Auf der Kommandozeile erledigt das
+            \c{opcuamanager-cli twin}.
+        \li Starten Sie den Server wie bei jedem anderen Projekt.
+    \endlist
+
+    Das Projekt verweist auf die Snapshot-Datei; lassen Sie diese daher an ihrem Ort. Der
+    Adressraum wird nicht im Designer bearbeitet; Port, Sicherheit und Benutzer gelten wie
+    bei jedem Projekt.
+
+    Der Zwilling stellt bereit:
+
+    \list
+        \li die Knoten mit ihren ursprünglichen NodeIds, Namen, Datentypen,
+            Zugriffsrechten und erfassten Werten. Clients können die Variablen schreiben,
+            die in der Quelle beschreibbar sind; ein Neustart stellt die erfassten Werte
+            wieder her.
+        \li Strukturen als Ganzes, zum Lesen und Schreiben, auch wenn sie zweidimensionale
+            Arrays enthalten. Eine Struktur, deren Layout sich aus dem Snapshot nicht
+            zuverlässig bestimmen lässt, ist nur Element für Element verfügbar; das Studio
+            zeigt, wie viele Strukturtypen als Ganzes bereitgestellt werden.
+        \li die Typ-Dictionaries der Quelle, unverändert, sodass ein Client, der das Layout
+            der Strukturen daraus liest, wie mit der SPS arbeitet. Vor Version 1.7.0
+            gespeicherte Snapshots enthalten keine Typ-Dictionaries; speichern Sie dafür
+            einen neuen.
+    \endlist
+
     \section1 Endpunkt und Sicherheit
 
     Die Endpunktkonfiguration legt Port und Anwendungsnamen fest. Die Sicherheitskonfiguration

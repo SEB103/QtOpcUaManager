@@ -128,6 +128,11 @@
     und in einem Dialog gemeldet. Ein Snapshot kann Anlagendaten enthalten; er wird nur
     in die von Ihnen gewählte lokale Datei geschrieben.
 
+    Die OPC-Binary-Typ-Dictionaries des Servers, aus denen Clients den Aufbau von
+    Strukturen erfahren, werden immer mit ihrem Inhalt gespeichert, auch ohne
+    \e{Werte einschließen}. Sie enthalten keine Prozesswerte, nennen aber die
+    Strukturtypen und Felder des SPS-Programms.
+
     \section1 Trends
 
     Ausgewählte Variablen können im Trend-Panel über die Zeit dargestellt werden. Der Trend

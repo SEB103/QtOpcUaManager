@@ -63,11 +63,12 @@
                 (\c{*.uasnapshot.json}) di un server.
         \row
             \li \c diff
-            \li Confrontare due file di snapshot per URI del namespace e identificatore.
+            \li Confrontare due file di snapshot per URI del namespace e identificatore,
+                compresi i dizionari dei tipi quando entrambi i file li contengono.
         \row
             \li \c twin
             \li Scrivere un progetto di gemello statico (\c{*.uaserver}) che serve uno
-                snapshot.
+                snapshot (vedi \l {Server OPC UA}).
         \row
             \li \c discover
             \li Cercare server OPC UA nella rete locale o in un intervallo indicato.
@@ -79,7 +80,8 @@
             \li Descrivere un nodo: attributi, membri e proprietà.
         \row
             \li \c describe-type
-            \li Descrivere un DataType: campi, layout e istanze.
+            \li Descrivere un DataType: campi con le loro dimensioni di array, layout e
+                istanze.
         \row
             \li \c read
             \li Leggere i valori attuali; le strutture vengono decodificate.

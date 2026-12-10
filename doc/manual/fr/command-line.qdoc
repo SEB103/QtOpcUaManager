@@ -66,11 +66,12 @@
         \row
             \li \c diff
             \li Comparer deux fichiers d’instantané par URI d’espace de noms et
-                identifiant.
+                identifiant, y compris leurs dictionnaires de types lorsque les deux
+                fichiers en contiennent.
         \row
             \li \c twin
             \li Écrire un projet de jumeau statique (\c{*.uaserver}) qui sert un
-                instantané.
+                instantané (voir \l {Serveur OPC UA}).
         \row
             \li \c discover
             \li Rechercher des serveurs OPC UA dans le réseau local ou une plage donnée.
@@ -82,7 +83,8 @@
             \li Décrire un nœud : attributs, membres et propriétés.
         \row
             \li \c describe-type
-            \li Décrire un DataType : champs, disposition et instances.
+            \li Décrire un DataType : champs avec leurs dimensions de tableau, disposition
+                et instances.
         \row
             \li \c read
             \li Lire les valeurs actuelles ; les structures sont décodées.

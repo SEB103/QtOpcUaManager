@@ -42,8 +42,8 @@ update repository. To cut a release, bump that single field, then rebuild and ru
   snapshot, always with their content, and compared by `diff`.
 - **Static twin**: the captured type dictionaries are published unchanged, with the references
   that tell which description belongs to which structure.
-- **Manual**: the autostart server and finding servers from an assistant are described in all
-  six languages.
+- **Manual**: the autostart server, finding servers from an assistant, static twins and type
+  dictionaries are described in all six languages.
 
 ### Changed
 - The OPC UA server refuses to start on a port that another program holds on IPv4 or IPv6.

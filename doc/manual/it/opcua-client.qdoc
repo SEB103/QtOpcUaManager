@@ -129,6 +129,11 @@
     Uno snapshot può contenere dati dell’impianto; viene scritto solo nel file locale che
     scegli.
 
+    I dizionari dei tipi OPC Binary del server, da cui i client ricavano la disposizione
+    delle strutture, vengono sempre salvati con il loro contenuto, anche senza
+    \e{Includi i valori}. Non contengono valori di processo, ma riportano i nomi dei tipi
+    di struttura e dei campi del programma del PLC.
+
     \section1 Tendenze
 
     Le variabili selezionate possono essere tracciate nel tempo nel pannello delle tendenze.

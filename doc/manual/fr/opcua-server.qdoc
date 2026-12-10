@@ -42,6 +42,44 @@
     Le projet est vérifié par un validateur avant d’être construit ou démarré
     (\l{ServerProject}{ServerProject::Validator}).
 
+    \section1 Jumeau statique
+
+    Un jumeau statique est un projet serveur qui sert un instantané enregistré au lieu de
+    nœuds que vous concevez. Il permet de développer et de tester un logiciel client face
+    à la structure d’un véritable automate, sans la machine, puis de le connecter
+    simplement au vrai serveur. Le jumeau est une copie autonome ; il n’a aucune connexion
+    avec l’automate.
+
+    \list 1
+        \li Enregistrez un instantané du serveur avec \e{Inclure les valeurs} activé (voir
+            \l {Client OPC UA}).
+        \li Dans Server Studio, choisissez \e{Nouveau jumeau…}, puis l’instantané et le
+            fichier du projet de jumeau. En ligne de commande, \c{opcuamanager-cli twin}
+            fait de même.
+        \li Démarrez le serveur comme pour tout autre projet.
+    \endlist
+
+    Le projet fait référence au fichier d’instantané ; laissez donc ce fichier à sa place.
+    L’espace d’adressage ne se modifie pas dans le concepteur ; le port, la sécurité et les
+    utilisateurs s’appliquent comme pour tout projet.
+
+    Le jumeau sert :
+
+    \list
+        \li les nœuds avec leurs NodeIds, noms, types de données, droits d’accès et valeurs
+            capturées d’origine. Les clients peuvent écrire les variables accessibles en
+            écriture sur la source ; un redémarrage rétablit les valeurs capturées.
+        \li les structures entières, en lecture et en écriture, même si elles contiennent
+            des tableaux à deux dimensions. Une structure dont la disposition ne peut pas
+            être déterminée de façon fiable à partir de l’instantané n’est disponible que
+            membre par membre ; Studio indique combien de types de structure sont servis
+            entiers.
+        \li les dictionnaires de types de la source, inchangés, de sorte qu’un client qui y
+            lit la disposition des structures fonctionne comme avec l’automate. Les
+            instantanés enregistrés avant la version 1.7.0 ne contiennent pas de
+            dictionnaires de types ; enregistrez-en un nouveau pour les obtenir.
+    \endlist
+
     \section1 Point de terminaison et sécurité
 
     La configuration du point de terminaison définit le port et le nom de l’application. La

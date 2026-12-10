@@ -132,6 +132,11 @@
     dans une boîte de dialogue. Un instantané peut contenir des données d’installation ;
     il est écrit uniquement dans le fichier local que vous choisissez.
 
+    Les dictionnaires de types OPC Binary du serveur, dans lesquels les clients trouvent la
+    disposition des structures, sont toujours enregistrés avec leur contenu, même sans
+    \e{Inclure les valeurs}. Ils ne contiennent aucune valeur de processus, mais nomment
+    les types de structure et les champs du programme de l’automate.
+
     \section1 Tendances
 
     Les variables sélectionnées peuvent être tracées dans le temps dans le panneau de
