@@ -134,6 +134,13 @@ private slots:
     /*! export refuses a path outside the data directory and the write directories. */
     void exportOutsideWriteDirsRefused();
 
+    /*! discover finds the fixture and makes it candidate 1. */
+    void discoverFindsFixture();
+    /*! A second discover during a running one is refused; the first still answers. */
+    void discoverBusyWhileRunning();
+    /*! A cancelled discover answers as incomplete and keeps the candidates of the one before. */
+    void discoverCancelKeepsCandidates();
+
 private:
     /*!
      * \brief Runs \a tool and waits for its answer.
@@ -786,6 +793,73 @@ void AgentLiveTest::exportOutsideWriteDirsRefused()
     const Outcome outcome = run(QStringLiteral("export"), {{QStringLiteral("path"), path}});
     QCOMPARE(outcome.error, QStringLiteral("path refused"));
     QVERIFY(!QFileInfo::exists(path));
+}
+
+void AgentLiveTest::discoverFindsFixture()
+{
+    const QJsonObject found = ok(QStringLiteral("discover"),
+                                 {{QStringLiteral("range"), QStringLiteral("127.0.0.1")},
+                                  {QStringLiteral("ports"), QString::number(kPort)}});
+    QCOMPARE(found.value(QStringLiteral("complete")), QJsonValue(true));
+    QCOMPARE(found.value(QStringLiteral("range")).toString(), QStringLiteral("127.0.0.1"));
+    QCOMPARE(found.value(QStringLiteral("ports")).toString(), QString::number(kPort));
+    QCOMPARE(found.value(QStringLiteral("probed")).toInt(), 1);
+    QCOMPARE(found.value(QStringLiteral("openPorts")).toInt(), 1);
+    const QJsonArray servers = found.value(QStringLiteral("servers")).toArray();
+    QCOMPARE(servers.size(), 1);
+    const QJsonObject server = servers.first().toObject();
+    QCOMPARE(server.value(QStringLiteral("candidate")).toInt(), 1);
+    QCOMPARE(server.value(QStringLiteral("endpoint")).toString(),
+             QStringLiteral("opc.tcp://127.0.0.1:%1").arg(kPort));
+    QVERIFY(server.value(QStringLiteral("auth")).toArray().contains(QStringLiteral("Anonymous")));
+    QCOMPARE(server.value(QStringLiteral("profile")).toString(), QStringLiteral("fixture"));
+    QCOMPARE(ok(QStringLiteral("servers")).value(QStringLiteral("discovered")).toArray(), servers);
+}
+
+void AgentLiveTest::discoverBusyWhileRunning()
+{
+    auto first = std::make_shared<Outcome>();
+    m_tools->call(QStringLiteral("discover"),
+                  {{QStringLiteral("range"), QStringLiteral("127.0.0.1")},
+                   {QStringLiteral("ports"), QString::number(kPort)}},
+                  [first](const QJsonObject &result, const QString &error, const QString &detail) {
+                      *first = {true, result, error, detail};
+                  });
+    QVERIFY(!first->answered);
+    const Outcome second = run(QStringLiteral("discover"), {{QStringLiteral("range"), QStringLiteral("127.0.0.1")}});
+    QCOMPARE(second.error, QStringLiteral("busy"));
+    QTRY_VERIFY_WITH_TIMEOUT(first->answered, 20000);
+    QVERIFY2(first->error.isEmpty(), qPrintable(first->error));
+    QCOMPARE(first->result.value(QStringLiteral("servers")).toArray().size(), 1);
+    // The tool is free again after the answer.
+    QVERIFY(run(QStringLiteral("discover"), {{QStringLiteral("range"), QStringLiteral("127.0.0.1")},
+                                             {QStringLiteral("ports"), QString::number(kPort)}})
+                .error.isEmpty());
+}
+
+void AgentLiveTest::discoverCancelKeepsCandidates()
+{
+    const QJsonArray before = ok(QStringLiteral("discover"),
+                                 {{QStringLiteral("range"), QStringLiteral("127.0.0.1")},
+                                  {QStringLiteral("ports"), QString::number(kPort)}})
+                                  .value(QStringLiteral("servers")).toArray();
+    QCOMPARE(before.size(), 1);
+
+    // 510 closed loopback ports, each probed until it is refused or times out.
+    auto outcome = std::make_shared<Outcome>();
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_tools->call(QStringLiteral("discover"), {{QStringLiteral("range"), QStringLiteral("127.0.2.0/23")},
+                   {QStringLiteral("ports"), QStringLiteral("48499")}}, cancel,
+                  [](double, double, const QString &) {},
+                  [outcome](const QJsonObject &result, const QString &error, const QString &detail) {
+                      *outcome = {true, result, error, detail};
+                  });
+    cancel->store(true);
+    QTRY_VERIFY_WITH_TIMEOUT(outcome->answered, 3000);
+    QVERIFY2(outcome->error.isEmpty(), qPrintable(outcome->error));
+    QCOMPARE(outcome->result.value(QStringLiteral("complete")), QJsonValue(false));
+    // The client of a cancelled call sees no answer, so its numbers must not change.
+    QCOMPARE(ok(QStringLiteral("servers")).value(QStringLiteral("discovered")).toArray(), before);
 }
 
 QTEST_GUILESS_MAIN(AgentLiveTest)

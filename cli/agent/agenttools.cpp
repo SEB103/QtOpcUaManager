@@ -4,6 +4,8 @@
 #include "mcpserver.h"
 #include "snapshotsource.h"
 #include "core/apppaths.h"
+#include "core/iprange.h"
+#include "core/networkscanner.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -11,6 +13,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
+#include <QTimer>
 
 Q_LOGGING_CATEGORY(lcAgent, "opcua.agent")
 
@@ -41,6 +44,18 @@ constexpr int kMaxBrowseLimit = 5000;
  * \brief Most matches one find answer may hold (hard cap).
  */
 constexpr int kMaxFindLimit = 2000;
+
+/*!
+ * \internal
+ * \brief Most address/port pairs one discover call may probe (hard cap).
+ */
+constexpr qsizetype kMaxDiscoveryTargets = 4096;
+
+/*!
+ * \internal
+ * \brief How often a running discover call reports progress and checks for a cancel.
+ */
+constexpr int kDiscoveryPollMs = 100;
 
 /*!
  * \internal
@@ -223,8 +238,21 @@ QList<ToolDefinition> definitions()
     return {
         {QStringLiteral("servers"), QStringLiteral("Servers and sources"),
          QStringLiteral("Lists the OPC UA servers the user allowed in the server profiles file "
-                        "(no passwords) and the sources open now."),
+                        "(no passwords), the sources open now and the servers found by the "
+                        "latest discover call."),
          schema({})},
+        {QStringLiteral("discover"), QStringLiteral("Find OPC UA servers"),
+         QStringLiteral("Scans the network for OPC UA servers and lists them as numbered candidates "
+                        "for connect. Run it only when the user asks to find servers. Without "
+                        "arguments it scans the local subnets of this PC on port 4840. A new "
+                        "discovery renumbers the candidates."),
+         schema({{QStringLiteral("range"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("IPv4 addresses to scan: 10.10.1.0/24, 10.10.1.1-254 or a "
+                                          "single address. Default: the local subnets."))},
+                 {QStringLiteral("ports"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Ports to scan, e.g. 4840,48010-48012. Default: 4840."))}})},
         {QStringLiteral("connect"), QStringLiteral("Connect to a server"),
          QStringLiteral("Opens a read-only session to a server of the profiles file; the session "
                         "becomes a source named like the profile."),
@@ -491,6 +519,10 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
 
     if (tool == QLatin1String("servers")) {
         answer(servers(), {}, {});
+        return;
+    }
+    if (tool == QLatin1String("discover")) {
+        discover(arguments, cancel, progress, answer);
         return;
     }
     if (tool == QLatin1String("connect")) {
@@ -847,7 +879,124 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
 }
 
 /*!
-    \brief Returns the profiles (without secrets), the open sources and the write directories.
+    \brief Scans the network for OPC UA servers.
+    \param arguments \c range (default: the local subnets) and \c ports (default 4840).
+    \param cancel Set when the caller gives up; the scan stops.
+    \param progress Receives the number of probed address/port pairs.
+    \param reply Receives the servers found, or why the scan was refused.
+
+    The scan only connects to TCP ports and sends the unauthenticated
+    FindServers and GetEndpoints requests; it opens no session. One scan runs
+    at a time. A complete scan replaces the numbered candidates of connect. A
+    cancelled one answers with what it found so far but leaves the candidates
+    alone: an MCP client gets no answer to a call it cancelled, so renumbering
+    would make connect reach a server nobody was shown.
+*/
+void AgentTools::discover(const QJsonObject &arguments, CancelToken cancel, Progress progress, Reply reply)
+{
+    QString range;
+    QString ports;
+    QString detail;
+    if (!stringArgument(arguments, QStringLiteral("range"), &range, &detail)
+        || !stringArgument(arguments, QStringLiteral("ports"), &ports, &detail)) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
+        return;
+    }
+    if (m_discovering) {
+        reply({}, QStringLiteral("busy"), QStringLiteral("a discovery is running"));
+        return;
+    }
+    if (ports.trimmed().isEmpty())
+        ports = QStringLiteral("4840");
+    const IpRange::PortList portList = IpRange::parsePorts(ports);
+    if (!portList.error.isEmpty()) {
+        reply({}, QStringLiteral("invalid arguments"), portList.error);
+        return;
+    }
+
+    QStringList ranges;
+    if (!range.trimmed().isEmpty()) {
+        ranges.append(range.trimmed());
+    } else {
+        const QList<IpRange::Subnet> subnets = IpRange::localSubnets();
+        for (const IpRange::Subnet &subnet : subnets)
+            ranges.append(subnet.cidr);
+        if (ranges.isEmpty()) {
+            reply({}, QStringLiteral("invalid arguments"), QStringLiteral("no local IPv4 subnet; pass range"));
+            return;
+        }
+    }
+    QList<QHostAddress> addresses;
+    for (const QString &part : std::as_const(ranges)) {
+        const IpRange::AddressList list = IpRange::parseRange(part);
+        if (!list.error.isEmpty()) {
+            reply({}, QStringLiteral("invalid arguments"), list.error);
+            return;
+        }
+        addresses.append(list.addresses);
+    }
+    const qsizetype targets = addresses.size() * portList.ports.size();
+    if (targets > kMaxDiscoveryTargets) {
+        reply({}, QStringLiteral("limit exceeded"),
+              QStringLiteral("%1 targets; at most %2 per call").arg(targets).arg(kMaxDiscoveryTargets));
+        return;
+    }
+
+    // Kept for later calls: destroying a scanner can wait seconds for its client.
+    if (!m_scanner)
+        m_scanner = new NetworkScanner(this);
+    m_discovering = true;
+
+    // Everything of this call hangs on one context object, deleted with the answer.
+    auto *scan = new QObject(this);
+    auto *poll = new QTimer(scan);
+    const auto rows = std::make_shared<QList<NetworkScanResult>>();
+    connect(m_scanner, &NetworkScanner::resultChanged, scan, [rows](const NetworkScanResult &row) {
+        for (NetworkScanResult &known : *rows) {
+            if (known.address == row.address && known.port == row.port) {
+                known = row;
+                return;
+            }
+        }
+        rows->append(row);
+    });
+    connect(m_scanner, &NetworkScanner::stateChanged, scan,
+            [this, scan, poll, rows, reply, range = ranges.join(QStringLiteral(", ")),
+             ports = ports.trimmed()](NetworkScanner::State state) {
+                if (state != NetworkScanner::State::Finished && state != NetworkScanner::State::Cancelled)
+                    return;
+                const bool complete = state == NetworkScanner::State::Finished;
+                DiscoveryRegistry partial;
+                DiscoveryRegistry &registry = complete ? m_discovery : partial;
+                registry.replace(*rows);
+                m_discovering = false;
+                poll->stop();
+                m_scanner->disconnect(scan);
+                scan->deleteLater();
+                reply({{QStringLiteral("complete"), complete},
+                       {QStringLiteral("elapsedMs"), m_scanner->elapsedMs()},
+                       {QStringLiteral("range"), range},
+                       {QStringLiteral("ports"), ports},
+                       {QStringLiteral("probed"), m_scanner->probedTargets()},
+                       {QStringLiteral("openPorts"), m_scanner->openPorts()},
+                       {QStringLiteral("servers"), registry.candidatesJson(m_profiles)},
+                       {QStringLiteral("otherOpenPorts"), DiscoveryRegistry::otherOpenPortsJson(*rows)}},
+                      {}, {});
+            });
+    poll->setInterval(kDiscoveryPollMs);
+    connect(poll, &QTimer::timeout, scan, [this, cancel, progress]() {
+        if (cancel->load())
+            m_scanner->cancel();
+        else
+            progress(m_scanner->probedTargets(), m_scanner->totalTargets(), QStringLiteral("probing"));
+    });
+    poll->start();
+    m_scanner->start(addresses, portList.ports);
+}
+
+/*!
+    \brief Returns the profiles (without secrets), the open sources, the write
+    directories and the candidates of the latest discovery.
 */
 QJsonObject AgentTools::servers() const
 {
@@ -861,6 +1010,7 @@ QJsonObject AgentTools::servers() const
     }
     return {{QStringLiteral("profiles"), profiles},
             {QStringLiteral("sources"), sources},
+            {QStringLiteral("discovered"), m_discovery.candidatesJson(m_profiles)},
             {QStringLiteral("writeDirs"), QJsonArray::fromStringList(m_profiles.writeDirs)}};
 }
 

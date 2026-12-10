@@ -9,7 +9,10 @@
 #include <QString>
 
 #include "agentsource.h"
+#include "discoveryregistry.h"
 #include "serverprofiles.h"
+
+class NetworkScanner;
 
 namespace Agent {
 
@@ -52,7 +55,9 @@ private:
     void snapshotOpen(const QJsonObject &arguments, Reply reply);
     /** Connects a live source from a server profile. */
     void connectSource(const QJsonObject &arguments, Reply reply);
-    /** Lists the profiles and the open sources. */
+    /** Scans the network for OPC UA servers; they become the candidates of connect. */
+    void discover(const QJsonObject &arguments, CancelToken cancel, Progress progress, Reply reply);
+    /** Lists the profiles, the open sources and the discovered servers. */
     QJsonObject servers() const;
     /** Adds an opened source under its name. */
     void adopt(AgentSource *source);
@@ -60,6 +65,9 @@ private:
     ProfileSet m_profiles;                          //!< Servers the agent may connect to.
     QMap<QString, QPointer<AgentSource>> m_sources; //!< Open sources by name.
     QSet<QString> m_pending;                        //!< Names of sources being opened.
+    DiscoveryRegistry m_discovery;                  //!< Servers found by discover calls.
+    NetworkScanner *m_scanner = nullptr;            //!< Scanner of discover calls, created on first use.
+    bool m_discovering = false;                     //!< Whether a discover call is running.
 };
 
 } // namespace Agent

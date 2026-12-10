@@ -133,6 +133,12 @@ private slots:
     void writePathRefusesDataDirOutsideExports();
     /*! servers lists the profiles without password values. */
     void serversListsProfilesWithoutSecrets();
+    /*! Clients see the discover tool with its optional arguments. */
+    void toolListHasDiscover();
+    /*! A scan of more than 4096 address/port pairs is refused before it starts. */
+    void discoverRejectsOversizedRange();
+    /*! A range or port list that cannot be parsed is refused. */
+    void discoverRejectsBadInput();
 
 private:
     /*!
@@ -452,6 +458,57 @@ void AgentToolsTest::serversListsProfilesWithoutSecrets()
     QVERIFY2(text.contains(QStringLiteral("test-plc")), qPrintable(text));
     QVERIFY2(!text.contains(QStringLiteral("topsecret-value")), qPrintable(text));
     QCOMPARE(servers.value(QStringLiteral("sources")).toArray().size(), 0);
+}
+
+void AgentToolsTest::toolListHasDiscover()
+{
+    const int id = m_nextId++;
+    m_server->handleLine(QJsonDocument(QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                                                   {QStringLiteral("id"), id},
+                                                   {QStringLiteral("method"), QStringLiteral("tools/list")}})
+                             .toJson(QJsonDocument::Compact));
+    QTRY_VERIFY(!responseTo(id).isEmpty());
+    const QJsonArray tools = responseTo(id).value(QStringLiteral("result")).toObject()
+                                 .value(QStringLiteral("tools")).toArray();
+    QJsonObject discover;
+    for (const QJsonValue &tool : tools) {
+        if (tool.toObject().value(QStringLiteral("name")).toString() == QLatin1String("discover"))
+            discover = tool.toObject();
+    }
+    QVERIFY(!discover.isEmpty());
+    const QJsonObject inputSchema = discover.value(QStringLiteral("inputSchema")).toObject();
+    QCOMPARE(inputSchema.value(QStringLiteral("properties")).toObject().keys(),
+             (QStringList{QStringLiteral("ports"), QStringLiteral("range")}));
+    QVERIFY(!inputSchema.contains(QStringLiteral("required")));
+}
+
+void AgentToolsTest::discoverRejectsOversizedRange()
+{
+    // 1022 addresses and 5 ports are each allowed, but not their 5110 pairs.
+    const QJsonObject pairs = callTool(QStringLiteral("discover"),
+                                       {{QStringLiteral("range"), QStringLiteral("10.0.0.0/22")},
+                                        {QStringLiteral("ports"), QStringLiteral("4840-4844")}});
+    QVERIFY(pairs.value(QStringLiteral("isError")).toBool());
+    const QByteArray text = QJsonDocument(pairs).toJson(QJsonDocument::Compact);
+    QVERIFY2(text.contains("limit exceeded"), text.constData());
+    QVERIFY2(text.contains("5110") && text.contains("4096"), text.constData());
+    QVERIFY(callTool(QStringLiteral("discover"), {{QStringLiteral("range"), QStringLiteral("10.0.0.0/16")}})
+                .value(QStringLiteral("isError"))
+                .toBool());
+}
+
+void AgentToolsTest::discoverRejectsBadInput()
+{
+    const QList<QJsonObject> inputs{
+        {{QStringLiteral("range"), QStringLiteral("127.0.0.1")}, {QStringLiteral("ports"), QStringLiteral("abc")}},
+        {{QStringLiteral("range"), QStringLiteral("999.1.1.1")}},
+        {{QStringLiteral("range"), 5}}};
+    for (const QJsonObject &arguments : inputs) {
+        const QJsonObject result = callTool(QStringLiteral("discover"), arguments);
+        const QByteArray text = QJsonDocument(result).toJson(QJsonDocument::Compact);
+        QVERIFY2(result.value(QStringLiteral("isError")).toBool(), text.constData());
+        QVERIFY2(text.contains("invalid arguments"), text.constData());
+    }
 }
 
 QTEST_GUILESS_MAIN(AgentToolsTest)
