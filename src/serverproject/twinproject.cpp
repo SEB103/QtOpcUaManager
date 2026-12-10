@@ -3,6 +3,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 
+#include <algorithm>
+
 /*!
     \page twin-projects.html
     \title Static twin projects
@@ -79,6 +81,22 @@ QStringList knownSimplifications(const TwinModel &model)
                                    "their nodes use the standard base types")
                         .arg(model.typeCatalogMissing));
     }
+    if (!model.hasTypeDictionaries) {
+        // A whole-server snapshot may hold the dictionaries among its nodes.
+        const bool captured = std::any_of(
+            model.nodes.cbegin(), model.nodes.cend(), [](const TwinNode &node) {
+                return node.typeDefinitionId == QLatin1String("ns=0;i=72");
+            });
+        if (!captured)
+            list.append(QStringLiteral("the snapshot holds no type dictionary"));
+    } else if (model.descriptionCount() > 0 && model.descriptions.isEmpty()) {
+        list.append(QStringLiteral(
+            "the source does not say which type description belongs to which encoding"));
+    }
+    if (model.typeDictionaryErrors > 0) {
+        list.append(QStringLiteral("%1 type dictionary node(s) or reference(s) could not be read")
+                        .arg(model.typeDictionaryErrors));
+    }
     if (model.ancestors.isEmpty())
         list.append(QStringLiteral("no ancestors captured: the snapshot root is placed below Objects"));
     if (!model.serverCapabilities.isEmpty()) {
@@ -128,6 +146,9 @@ QJsonObject twinReport(const TwinModel &model, const QHash<QString, Layout> &lay
             {QStringLiteral("incompleteReasons"), QJsonArray::fromStringList(model.reasons)},
             {QStringLiteral("wholeTypes"), whole},
             {QStringLiteral("byFieldTypes"), byField},
+            {QStringLiteral("typeDictionaries"),
+             QJsonObject{{QStringLiteral("dictionaries"), model.dictionaryCount()},
+                         {QStringLiteral("descriptions"), model.descriptionCount()}}},
             {QStringLiteral("simplifications"),
              QJsonArray::fromStringList(knownSimplifications(model))}};
 }

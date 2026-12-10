@@ -24,6 +24,12 @@ struct TwinReport
     QMap<QString, QString> wholeTypes;
     /** Structure types served by field only: name -> reason. */
     QMap<QString, QString> byFieldTypes;
+    /** Type dictionaries published. */
+    int dictionaries = 0;
+    /** Type descriptions published. */
+    int descriptions = 0;
+    /** HasDescription references from encodings to descriptions. */
+    int descriptionReferences = 0;
     /** Differences from the source server that the twin accepts. */
     QStringList simplifications;
     /** Whether the snapshot was complete. */

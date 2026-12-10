@@ -60,6 +60,12 @@ inline const QString kGrid = QStringLiteral("ns=3;s=V_HMI.Grid");
 inline const QString kCells = QStringLiteral("ns=3;s=V_HMI.Grid.aCells");
 inline const QString kGridEncoding = QStringLiteral("ns=2;i=3021");
 
+inline const QString kDictionary = QStringLiteral("ns=2;i=9000");
+inline const QString kDictionaryUri = QStringLiteral("ns=2;i=9001");
+inline const QString kDescription = QStringLiteral("ns=2;s=|desc|ST_Panel");
+/** Value of the type dictionary: damaged XML, as the PLC delivers it, and a NUL byte. */
+inline const QByteArray kDictionaryBytes("<opc:Field Name=\"cut off <\0 broken", 34);
+
 /** Returns the NodeId of the element [\a row, \a column] (from 1) of V_HMI.Grid.aCells. */
 inline QString cellId(int row, int column)
 {
@@ -128,7 +134,7 @@ public:
         if (UA_Server_addNamespace(m_server, "urn:fixture:types") != 2
             || UA_Server_addNamespace(m_server, "urn:fixture:vars") != 3)
             return false;
-        if (!buildTypes() || !buildNodes())
+        if (!buildTypes() || !buildNodes() || (m_dictionary && !buildDictionary()))
             return false;
         if (UA_Server_run_startup(m_server) != UA_STATUSCODE_GOOD)
             return false;
@@ -177,6 +183,12 @@ public:
      * aCells, when \a grid is set; call before start().
      */
     void setGrid(bool grid) { m_grid = grid; }
+
+    /**
+     * Adds a type dictionary below OPC Binary with the description of ST_Panel
+     * when \a dictionary is set; call before start().
+     */
+    void setTypeDictionary(bool dictionary) { m_dictionary = dictionary; }
 
     /** Accepts the user name \a user with \a password besides anonymous logins; call before start(). */
     void setLogin(const QByteArray &user, const QByteArray &password)
@@ -348,6 +360,57 @@ private:
                 return false;
         }
         return true;
+    }
+
+    /** Adds the read-only dictionary variable \a id with \a value below \a parent. */
+    bool addDictionaryVariable(const UA_NodeId &id, const UA_NodeId &parent, UA_UInt32 reference,
+                               UA_UInt16 nameNamespace, const char *name, UA_UInt32 typeDefinition,
+                               const UA_Variant &value)
+    {
+        UA_VariableAttributes attr = UA_VariableAttributes_default;
+        attr.displayName = text(name);
+        attr.dataType = value.type->typeId;
+        attr.valueRank = UA_VALUERANK_SCALAR;
+        attr.accessLevel = UA_ACCESSLEVELMASK_READ;
+        attr.userAccessLevel = UA_ACCESSLEVELMASK_READ;
+        attr.value = value;
+        return UA_Server_addVariableNode(m_server, id, parent, UA_NODEID_NUMERIC(0, reference),
+                                         UA_QUALIFIEDNAME(nameNamespace, const_cast<char *>(name)),
+                                         UA_NODEID_NUMERIC(0, typeDefinition), attr, nullptr, nullptr)
+               == UA_STATUSCODE_GOOD;
+    }
+
+    /** Adds the type dictionary, its NamespaceUri and the description of ST_Panel. */
+    bool buildDictionary()
+    {
+        const UA_NodeId dictionary = UA_NODEID_NUMERIC(2, 9000);
+        const UA_NodeId description = UA_NODEID_STRING(2, const_cast<char *>("|desc|ST_Panel"));
+        UA_ByteString bytes;
+        bytes.length = size_t(kDictionaryBytes.size());
+        bytes.data = reinterpret_cast<UA_Byte *>(const_cast<char *>(kDictionaryBytes.constData()));
+        UA_String uri = UA_STRING(const_cast<char *>("urn:fixture:dictionary"));
+        UA_String name = UA_STRING(const_cast<char *>("ST_Panel"));
+        UA_Variant bytesValue;
+        UA_Variant uriValue;
+        UA_Variant nameValue;
+        UA_Variant_setScalar(&bytesValue, &bytes, &UA_TYPES[UA_TYPES_BYTESTRING]);
+        UA_Variant_setScalar(&uriValue, &uri, &UA_TYPES[UA_TYPES_STRING]);
+        UA_Variant_setScalar(&nameValue, &name, &UA_TYPES[UA_TYPES_STRING]);
+        UA_ExpandedNodeId target;
+        UA_ExpandedNodeId_init(&target);
+        target.nodeId = description;
+        return addDictionaryVariable(dictionary,
+                                     UA_NODEID_NUMERIC(0, UA_NS0ID_OPCBINARYSCHEMA_TYPESYSTEM),
+                                     UA_NS0ID_HASCOMPONENT, 2, "IecVarAccess",
+                                     UA_NS0ID_DATATYPEDICTIONARYTYPE, bytesValue)
+               && addDictionaryVariable(UA_NODEID_NUMERIC(2, 9001), dictionary,
+                                        UA_NS0ID_HASPROPERTY, 0, "NamespaceUri",
+                                        UA_NS0ID_PROPERTYTYPE, uriValue)
+               && addDictionaryVariable(description, dictionary, UA_NS0ID_HASCOMPONENT, 2,
+                                        "ST_Panel", UA_NS0ID_DATATYPEDESCRIPTIONTYPE, nameValue)
+               && UA_Server_addReference(m_server, UA_NODEID_NUMERIC(2, 3001),
+                                         UA_NODEID_NUMERIC(0, UA_NS0ID_HASDESCRIPTION), target, true)
+                      == UA_STATUSCODE_GOOD;
     }
 
     static UA_Variant structValue(UA_UInt32 encodingId, const QByteArray &body,
@@ -531,6 +594,7 @@ private:
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
     int m_bulkNodes = 0; //!< Variables of the V_HMI.Bulk folder; 0 means no folder.
+    bool m_dictionary = false;  //!< Whether the type dictionary is added.
     bool m_grid = false;        //!< Whether V_HMI.Grid is added.
     QByteArray m_loginUser;     //!< Accepted user name; empty for anonymous logins only.
     QByteArray m_loginPassword; //!< Password of m_loginUser.

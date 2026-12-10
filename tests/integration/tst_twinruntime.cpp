@@ -141,6 +141,17 @@ private slots:
     /*! An array of which an element node is missing is served by field; the twin starts. */
     void missingGridElementServedByField();
 
+    /*! The type dictionary is published byte for byte, with its descriptions. */
+    void dictionaryServedVerbatim();
+    /*! The type dictionary cannot be written, as on the source. */
+    void dictionaryIsReadOnly();
+    /*! The report counts the dictionaries, descriptions and references. */
+    void reportListsDictionary();
+    /*! A dictionary that is also among the captured nodes is built once. */
+    void dictionaryCapturedTwice();
+    /*! A description of an encoding the twin does not have leaves no dangling reference. */
+    void danglingDescription();
+
     /*! A write of an array of structures with one bad element changes nothing. */
     void partialArrayWriteRejected();
     /*! A body whose array member has another length than the layout is rejected. */
@@ -182,6 +193,9 @@ private:
     /*! Writes \a value as \a type to \a nodeId through \a client; returns the status. */
     QOpcUa::UaStatusCode writeValue(QOpcUaClient *client, const QString &nodeId,
                                     const QVariant &value, QOpcUa::Types type);
+    /*! Returns the targets of the \a referenceTypeId references of \a nodeId, subtypes included. */
+    QStringList browseTargets(QOpcUaClient *client, const QString &nodeId,
+                              const QString &referenceTypeId);
     /*! Returns the document of the fixture's snapshot. */
     QJsonObject snapshotDocument() const;
     /*!
@@ -240,6 +254,24 @@ bool TwinRuntimeTest::startRuntime(QProcess &process, const QString &projectPath
     }
     qWarning("runtime output: %s", output.constData());
     return false;
+}
+
+QStringList TwinRuntimeTest::browseTargets(QOpcUaClient *client, const QString &nodeId,
+                                           const QString &referenceTypeId)
+{
+    std::unique_ptr<QOpcUaNode> node(client->node(nodeId));
+    QSignalSpy spy(node.get(), &QOpcUaNode::browseFinished);
+    QOpcUaBrowseRequest request;
+    request.setReferenceTypeId(referenceTypeId);
+    request.setIncludeSubtypes(true);
+    node->browse(request);
+    if (!spy.wait(5000))
+        return {};
+    QStringList targets;
+    for (const auto &reference :
+         spy.takeFirst().at(0).value<QList<QOpcUaReferenceDescription>>())
+        targets.append(reference.targetNodeId().nodeId());
+    return targets;
 }
 
 QJsonObject TwinRuntimeTest::snapshotDocument() const
@@ -341,6 +373,7 @@ void TwinRuntimeTest::initTestCase()
         QSKIP("runtime, CLI or open62541 client backend not available");
     QVERIFY(m_dir.isValid());
     m_fixture.setGrid(true);
+    m_fixture.setTypeDictionary(true);
     QVERIFY2(m_fixture.start(), "fixture server failed to start");
 
     m_snapshot = m_dir.filePath(QStringLiteral("plc.uasnapshot.json"));
@@ -497,6 +530,7 @@ void TwinRuntimeTest::buildsFromOldSnapshot()
     file.close();
     document.remove(QStringLiteral("ancestors"));
     document.remove(QStringLiteral("typeCatalog"));
+    document.remove(QStringLiteral("typeDictionaries"));
     QJsonArray nodes;
     for (const QJsonValue &value : document.value(QStringLiteral("nodes")).toArray()) {
         QJsonObject node = value.toObject();
@@ -680,6 +714,81 @@ void TwinRuntimeTest::missingGridElementServedByField()
     }));
     QVERIFY2(!QOpcUa::isSuccessStatus(status), qPrintable(QOpcUa::statusToString(status)));
     QCOMPARE(member, 1);
+}
+
+void TwinRuntimeTest::dictionaryServedVerbatim()
+{
+    QCOMPARE(readValue(m_client.get(), kDictionary).toByteArray(), kDictionaryBytes);
+    QCOMPARE(readValue(m_client.get(), kDictionaryUri).toString(),
+             QStringLiteral("urn:fixture:dictionary"));
+    QCOMPARE(readValue(m_client.get(), kDescription).toString(), QStringLiteral("ST_Panel"));
+    const QString hierarchical = QStringLiteral("ns=0;i=33");
+    QVERIFY(browseTargets(m_client.get(), QStringLiteral("ns=0;i=93"), hierarchical)
+                .contains(kDictionary));
+    QStringList children = browseTargets(m_client.get(), kDictionary, hierarchical);
+    children.sort();
+    QCOMPARE(children, (QStringList{kDictionaryUri, kDescription}));
+    QCOMPARE(browseTargets(m_client.get(), kDictionary, QStringLiteral("ns=0;i=40")),
+             QStringList{QStringLiteral("ns=0;i=72")});
+    QCOMPARE(browseTargets(m_client.get(), kPanelEncoding, QStringLiteral("ns=0;i=39")),
+             QStringList{kDescription});
+}
+
+void TwinRuntimeTest::dictionaryIsReadOnly()
+{
+    QVERIFY(!QOpcUa::isSuccessStatus(writeValue(m_client.get(), kDictionary, QByteArray("x"),
+                                                QOpcUa::Types::ByteString)));
+    QCOMPARE(readValue(m_client.get(), kDictionary).toByteArray(), kDictionaryBytes);
+}
+
+void TwinRuntimeTest::reportListsDictionary()
+{
+    QVERIFY2(m_twinLines.contains(
+                 QStringLiteral("TWIN dictionaries 1, descriptions 1, description references 1")),
+             qPrintable(m_twinLines.join(QLatin1Char('\n'))));
+}
+
+void TwinRuntimeTest::dictionaryCapturedTwice()
+{
+    QJsonObject document = snapshotDocument();
+    QJsonArray nodes = document.value(QStringLiteral("nodes")).toArray();
+    const QJsonArray dictionaries = document.value(QStringLiteral("typeDictionaries")).toArray();
+    QCOMPARE(dictionaries.size(), 3);
+    for (const QJsonValue &node : dictionaries)
+        nodes.append(node);
+    document.insert(QStringLiteral("nodes"), nodes);
+    QByteArray bytes;
+    QStringList described;
+    QVERIFY(withTwinOf(document, [&](QOpcUaClient *client) {
+        bytes = readValue(client, kDictionary).toByteArray();
+        described = browseTargets(client, kPanelEncoding, QStringLiteral("ns=0;i=39"));
+    }));
+    QCOMPARE(bytes, kDictionaryBytes);
+    QCOMPARE(described, QStringList{kDescription});
+}
+
+void TwinRuntimeTest::danglingDescription()
+{
+    QJsonObject document = snapshotDocument();
+    QJsonArray dictionaries = document.value(QStringLiteral("typeDictionaries")).toArray();
+    for (qsizetype i = 0; i < dictionaries.size(); ++i) {
+        QJsonObject node = dictionaries.at(i).toObject();
+        if (!node.contains(QStringLiteral("descriptionOf")))
+            continue;
+        node.insert(QStringLiteral("descriptionOf"),
+                    QJsonArray{kPanelEncoding, QStringLiteral("ns=2;i=3999")});
+        dictionaries.replace(i, node);
+    }
+    document.insert(QStringLiteral("typeDictionaries"), dictionaries);
+    QStringList lines;
+    QVERIFY(withTwinOf(document, [](QOpcUaClient *) {}, &lines));
+    const QString report = lines.join(QLatin1Char('\n'));
+    QVERIFY2(lines.contains(QStringLiteral(
+                 "TWIN dictionaries 1, descriptions 1, description references 1")),
+             qPrintable(report));
+    QVERIFY2(lines.contains(QStringLiteral(
+                 "TWIN simplification: 1 type description reference(s) could not be added")),
+             qPrintable(report));
 }
 
 void TwinRuntimeTest::partialArrayWriteRejected()

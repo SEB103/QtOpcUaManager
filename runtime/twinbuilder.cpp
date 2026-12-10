@@ -25,6 +25,8 @@
     \li the ReferenceTypes, ObjectTypes, VariableTypes and DataTypes of the
         type catalog (DataTypes with their Default Binary encoding node);
     \li the ancestors of the snapshot root with their NodeIds;
+    \li the type dictionaries below \e{OPC Binary} byte for byte, with their
+        descriptions and the HasDescription references of the encodings;
     \li every captured node with its NodeId, BrowseName, DisplayName, reference
         type from the parent, TypeDefinition (an abstract one such as
         BaseVariableType is set after creation), DataType, ValueRank,
@@ -749,12 +751,25 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             QStringLiteral("%1 ancestor variable(s) are served without a value").arg(valuelessAncestors));
     }
 
-    // Captured nodes, parents first.
+    // Captured nodes and the nodes of the type dictionaries, parents first. A
+    // whole-server snapshot may hold the dictionaries among its nodes as well.
+    QList<const Twin::TwinNode *> nodes;
+    QSet<QString> nodeIds;
+    for (const Twin::TwinNode &node : model.nodes) {
+        nodes.append(&node);
+        nodeIds.insert(node.nodeId);
+    }
+    for (const Twin::TwinNode &node : model.dictionaryNodes) {
+        if (nodeIds.contains(node.nodeId))
+            continue;
+        nodes.append(&node);
+        nodeIds.insert(node.nodeId);
+    }
     const UA_DataSource dataSource{readTwinValue, writeTwinValue};
     QHash<QString, Variable *> variables;
     QSet<QString> built;
     QList<qsizetype> pending;
-    for (qsizetype i = 0; i < model.nodes.size(); ++i)
+    for (qsizetype i = 0; i < nodes.size(); ++i)
         pending.append(i);
     int providedByServer = 0;
     int unsupportedValues = 0;
@@ -763,7 +778,7 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
     while (!pending.isEmpty() && progress) {
         progress = false;
         for (qsizetype p = 0; p < pending.size();) {
-            const Twin::TwinNode &node = model.nodes.at(pending.at(p));
+            const Twin::TwinNode &node = *nodes.at(pending.at(p));
             const bool isRoot = node.nodeId == model.rootNodeId;
             QString parentId = node.parentNodeId;
             QString referenceId = node.referenceTypeId;
@@ -777,7 +792,7 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             } else if (parentId.isEmpty()) {
                 parentId = model.rootNodeId;
             }
-            const bool parentReady = built.contains(parentId) || !model.index.contains(parentId);
+            const bool parentReady = built.contains(parentId) || !nodeIds.contains(parentId);
             if (!parentReady) {
                 ++p;
                 continue;
@@ -897,7 +912,8 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
                 return false;
             }
             built.insert(node.nodeId);
-            ++report->nodes;
+            if (model.index.contains(node.nodeId))
+                ++report->nodes;
         }
     }
     if (!pending.isEmpty()) {
@@ -938,6 +954,33 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
             UA_NodeId_clear(&reference);
             UA_ExpandedNodeId_clear(&target);
         }
+    }
+
+    // Which description belongs to which encoding.
+    report->dictionaries = model.dictionaryCount();
+    report->descriptions = model.descriptionCount();
+    int skippedDescriptions = 0;
+    for (const auto &[encodingId, descriptionId] : model.descriptions) {
+        UA_NodeId encoding;
+        UA_ExpandedNodeId description;
+        UA_ExpandedNodeId_init(&description);
+        const bool parsed = TwinValues::parseNodeId(encodingId, &encoding)
+                            && TwinValues::parseNodeId(descriptionId, &description.nodeId);
+        if (parsed && nodeExists(server, encoding) && nodeExists(server, description.nodeId)
+            && UA_Server_addReference(server, encoding,
+                                      UA_NODEID_NUMERIC(0, UA_NS0ID_HASDESCRIPTION), description,
+                                      true)
+                   == UA_STATUSCODE_GOOD)
+            ++report->descriptionReferences;
+        else
+            ++skippedDescriptions;
+        UA_NodeId_clear(&encoding);
+        UA_ExpandedNodeId_clear(&description);
+    }
+    if (skippedDescriptions > 0) {
+        report->simplifications.append(
+            QStringLiteral("%1 type description reference(s) could not be added")
+                .arg(skippedDescriptions));
     }
 
     if (skippedParents > 0) {
@@ -1187,6 +1230,13 @@ QStringList TwinRuntime::reportLines(const TwinReport &report)
         lines.append(QStringLiteral("TWIN whole %1 (%2)").arg(it.key(), it.value()));
     for (auto it = report.byFieldTypes.constBegin(); it != report.byFieldTypes.constEnd(); ++it)
         lines.append(QStringLiteral("TWIN by-field %1: %2").arg(it.key(), it.value()));
+    if (report.dictionaries > 0) {
+        lines.append(
+            QStringLiteral("TWIN dictionaries %1, descriptions %2, description references %3")
+                .arg(report.dictionaries)
+                .arg(report.descriptions)
+                .arg(report.descriptionReferences));
+    }
     for (const QString &simplification : report.simplifications)
         lines.append(QStringLiteral("TWIN simplification: %1").arg(simplification));
     return lines;

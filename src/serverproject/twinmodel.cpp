@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -216,6 +217,28 @@ qsizetype TwinModel::indexOf(const QString &nodeId) const
 }
 
 /*!
+ * \brief Returns the number of type dictionaries (DataTypeDictionaryType, ns=0;i=72).
+ */
+int TwinModel::dictionaryCount() const
+{
+    return int(std::count_if(dictionaryNodes.cbegin(), dictionaryNodes.cend(),
+                             [](const TwinNode &node) {
+                                 return node.typeDefinitionId == QLatin1String("ns=0;i=72");
+                             }));
+}
+
+/*!
+ * \brief Returns the number of type descriptions (DataTypeDescriptionType, ns=0;i=69).
+ */
+int TwinModel::descriptionCount() const
+{
+    return int(std::count_if(dictionaryNodes.cbegin(), dictionaryNodes.cend(),
+                             [](const TwinNode &node) {
+                                 return node.typeDefinitionId == QLatin1String("ns=0;i=69");
+                             }));
+}
+
+/*!
  * \brief Returns the indices of the captured nodes whose parent is \a nodeId.
  * \param nodeId NodeId of the parent.
  */
@@ -348,6 +371,18 @@ bool parseModel(const QJsonObject &document, TwinModel *model, QString *error)
         browseOrder = browseOrder || node.browseIndex >= 0;
         model->index.insert(node.nodeId, model->nodes.size());
         model->nodes.append(node);
+    }
+    model->hasTypeDictionaries = document.contains(QStringLiteral("typeDictionaries"));
+    model->typeDictionaryErrors =
+        completion.value(QStringLiteral("typeDictionaryErrors")).toInt();
+    for (const QJsonValue &entry : document.value(QStringLiteral("typeDictionaries")).toArray()) {
+        const QJsonObject object = entry.toObject();
+        const TwinNode node = nodeOf(object, model->dataTypes);
+        if (node.nodeId.isEmpty())
+            continue;
+        for (const QJsonValue &encoding : object.value(QStringLiteral("descriptionOf")).toArray())
+            model->descriptions.append({encoding.toString(), node.nodeId});
+        model->dictionaryNodes.append(node);
     }
     // Attribute errors live in the document's diagnostics list, keyed by NodeId.
     for (const QJsonValue &entry : document.value(QStringLiteral("diagnostics")).toArray()) {

@@ -11,6 +11,8 @@
 #include <QStringList>
 #include <QVariant>
 
+#include <utility>
+
 /** The address space of a static twin, read from a snapshot file (Qt Core only). */
 namespace Twin {
 
@@ -137,6 +139,19 @@ struct TwinModel
     bool hasTwinFacts = false;
     /** Types the snapshot names but could not describe (type catalog incomplete). */
     int typeCatalogMissing = 0;
+    /** Whether the snapshot says which type dictionaries the server has. */
+    bool hasTypeDictionaries = false;
+    /** Nodes of the type dictionaries, parents before children; not part of nodes. */
+    QList<TwinNode> dictionaryNodes;
+    /** HasDescription references: encoding and the description node it names. */
+    QList<std::pair<QString, QString>> descriptions;
+    /** Nodes or references of the type dictionaries that could not be read. */
+    int typeDictionaryErrors = 0;
+
+    /** Returns the number of type dictionaries. */
+    int dictionaryCount() const;
+    /** Returns the number of type descriptions in the dictionaries. */
+    int descriptionCount() const;
 
     /** Returns the index of \a nodeId in nodes, or -1. */
     qsizetype indexOf(const QString &nodeId) const;
