@@ -16,6 +16,8 @@
     \row \li \c app/ \li Exécutable de l’interface : démarrage, enveloppe du moteur QML, services de l’application.
     \row \li \c src/ \li Bibliothèques C++ réutilisables (cœur client, modèles, persistance, projets, façades).
     \row \li \c runtime/ \li Exécutable serveur OPC UA open62541 headless.
+    \row \li \c host/ \li Exécutable hôte sans fenêtre du serveur à démarrage automatique.
+    \row \li \c cli/ \li Client en ligne de commande et serveur MCP.
     \row \li \c qml/ \li Module QML de l’application (écrans/dialogues) et le module réutilisable \c qml/Base.
     \row \li \c resources/ \li Images/SVG fournis et configuration du style QML.
     \row \li \c doc/ \li Cette documentation (pages de manuel QDoc, sujets d’API, configuration).
@@ -42,6 +44,10 @@
          \li \c src/serverproject/ \li \l{ServerProject}{ServerProject::*}
     \row \li Le serveur headless lui-même
          \li \c runtime/ \li \c ProjectBuilder, \c SimulationEngine, \c SecuritySetup, \c DiagnosticsServer, \c RuleEngine
+    \row \li Serveur à démarrage automatique (hôte, déploiement, supervision)
+         \li \c host/, \c src/serverhost/, \c src/qmlapi/serverhostcontroller.* \li \l ServerHost, \l ServerHostController
+    \row \li Client en ligne de commande / serveur MCP
+         \li \c cli/ \li \c SnapshotRunner, \c McpServer, \c AgentTools
     \row \li Projet client (\c .uaproj)
          \li \c src/project/ \li \l ProjectData, \c ProjectSerializer
     \row \li Persistance des nœuds surveillés
@@ -63,7 +69,10 @@
             — la pile client ; lie Qt Core/Network/OpcUa/Sql.
         \li \b ServerProjectCore (\c src/serverproject) — \e{Qt Core uniquement}, afin
             d’être partagé par l’interface et le runtime headless.
-        \li \b OpcUaQmlApi (\c src/qmlapi) — les façades QML ; dépend des deux cœurs.
+        \li \b ServerHostCore (\c src/serverhost) — \e{Qt Core et Network uniquement}, afin
+            d’être partagé par l’hôte du serveur à démarrage automatique, l’interface et le
+            client en ligne de commande.
+        \li \b OpcUaQmlApi (\c src/qmlapi) — les façades QML ; dépend des trois bibliothèques ci-dessus.
     \endlist
 
     Pour le raisonnement derrière ces frontières, threads et processus, voir

@@ -65,6 +65,10 @@
     terminare forzatamente il runtime; il controller segnala gli arresti anomali e consente
     di riconnettersi.
 
+    Il server funziona solo finché Studio è aperto. Per mantenere un progetto in esecuzione in
+    background o avviarlo all’accesso, usate \e{Server con avvio automatico…}
+    (vedi \l {Utilizzo di un server}).
+
     \section1 Simulare valori
 
     Alle variabili può essere assegnata una simulazione affinché i loro valori cambino nel

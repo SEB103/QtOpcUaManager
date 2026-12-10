@@ -49,6 +49,17 @@
     (\l{ServerProject}{ServerProject::ProjectData}). C’est un fichier JSON écrit de façon
     atomique par son sérialiseur.
 
+    \section1 Serveur à démarrage automatique
+
+    Le serveur à démarrage automatique conserve son projet déployé, l’avertissement
+    enregistré et ses journaux dans le dossier
+    \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\server-host}, ou dans
+    \c{<folder>\data\server-host} pour une copie portable. Lorsque
+    \e{Démarrer à l'ouverture de session} est activé, la valeur \c OpcUaManagerServerHost sous
+    \c{HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run} contient le chemin de
+    l’hôte. Après avoir déplacé une copie portable, enregistrez le nouveau chemin dans la
+    boîte de dialogue du serveur à démarrage automatique (voir \l {Utiliser un serveur}).
+
     \section1 Base de données des nœuds surveillés
 
     Les variables surveillées sont conservées dans une base de données SQLite

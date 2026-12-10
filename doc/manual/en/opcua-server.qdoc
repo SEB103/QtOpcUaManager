@@ -62,6 +62,10 @@
     (\l DiagnosticsServer). You can stop, restart, or forcibly kill the runtime; the
     controller reports crashes and lets you reconnect.
 
+    The server runs only while Studio is open. To keep a project running in the background
+    or to start it at logon, use \e{Autostart server...} (see
+    \l {Working with a Server}).
+
     \section1 Simulating values
 
     Variables can be given a simulation so their values change over time while the server

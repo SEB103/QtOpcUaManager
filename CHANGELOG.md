@@ -19,7 +19,27 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+### Added
+- **Autostart server**: *Server Studio > Autostart server…* deploys the open server project
+  or static twin to a background host, `OpcUaServerHost.exe`, which keeps it running without
+  a window while the user is logged on and, with *Start at logon*, starts it at every logon
+  (per user, no administrator rights, not a Windows service). A failed runtime is restarted
+  with increasing delays; a deployed project that fails to start is replaced by the previous
+  one, with a warning that stays until it is dismissed. The dialog shows the live state,
+  starts, stops and restarts the host, and opens the endpoint in the client.
+- **Command line**: `opcuamanager-cli host` with `status`, `deploy`, `start`, `stop`,
+  `restart`, `clear-warning` and `autostart on|off`.
+- **Installer**: an option (off by default) that allows the OPC UA server through Windows
+  Firewall; the host is stopped before an update or uninstall, and uninstalling removes the
+  logon entry and the firewall rule.
+- **Manual**: the autostart server is described in all six languages.
+
 ### Changed
+- The OPC UA server refuses to start on a port that another program holds on IPv4 or IPv6.
+  Server Studio names the conflict when the autostart server holds the port and offers to
+  stop it.
+- A portable copy keeps the certificates of its servers in its own `data` folder; existing
+  ones are copied there on first use.
 - The UI-language selectors (launcher and Settings) and the active-language indicator in
   the top bar show the upper-case ISO 639-1 language code (EN, DE, FR, IT, RU, UK) instead
   of a country flag; the country-flag images were removed.

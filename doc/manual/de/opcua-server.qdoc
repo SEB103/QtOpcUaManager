@@ -65,6 +65,10 @@
     Studio übertragen (\l DiagnosticsServer). Sie können die Laufzeit stoppen, neu starten
     oder erzwungen beenden; der Controller meldet Abstürze und erlaubt eine erneute Verbindung.
 
+    Der Server läuft nur, solange Studio geöffnet ist. Um ein Projekt im Hintergrund laufen zu
+    lassen oder bei der Anmeldung zu starten, verwenden Sie \e{Autostart-Server …}
+    (siehe \l {Arbeiten mit einem Server}).
+
     \section1 Werte simulieren
 
     Variablen kann eine Simulation zugewiesen werden, sodass sich ihre Werte im laufenden

@@ -11,7 +11,7 @@
 
     \section1 Build targets
 
-    The application is built from three static libraries, two executables, and two QML
+    The main build targets are the following static libraries, executables, and QML
     modules (see \l {Project Structure}):
 
     \list
@@ -20,10 +20,16 @@
         \li \b{ServerProjectCore} — the server-project domain model (\c .uaserver),
             serializer, validator, and NodeSet2 I/O. Links \e{Qt Core only} so the
             headless runtime can reuse it without the client stack.
-        \li \b{OpcUaQmlApi} — the QML-facing facades. Depends on OpcUaCore and
-            ServerProjectCore.
+        \li \b{ServerHostCore} — the support code of the autostart server: deploy slot,
+            runtime supervisor, control protocol, and logon registration. Links
+            \e{Qt Core and Network only} and is shared by the host, the GUI, and the
+            command-line client.
+        \li \b{OpcUaQmlApi} — the QML-facing facades. Depends on OpcUaCore,
+            ServerProjectCore, and ServerHostCore.
         \li \b{appOpcUaManager} — the GUI executable (\c app/).
         \li \b{OpcUaServerRuntime} — the headless open62541 server executable (\c runtime/).
+        \li \b{OpcUaServerHost} — the windowless host of the autostart server (\c host/).
+        \li \b{opcuamanager-cli} — the command-line client and MCP server (\c cli/).
         \li QML modules \b{OpcUaManager} (screens) and \b{Base} (reusable controls).
     \endlist
 
@@ -35,6 +41,7 @@
     \list
         \li \c cppManagerOpcUa → \l OpcUaManager (client operations and models)
         \li \c cppServerStudio → \l ServerStudio (server design and runtime control)
+        \li \c cppServerHost → \l ServerHostController (autostart server)
         \li \c cppProjectManager → the client-project facade
         \li \c cppAppEngine → \l AppEngine (application services)
         \li \c cppAppInfo → \l AppInfo, \c cppLocale → \l LocaleController,
@@ -79,6 +86,15 @@
 
     \e{Open in Client} connects the built-in client to the running local server by
     handing its discovery URL to \l OpcUaManager.
+
+    The \e{autostart server} adds a third process that does not need the GUI.
+    \b OpcUaServerHost starts the same \b OpcUaServerRuntime with the deployed project
+    over the same stdout/stdin contract, restarts it with increasing delays after a
+    failure, and returns to the previous project when a new one fails before \c READY. The
+    runtime belongs to a Windows job object, so it never outlives the host. The GUI
+    (\l ServerHostController) and \c{opcuamanager-cli host} control the host with JSON
+    lines over a local pipe that is private to the Windows user. See
+    \l {Working with a Server} for its use.
 
     \section1 Data and command flow (client read)
 

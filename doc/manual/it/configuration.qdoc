@@ -47,6 +47,16 @@
     (\l{ServerProject}{ServerProject::ProjectData}). È un file JSON scritto in modo atomico
     dal suo serializzatore.
 
+    \section1 Server con avvio automatico
+
+    Il server con avvio automatico conserva il progetto distribuito, l’avviso salvato e i
+    log nella cartella \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\server-host}, oppure in
+    \c{<folder>\data\server-host} per una copia portabile. Quando \e{Avvia all'accesso} è
+    attivo, il valore \c OpcUaManagerServerHost sotto
+    \c{HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run} contiene il percorso
+    dell’host. Dopo aver spostato una copia portabile, registrate il nuovo percorso nella
+    finestra del server con avvio automatico (vedi \l {Utilizzo di un server}).
+
     \section1 Database dei nodi monitorati
 
     Le variabili monitorate sono conservate in un database SQLite (\l NodeDatabase),

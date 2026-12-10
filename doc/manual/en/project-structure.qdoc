@@ -15,6 +15,8 @@
     \row \li \c app/ \li GUI executable: startup, QML engine wrapper, app services.
     \row \li \c src/ \li Reusable C++ libraries (client core, models, persistence, projects, facades).
     \row \li \c runtime/ \li Headless open62541 OPC UA server executable.
+    \row \li \c host/ \li Windowless host executable of the autostart server.
+    \row \li \c cli/ \li Command-line client and MCP server.
     \row \li \c qml/ \li Application QML module (screens/dialogs) and the \c qml/Base reusable module.
     \row \li \c resources/ \li Bundled images/SVG and QML style configuration.
     \row \li \c doc/ \li This documentation (QDoc manual pages, API topics, config).
@@ -41,6 +43,10 @@
          \li \c src/serverproject/ \li \l{ServerProject}{ServerProject::*}
     \row \li The headless server itself
          \li \c runtime/ \li \c ProjectBuilder, \c SimulationEngine, \c SecuritySetup, \c DiagnosticsServer, \c RuleEngine
+    \row \li Autostart server (host, deploy, supervision)
+         \li \c host/, \c src/serverhost/, \c src/qmlapi/serverhostcontroller.* \li \l ServerHost, \l ServerHostController
+    \row \li Command-line client / MCP server
+         \li \c cli/ \li \c SnapshotRunner, \c McpServer, \c AgentTools
     \row \li Client project (\c .uaproj)
          \li \c src/project/ \li \l ProjectData, \c ProjectSerializer
     \row \li Monitored-node persistence
@@ -62,7 +68,9 @@
             — the client stack; links Qt Core/Network/OpcUa/Sql.
         \li \b ServerProjectCore (\c src/serverproject) — \e{Qt Core only}, so it is shared
             by the GUI and the headless runtime.
-        \li \b OpcUaQmlApi (\c src/qmlapi) — the QML facades; depends on both cores.
+        \li \b ServerHostCore (\c src/serverhost) — \e{Qt Core and Network only}, so it is
+            shared by the autostart host, the GUI, and the command-line client.
+        \li \b OpcUaQmlApi (\c src/qmlapi) — the QML facades; depends on the three libraries above.
     \endlist
 
     For the reasoning behind these boundaries, threads, and processes, see \l {Architecture}.

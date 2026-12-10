@@ -44,6 +44,16 @@
     types, endpoint, security, and behavior rules (\l{ServerProject}{ServerProject::ProjectData}). It is
     a JSON file written atomically by its serializer.
 
+    \section1 Autostart server
+
+    The autostart server keeps its deployed project, the stored warning, and its logs in
+    the folder \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\server-host}, or in
+    \c{<folder>\data\server-host} for a portable copy. When \e{Start at logon} is on, the
+    value \c OpcUaManagerServerHost under
+    \c{HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run} holds the path of
+    the host. After moving a portable copy, register the new path in the dialog of the
+    autostart server (see \l {Working with a Server}).
+
     \section1 Monitored-node database
 
     Monitored variables are persisted in a SQLite database (\l NodeDatabase), seeded from

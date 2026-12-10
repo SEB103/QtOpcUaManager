@@ -15,6 +15,8 @@
     \row \li \c app/ \li Виконуваний файл GUI: запуск, обгортка QML-рушія, сервіси застосунку.
     \row \li \c src/ \li Повторно використовувані C++-бібліотеки (ядро клієнта, моделі, персистентність, проєкти, фасади).
     \row \li \c runtime/ \li Автономний виконуваний файл OPC UA-сервера на open62541.
+    \row \li \c host/ \li Безвіконний виконуваний файл хоста сервера автозапуску.
+    \row \li \c cli/ \li Клієнт командного рядка та MCP-сервер.
     \row \li \c qml/ \li QML-модуль застосунку (екрани/діалоги) та повторно використовуваний модуль \c qml/Base.
     \row \li \c resources/ \li Постачені зображення/SVG та конфігурація стилю QML.
     \row \li \c doc/ \li Ця документація (сторінки посібника QDoc, теми API, конфігурація).
@@ -41,6 +43,10 @@
          \li \c src/serverproject/ \li \l{ServerProject}{ServerProject::*}
     \row \li Сам автономний сервер
          \li \c runtime/ \li \c ProjectBuilder, \c SimulationEngine, \c SecuritySetup, \c DiagnosticsServer, \c RuleEngine
+    \row \li Сервер автозапуску (хост, розгортання, контроль)
+         \li \c host/, \c src/serverhost/, \c src/qmlapi/serverhostcontroller.* \li \l ServerHost, \l ServerHostController
+    \row \li Клієнт командного рядка / MCP-сервер
+         \li \c cli/ \li \c SnapshotRunner, \c McpServer, \c AgentTools
     \row \li Клієнтський проєкт (\c .uaproj)
          \li \c src/project/ \li \l ProjectData, \c ProjectSerializer
     \row \li Персистентність відстежуваних вузлів
@@ -62,7 +68,9 @@
             — клієнтський стек; пов'язує Qt Core/Network/OpcUa/Sql.
         \li \b ServerProjectCore (\c src/serverproject) — \e{лише Qt Core}, тому використовується
             спільно GUI та автономним середовищем виконання.
-        \li \b OpcUaQmlApi (\c src/qmlapi) — QML-фасади; залежить від обох ядер.
+        \li \b ServerHostCore (\c src/serverhost) — \e{лише Qt Core та Network}, тому
+            використовується спільно хостом автозапуску, GUI та клієнтом командного рядка.
+        \li \b OpcUaQmlApi (\c src/qmlapi) — QML-фасади; залежить від трьох бібліотек вище.
     \endlist
 
     Обґрунтування цих меж, потоків і процесів див. у \l {Архітектура}.

@@ -15,6 +15,8 @@
     \row \li \c app/ \li GUI-Anwendung: Start, QML-Engine-Wrapper, Anwendungsdienste.
     \row \li \c src/ \li Wiederverwendbare C++-Bibliotheken (Client-Kern, Modelle, Persistenz, Projekte, Fassaden).
     \row \li \c runtime/ \li Eigenständige open62541-OPC-UA-Server-Anwendung.
+    \row \li \c host/ \li Fensterlose Host-Anwendung des Autostart-Servers.
+    \row \li \c cli/ \li Kommandozeilen-Client und MCP-Server.
     \row \li \c qml/ \li Anwendungs-QML-Modul (Bildschirme/Dialoge) und das wiederverwendbare Modul \c qml/Base.
     \row \li \c resources/ \li Mitgelieferte Bilder/SVG und QML-Stilkonfiguration.
     \row \li \c doc/ \li Diese Dokumentation (QDoc-Handbuchseiten, API-Themen, Konfiguration).
@@ -41,6 +43,10 @@
          \li \c src/serverproject/ \li \l{ServerProject}{ServerProject::*}
     \row \li Der eigenständige Server selbst
          \li \c runtime/ \li \c ProjectBuilder, \c SimulationEngine, \c SecuritySetup, \c DiagnosticsServer, \c RuleEngine
+    \row \li Autostart-Server (Host, Bereitstellung, Überwachung)
+         \li \c host/, \c src/serverhost/, \c src/qmlapi/serverhostcontroller.* \li \l ServerHost, \l ServerHostController
+    \row \li Kommandozeilen-Client / MCP-Server
+         \li \c cli/ \li \c SnapshotRunner, \c McpServer, \c AgentTools
     \row \li Client-Projekt (\c .uaproj)
          \li \c src/project/ \li \l ProjectData, \c ProjectSerializer
     \row \li Persistenz überwachter Knoten
@@ -62,7 +68,9 @@
             — der Client-Stack; bindet Qt Core/Network/OpcUa/Sql ein.
         \li \b ServerProjectCore (\c src/serverproject) — \e{nur Qt Core}, sodass er von der GUI
             und der eigenständigen Laufzeit gemeinsam genutzt wird.
-        \li \b OpcUaQmlApi (\c src/qmlapi) — die QML-Fassaden; hängt von beiden Kernen ab.
+        \li \b ServerHostCore (\c src/serverhost) — \e{nur Qt Core und Network}, sodass er vom
+            Autostart-Host, von der GUI und vom Kommandozeilen-Client gemeinsam genutzt wird.
+        \li \b OpcUaQmlApi (\c src/qmlapi) — die QML-Fassaden; hängt von den drei Bibliotheken darüber ab.
     \endlist
 
     Zur Begründung dieser Grenzen, Threads und Prozesse siehe \l {Architektur}.

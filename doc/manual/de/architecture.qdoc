@@ -11,8 +11,8 @@
 
     \section1 Build-Ziele
 
-    Die Anwendung wird aus drei statischen Bibliotheken, zwei ausführbaren Dateien und zwei
-    QML-Modulen gebaut (siehe \l {Projektstruktur}):
+    Die wichtigsten Build-Ziele sind die folgenden statischen Bibliotheken, ausführbaren
+    Dateien und QML-Module (siehe \l {Projektstruktur}):
 
     \list
         \li \b{OpcUaCore} — der OPC-UA-Client-Kern, die Item-Modelle, die Persistenz und die
@@ -20,10 +20,16 @@
         \li \b{ServerProjectCore} — das Server-Projekt-Domänenmodell (\c .uaserver), Serializer,
             Validator und NodeSet2-Ein-/Ausgabe. Bindet \e{nur Qt Core} ein, sodass die
             eigenständige Laufzeit es ohne den Client-Stack wiederverwenden kann.
-        \li \b{OpcUaQmlApi} — die QML-zugewandten Fassaden. Hängt von OpcUaCore und
-            ServerProjectCore ab.
+        \li \b{ServerHostCore} — der Unterbau des Autostart-Servers: Slot für die
+            Bereitstellung, Überwachung der Laufzeit, Steuerprotokoll und Registrierung für die
+            Anmeldung. Bindet \e{nur Qt Core und Network} ein und wird vom Host, von der GUI und
+            vom Kommandozeilen-Client gemeinsam genutzt.
+        \li \b{OpcUaQmlApi} — die QML-zugewandten Fassaden. Hängt von OpcUaCore,
+            ServerProjectCore und ServerHostCore ab.
         \li \b{appOpcUaManager} — die GUI-Anwendung (\c app/).
         \li \b{OpcUaServerRuntime} — die eigenständige open62541-Server-Anwendung (\c runtime/).
+        \li \b{OpcUaServerHost} — der fensterlose Host des Autostart-Servers (\c host/).
+        \li \b{opcuamanager-cli} — der Kommandozeilen-Client und MCP-Server (\c cli/).
         \li QML-Module \b{OpcUaManager} (Bildschirme) und \b{Base} (wiederverwendbare Steuerelemente).
     \endlist
 
@@ -35,6 +41,7 @@
     \list
         \li \c cppManagerOpcUa → \l OpcUaManager (Client-Operationen und Modelle)
         \li \c cppServerStudio → \l ServerStudio (Server-Entwurf und Laufzeitsteuerung)
+        \li \c cppServerHost → \l ServerHostController (Autostart-Server)
         \li \c cppProjectManager → die Client-Projekt-Fassade
         \li \c cppAppEngine → \l AppEngine (Anwendungsdienste)
         \li \c cppAppInfo → \l AppInfo, \c cppLocale → \l LocaleController,
@@ -80,6 +87,15 @@
 
     \e{Open in Client} verbindet den integrierten Client mit dem laufenden lokalen Server, indem
     dessen Discovery-URL an \l OpcUaManager übergeben wird.
+
+    Der \e{Autostart-Server} fügt einen dritten Prozess hinzu, der die GUI nicht benötigt.
+    \b OpcUaServerHost startet dieselbe \b OpcUaServerRuntime mit dem bereitgestellten Projekt
+    über denselben stdout/stdin-Vertrag, startet sie nach einem Fehler mit wachsenden
+    Wartezeiten neu und kehrt zum vorherigen Projekt zurück, wenn ein neues vor \c READY
+    scheitert. Die Laufzeit gehört zu einem Windows-Job-Objekt und überlebt den Host daher nie.
+    Die GUI (\l ServerHostController) und \c{opcuamanager-cli host} steuern den Host mit
+    JSON-Zeilen über eine lokale Pipe, die nur dem Windows-Benutzer zugänglich ist. Zur
+    Verwendung siehe \l {Arbeiten mit einem Server}.
 
     \section1 Daten- und Befehlsfluss (Client-Lesen)
 

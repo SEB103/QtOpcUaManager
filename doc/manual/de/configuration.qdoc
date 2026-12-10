@@ -46,6 +46,16 @@
     Enumerationstypen, Endpunkt, Sicherheit und Verhaltensregeln (\l{ServerProject}{ServerProject::ProjectData}).
     Es ist eine JSON-Datei, die von seinem Serializer atomar geschrieben wird.
 
+    \section1 Autostart-Server
+
+    Der Autostart-Server speichert sein bereitgestelltes Projekt, die gespeicherte Warnung und
+    seine Protokolle im Ordner \c{%LOCALAPPDATA%\OpcUaManager\OpcUaManager\server-host}, bei
+    einer portablen Kopie in \c{<folder>\data\server-host}. Ist \e{Bei Anmeldung starten}
+    eingeschaltet, enthält der Wert \c OpcUaManagerServerHost unter
+    \c{HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run} den Pfad des Hosts.
+    Registrieren Sie nach dem Verschieben einer portablen Kopie den neuen Pfad im Dialog des
+    Autostart-Servers (siehe \l {Arbeiten mit einem Server}).
+
     \section1 Datenbank der überwachten Knoten
 
     Überwachte Variablen werden in einer SQLite-Datenbank gespeichert (\l NodeDatabase), die

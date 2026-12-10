@@ -11,8 +11,8 @@
 
     \section1 Cibles de compilation
 
-    L’application est construite à partir de trois bibliothèques statiques, deux exécutables
-    et deux modules QML (voir \l {Structure du projet}) :
+    Les principales cibles de compilation sont les bibliothèques statiques, les exécutables
+    et les modules QML suivants (voir \l {Structure du projet}) :
 
     \list
         \li \b{OpcUaCore} — le cœur du client OPC UA, les modèles d’éléments, la persistance
@@ -20,10 +20,17 @@
         \li \b{ServerProjectCore} — le modèle de domaine du projet serveur (\c .uaserver),
             le sérialiseur, le validateur et les E/S NodeSet2. Lie \e{Qt Core uniquement}
             afin que le runtime headless puisse le réutiliser sans la pile client.
-        \li \b{OpcUaQmlApi} — les façades orientées QML. Dépend d’OpcUaCore et de
-            ServerProjectCore.
+        \li \b{ServerHostCore} — le socle du serveur à démarrage automatique : slot de
+            déploiement, supervision du runtime, protocole de commande et enregistrement à
+            l’ouverture de session. Lie \e{Qt Core et Network uniquement} et est partagé par
+            l’hôte, l’interface et le client en ligne de commande.
+        \li \b{OpcUaQmlApi} — les façades orientées QML. Dépend d’OpcUaCore, de
+            ServerProjectCore et de ServerHostCore.
         \li \b{appOpcUaManager} — l’exécutable de l’interface (\c app/).
         \li \b{OpcUaServerRuntime} — l’exécutable serveur open62541 headless (\c runtime/).
+        \li \b{OpcUaServerHost} — l’hôte sans fenêtre du serveur à démarrage automatique
+            (\c host/).
+        \li \b{opcuamanager-cli} — le client en ligne de commande et serveur MCP (\c cli/).
         \li les modules QML \b{OpcUaManager} (écrans) et \b{Base} (contrôles réutilisables).
     \endlist
 
@@ -35,6 +42,7 @@
     \list
         \li \c cppManagerOpcUa → \l OpcUaManager (opérations client et modèles)
         \li \c cppServerStudio → \l ServerStudio (conception du serveur et contrôle du runtime)
+        \li \c cppServerHost → \l ServerHostController (serveur à démarrage automatique)
         \li \c cppProjectManager → la façade du projet client
         \li \c cppAppEngine → \l AppEngine (services de l’application)
         \li \c cppAppInfo → \l AppInfo, \c cppLocale → \l LocaleController,
@@ -83,6 +91,15 @@
 
     \e{Open in Client} connecte le client intégré au serveur local en cours d’exécution en
     transmettant son URL de découverte à \l OpcUaManager.
+
+    Le \e{serveur à démarrage automatique} ajoute un troisième processus qui n’a pas besoin
+    de l’interface. \b OpcUaServerHost lance le même \b OpcUaServerRuntime avec le projet
+    déployé, selon le même contrat stdout/stdin, le relance après une défaillance avec des
+    délais croissants et revient au projet précédent lorsqu’un nouveau projet échoue avant
+    \c READY. Le runtime appartient à un objet job Windows et ne survit donc jamais à l’hôte.
+    L’interface (\l ServerHostController) et \c{opcuamanager-cli host} commandent l’hôte par
+    des lignes JSON sur un canal local réservé à l’utilisateur Windows. Pour son utilisation,
+    voir \l {Utiliser un serveur}.
 
     \section1 Flux de données et de commandes (lecture client)
 

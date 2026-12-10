@@ -67,6 +67,10 @@
     pouvez arrêter, redémarrer ou forcer l’arrêt du runtime ; le contrôleur signale les
     plantages et permet de se reconnecter.
 
+    Le serveur ne fonctionne que tant que Studio est ouvert. Pour garder un projet actif en
+    arrière-plan ou le démarrer à l’ouverture de session, utilisez
+    \e{Serveur à démarrage automatique…} (voir \l {Utiliser un serveur}).
+
     \section1 Simuler des valeurs
 
     Les variables peuvent recevoir une simulation afin que leurs valeurs changent au fil du

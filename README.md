@@ -82,6 +82,28 @@ SHA-256 digest if in doubt.
 Code signing may be added in the future as the project grows and becomes more
 widely adopted.
 
+## Programs
+
+| Program | Purpose |
+|---|---|
+| `appOpcUaManager.exe` | The desktop application: OPC UA client and Server Studio, the designer for local OPC UA servers. |
+| `opcuamanager-cli.exe` | Command-line client (snapshots, comparison, search, reading) and read-only MCP server for AI assistants. |
+| `OpcUaServerRuntime.exe` | The OPC UA server (open62541). Started by Server Studio or by the autostart host. |
+| `OpcUaServerHost.exe` | The autostart server: keeps one deployed server project running in the background and, if enabled, starts it at logon. |
+
+Deploy a server project to the autostart server in **Server Studio → Autostart server…**, or
+from a script:
+
+```powershell
+opcuamanager-cli host deploy D:\Projects\Line3.uaserver --start
+opcuamanager-cli host status
+opcuamanager-cli host autostart on
+```
+
+The host runs per Windows user, only while that user is logged on, and needs no administrator
+rights. The user manual covers it under *Working with a Server* and *Command Line and Agent
+Access*.
+
 ## Project baseline
 
 - Qt 6.11.x
@@ -149,6 +171,11 @@ app/                         application startup and runtime logging
 src/core/                    OPC UA service and transferable node data
 src/models/                  address-space tree model
 src/qmlapi/                  QML-facing facade
+src/serverproject/           server project model, validation and NodeSet2
+src/serverhost/              autostart server support (slot, supervisor, control pipe)
+runtime/                     headless OPC UA server executable
+host/                        windowless autostart host executable
+cli/                         command-line client and MCP server
 qml/                         application and reusable QML modules
 resources/                   Qt Quick Controls configuration and SVG resources
 pki/                         empty initial OPC UA PKI directory structure
@@ -270,6 +297,9 @@ See `pki/README.md` for details.
 ## Runtime logs
 
 Release builds write `app.log` below Qt's writable application-local data directory instead of the installation directory. Log records include timestamp and severity. Debug output remains available through the debugger and standard Qt logging facilities.
+
+The autostart server writes `host.log` and `runtime.log` to the `server-host\logs` folder of
+the same data location.
 
 ## Deployment
 
