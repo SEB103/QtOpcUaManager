@@ -45,6 +45,14 @@ public:
     void call(const QString &tool, const QJsonObject &arguments, CancelToken cancel,
               Progress progress, Reply reply);
 
+    /** Returns the servers found by the discover calls of this session. */
+    DiscoveryRegistry &discovery() { return m_discovery; }
+    /** Returns the connection settings for \a server named \a name; empty security means the default. */
+    static ServerProfile transientProfile(const DiscoveredServer &server, const QString &name,
+                                          const QString &securityMode, const QString &securityPolicy);
+    /** Returns the source name of \a server when the caller gives none: "<address>-<port>". */
+    static QString defaultSourceName(const DiscoveredServer &server);
+
     /** Returns the open source called \a name, or nullptr. */
     AgentSource *source(const QString &name) const;
 
@@ -53,8 +61,12 @@ private:
     AgentSource *sourceFor(const QJsonObject &arguments, QString *error) const;
     /** Opens a snapshot source. */
     void snapshotOpen(const QJsonObject &arguments, Reply reply);
-    /** Connects a live source from a server profile. */
+    /** Connects a live source from a server profile or a discovered server. */
     void connectSource(const QJsonObject &arguments, Reply reply);
+    /** Connects the server the discover calls found for the candidate or endpoint in \a arguments. */
+    void connectDiscovered(const QJsonObject &arguments, Reply reply);
+    /** Opens (or reuses) the live source of \a profile; \a allowedBy says what allows it. */
+    void openLiveSource(const ServerProfile &profile, const QString &allowedBy, Reply reply);
     /** Scans the network for OPC UA servers; they become the candidates of connect. */
     void discover(const QJsonObject &arguments, CancelToken cancel, Progress progress, Reply reply);
     /** Lists the profiles, the open sources and the discovered servers. */

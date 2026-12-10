@@ -140,6 +140,14 @@ private slots:
     void discoverBusyWhileRunning();
     /*! A cancelled discover answers as incomplete and keeps the candidates of the one before. */
     void discoverCancelKeepsCandidates();
+    /*! A discovered server connects by its number and answers reads, allowed by the discovery. */
+    void connectByCandidate();
+    /*! A discovered server connects by its endpoint under a chosen name. */
+    void connectByDiscoveredEndpoint();
+    /*! A server connected by profile says so. */
+    void connectByProfileReportsAllowedByProfile();
+    /*! Connecting again reuses the session; a name of another server is refused. */
+    void connectDiscoveredAgain();
 
 private:
     /*!
@@ -155,6 +163,11 @@ private:
      * \param arguments Tool arguments.
      */
     QJsonObject ok(const QString &tool, const QJsonObject &arguments = {});
+
+    /*!
+     * \brief Runs discover for the fixture, which becomes candidate 1.
+     */
+    void discoverFixture();
 
     /*!
      * \brief Returns the fixture's live source, or nullptr.
@@ -860,6 +873,63 @@ void AgentLiveTest::discoverCancelKeepsCandidates()
     QCOMPARE(outcome->result.value(QStringLiteral("complete")), QJsonValue(false));
     // The client of a cancelled call sees no answer, so its numbers must not change.
     QCOMPARE(ok(QStringLiteral("servers")).value(QStringLiteral("discovered")).toArray(), before);
+}
+
+void AgentLiveTest::discoverFixture()
+{
+    QCOMPARE(ok(QStringLiteral("discover"), {{QStringLiteral("range"), QStringLiteral("127.0.0.1")},
+                                             {QStringLiteral("ports"), QString::number(kPort)}})
+                 .value(QStringLiteral("servers")).toArray().size(), 1);
+}
+
+void AgentLiveTest::connectByCandidate()
+{
+    discoverFixture();
+    const QJsonObject connected = ok(QStringLiteral("connect"), {{QStringLiteral("candidate"), 1}});
+    const QString source = QStringLiteral("127.0.0.1-%1").arg(kPort);
+    QCOMPARE(connected.value(QStringLiteral("source")).toString(), source);
+    QCOMPARE(connected.value(QStringLiteral("allowedBy")).toString(), QStringLiteral("discovery"));
+    QCOMPARE(connected.value(QStringLiteral("role")).toString(), QStringLiteral("plc"));
+    // Without a profile the root is the Objects folder.
+    QCOMPARE(connected.value(QStringLiteral("root")).toString(), QStringLiteral("ns=0;i=85"));
+    const QJsonArray values = ok(QStringLiteral("read"), {{QStringLiteral("source"), source},
+                                                          {QStringLiteral("nodes"), QJsonArray{QStringLiteral("ns=0;i=2258")}}})
+                                  .value(QStringLiteral("values")).toArray();
+    QCOMPARE(values.size(), 1);
+    QCOMPARE(values.first().toObject().value(QStringLiteral("status")).toString(), QStringLiteral("Good"));
+    const QJsonObject status = ok(QStringLiteral("servers")).value(QStringLiteral("sources")).toArray().first().toObject();
+    QCOMPARE(status.value(QStringLiteral("allowedBy")).toString(), QStringLiteral("discovery"));
+}
+
+void AgentLiveTest::connectByDiscoveredEndpoint()
+{
+    discoverFixture();
+    const QJsonObject connected =
+        ok(QStringLiteral("connect"), {{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://127.0.0.1:%1/").arg(kPort)},
+                                       {QStringLiteral("name"), QStringLiteral("fx")}});
+    QCOMPARE(connected.value(QStringLiteral("source")).toString(), QStringLiteral("fx"));
+    QCOMPARE(connected.value(QStringLiteral("allowedBy")).toString(), QStringLiteral("discovery"));
+}
+
+void AgentLiveTest::connectByProfileReportsAllowedByProfile()
+{
+    QCOMPARE(ok(QStringLiteral("connect"), {{QStringLiteral("server"), QStringLiteral("fixture")}})
+                 .value(QStringLiteral("allowedBy")).toString(),
+             QStringLiteral("profile"));
+}
+
+void AgentLiveTest::connectDiscoveredAgain()
+{
+    discoverFixture();
+    const QJsonObject arguments{{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("fx")}};
+    QCOMPARE(ok(QStringLiteral("connect"), arguments).value(QStringLiteral("source")).toString(), QStringLiteral("fx"));
+    QCOMPARE(ok(QStringLiteral("connect"), arguments).value(QStringLiteral("source")).toString(), QStringLiteral("fx"));
+    QCOMPARE(ok(QStringLiteral("servers")).value(QStringLiteral("sources")).toArray().size(), 1);
+
+    // The same name for a session with other security is not the same source.
+    QJsonObject secured = arguments;
+    secured.insert(QStringLiteral("securityMode"), QStringLiteral("SignAndEncrypt"));
+    QCOMPARE(run(QStringLiteral("connect"), secured).error, QStringLiteral("name in use"));
 }
 
 QTEST_GUILESS_MAIN(AgentLiveTest)

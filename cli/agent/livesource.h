@@ -25,7 +25,7 @@ namespace Agent {
 
 /**
  * A source answering from a live read-only session to a server of the
- * profiles file. Never writes to the server.
+ * profiles file or one found by discovery. Never writes to the server.
  */
 class LiveSource : public AgentSource
 {
@@ -44,6 +44,10 @@ public:
     QJsonObject status() const override;
     /** Returns the session state. */
     State state() const { return m_state; }
+    /** Returns the connection settings of the source. */
+    const ServerProfile &profile() const { return m_profile; }
+    /** Sets why the connection is allowed, reported as \c allowedBy: "profile" or "discovery". */
+    void setAllowedBy(const QString &allowedBy) { m_allowedBy = allowedBy; }
     /** Returns the number of address-space traversals this session ran. */
     int traversalCount() const { return m_traversals; }
 
@@ -177,6 +181,7 @@ private:
     };
 
     ServerProfile m_profile;              //!< Profile the source belongs to.
+    QString m_allowedBy = QStringLiteral("profile"); //!< What allows the connection.
     RunnerConnection m_connection;        //!< Connection settings resolved from the profile.
     OpcUaService *m_service = nullptr;    //!< Session of the source; null when not connected.
     State m_state = State::Disconnected;  //!< Session state.

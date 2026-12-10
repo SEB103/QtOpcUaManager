@@ -10,6 +10,7 @@
 #include "agent/agenttools.h"
 #include "agent/mcpserver.h"
 #include "core/apppaths.h"
+#include "core/networkscanresult.h"
 #include "twintestdocument.h"
 
 using namespace Agent;
@@ -139,6 +140,18 @@ private slots:
     void discoverRejectsOversizedRange();
     /*! A range or port list that cannot be parsed is refused. */
     void discoverRejectsBadInput();
+    /*! connect needs exactly one of server, candidate and endpoint. */
+    void connectNeedsExactlyOneTarget();
+    /*! An endpoint or number no discovery returned is refused with a hint. */
+    void connectRefusesUndiscovered();
+    /*! A discovered server without anonymous login is not connected to. */
+    void connectLoginRequiredWithoutAnonymous();
+    /*! The name of a profile cannot be given to a discovered server. */
+    void connectNameCollidesWithProfile();
+    /*! Only the known security modes are accepted. */
+    void connectRejectsUnknownSecurityMode();
+    /*! A discovered server connects anonymously, unsecured only when it offers that. */
+    void transientProfileDefaults();
 
 private:
     /*!
@@ -165,6 +178,18 @@ private:
      * \return The file's path.
      */
     QString smallSnapshot(const QString &fileName);
+    /*!
+     * \brief Makes one server at 10.9.0.1:4840 the only discovered candidate.
+     * \param auth Its user token types, as the scanner reports them.
+     */
+    void discovered(const QString &auth);
+    /*!
+     * \brief Checks that connect with \a arguments fails with \a error.
+     * \param arguments Arguments of connect.
+     * \param error Expected error.
+     * \param detail Text the answer must contain.
+     */
+    void connectFails(const QJsonObject &arguments, const QByteArray &error, const QByteArray &detail = {});
 
     QTemporaryDir m_dir;                         //!< Snapshot and export files.
     std::unique_ptr<McpServer> m_server;         //!< Protocol under test.
@@ -509,6 +534,102 @@ void AgentToolsTest::discoverRejectsBadInput()
         QVERIFY2(result.value(QStringLiteral("isError")).toBool(), text.constData());
         QVERIFY2(text.contains("invalid arguments"), text.constData());
     }
+}
+
+void AgentToolsTest::discovered(const QString &auth)
+{
+    NetworkScanResult row;
+    row.address = QStringLiteral("10.9.0.1");
+    row.port = 4840;
+    row.status = NetworkScanStatus::OpcUa;
+    row.securitySummary = QStringLiteral("None");
+    row.authSummary = auth;
+    m_tools->discovery().replace({row});
+}
+
+void AgentToolsTest::connectFails(const QJsonObject &arguments, const QByteArray &error, const QByteArray &detail)
+{
+    const QJsonObject result = callTool(QStringLiteral("connect"), arguments);
+    const QByteArray text = QJsonDocument(result).toJson(QJsonDocument::Compact);
+    QVERIFY2(result.value(QStringLiteral("isError")).toBool(), text.constData());
+    QVERIFY2(text.contains(error), text.constData());
+    QVERIFY2(text.contains(detail), text.constData());
+}
+
+void AgentToolsTest::connectNeedsExactlyOneTarget()
+{
+    discovered(QStringLiteral("Anonymous"));
+    const QByteArray rule = "exactly one of server, candidate, endpoint";
+    connectFails({}, "invalid arguments", rule);
+    connectFails({{QStringLiteral("server"), QStringLiteral("test-plc")}, {QStringLiteral("candidate"), 1}},
+                 "invalid arguments", rule);
+    connectFails({{QStringLiteral("candidate"), 1},
+                  {QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.0.1:4840")}},
+                 "invalid arguments", rule);
+    // A profile fixes its own name and security.
+    connectFails({{QStringLiteral("server"), QStringLiteral("test-plc")},
+                  {QStringLiteral("name"), QStringLiteral("other")}},
+                 "invalid arguments");
+}
+
+void AgentToolsTest::connectRefusesUndiscovered()
+{
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.9.9:4840")}}, "unknown server",
+                 "range=10.9.9.9");
+    connectFails({{QStringLiteral("candidate"), 1}}, "unknown server", "discover");
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 2}}, "unknown server");
+    // Another port of a discovered host was not discovered.
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.0.1:4841")}}, "unknown server");
+    QVERIFY(ok(QStringLiteral("servers")).value(QStringLiteral("sources")).toArray().isEmpty());
+}
+
+void AgentToolsTest::connectLoginRequiredWithoutAnonymous()
+{
+    discovered(QStringLiteral("Username"));
+    connectFails({{QStringLiteral("candidate"), 1}}, "login required", "passwordEnv");
+}
+
+void AgentToolsTest::connectNameCollidesWithProfile()
+{
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("test-plc")}},
+                 "name in use");
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("c.uasnapshot.json"))},
+                                         {QStringLiteral("name"), QStringLiteral("10.9.0.1-4840")}});
+    connectFails({{QStringLiteral("candidate"), 1}}, "name in use");
+}
+
+void AgentToolsTest::connectRejectsUnknownSecurityMode()
+{
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("securityMode"), QStringLiteral("Encrypt")}},
+                 "invalid arguments", "securityMode");
+}
+
+void AgentToolsTest::transientProfileDefaults()
+{
+    DiscoveredServer server;
+    server.endpoint = QStringLiteral("opc.tcp://10.9.0.1:4840");
+    server.address = QStringLiteral("10.9.0.1");
+    server.port = 4840;
+    server.security = {QStringLiteral("Basic256Sha256")};
+    QCOMPARE(AgentTools::defaultSourceName(server), QStringLiteral("10.9.0.1-4840"));
+    const ServerProfile secured = AgentTools::transientProfile(server, QStringLiteral("x"), {}, {});
+    QCOMPARE(secured.name, QStringLiteral("x"));
+    QCOMPARE(secured.endpoint, server.endpoint);
+    QCOMPARE(secured.securityMode, QStringLiteral("SignAndEncrypt"));
+    QVERIFY(secured.securityPolicy.isEmpty());
+    QCOMPARE(secured.role, QStringLiteral("plc"));
+    QCOMPARE(secured.auth, QStringLiteral("anonymous"));
+    QVERIFY(secured.root.isEmpty());
+
+    server.security = {QStringLiteral("None"), QStringLiteral("Basic256Sha256")};
+    QCOMPARE(AgentTools::transientProfile(server, QStringLiteral("x"), {}, {}).securityMode, QStringLiteral("None"));
+    const ServerProfile chosen = AgentTools::transientProfile(server, QStringLiteral("x"), QStringLiteral("Sign"),
+                                                              QStringLiteral("Basic256Sha256"));
+    QCOMPARE(chosen.securityMode, QStringLiteral("Sign"));
+    QCOMPARE(chosen.securityPolicy, QStringLiteral("Basic256Sha256"));
 }
 
 QTEST_GUILESS_MAIN(AgentToolsTest)

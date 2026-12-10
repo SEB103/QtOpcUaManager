@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QTimer>
+#include <QUrl>
 
 Q_LOGGING_CATEGORY(lcAgent, "opcua.agent")
 
@@ -216,6 +217,27 @@ bool isInside(const QString &path, const QString &directory)
 
 /*!
  * \internal
+ * \brief Returns the message security modes connect accepts.
+ */
+QStringList securityModes()
+{
+    return {QStringLiteral("None"), QStringLiteral("Sign"), QStringLiteral("SignAndEncrypt")};
+}
+
+/*!
+ * \internal
+ * \brief Returns whether \a a and \a b describe the same session to the same server.
+ * \param a First connection settings.
+ * \param b Second connection settings.
+ */
+bool sameConnection(const ServerProfile &a, const ServerProfile &b)
+{
+    return sameEndpoint(a.endpoint, b.endpoint) && a.securityMode == b.securityMode
+           && a.securityPolicy == b.securityPolicy && a.auth == b.auth && a.user == b.user;
+}
+
+/*!
+ * \internal
  * \brief Returns the tool definitions, in the order clients list them.
  */
 QList<ToolDefinition> definitions()
@@ -234,6 +256,15 @@ QList<ToolDefinition> definitions()
                       {QStringLiteral("maxItems"), kMaxReadNodes},
                       {QStringLiteral("description"),
                        QStringLiteral("Node references (at most 100 per call).")}};
+
+    QJsonObject candidate = property(QStringLiteral("integer"),
+                                     QStringLiteral("Number of a server in the latest discover result."));
+    candidate.insert(QStringLiteral("minimum"), 1);
+    QJsonObject securityMode =
+        property(QStringLiteral("string"),
+                 QStringLiteral("Message security of a discovered server. Default: None when the server "
+                                "offers it, otherwise SignAndEncrypt."));
+    securityMode.insert(QStringLiteral("enum"), QJsonArray::fromStringList(securityModes()));
 
     return {
         {QStringLiteral("servers"), QStringLiteral("Servers and sources"),
@@ -254,11 +285,24 @@ QList<ToolDefinition> definitions()
                   property(QStringLiteral("string"),
                            QStringLiteral("Ports to scan, e.g. 4840,48010-48012. Default: 4840."))}})},
         {QStringLiteral("connect"), QStringLiteral("Connect to a server"),
-         QStringLiteral("Opens a read-only session to a server of the profiles file; the session "
-                        "becomes a source named like the profile."),
+         QStringLiteral("Opens a read-only session to a server, which becomes a source. Give exactly "
+                        "one of server (a profile), candidate or endpoint (a server discover found). "
+                        "A discovered server is allowed for this session only; connect to one only "
+                        "when the user chose it."),
          schema({{QStringLiteral("server"),
-                  property(QStringLiteral("string"), QStringLiteral("Profile name from the servers tool."))}},
-                {QStringLiteral("server")})},
+                  property(QStringLiteral("string"), QStringLiteral("Profile name from the servers tool."))},
+                 {QStringLiteral("candidate"), candidate},
+                 {QStringLiteral("endpoint"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Endpoint of a server a discover call of this session found."))},
+                 {QStringLiteral("name"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Source name of a discovered server. Default: <address>-<port>."))},
+                 {QStringLiteral("securityMode"), securityMode},
+                 {QStringLiteral("securityPolicy"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Security policy of a discovered server, e.g. Basic256Sha256. "
+                                          "Default: any."))}})},
         {QStringLiteral("disconnect"), QStringLiteral("Close a source"),
          QStringLiteral("Closes a server session or an opened snapshot."),
          schema({{QStringLiteral("source"), sourceProperty()}})},
@@ -818,22 +862,44 @@ void AgentTools::snapshotOpen(const QJsonObject &arguments, Reply reply)
 }
 
 /*!
-    \brief Connects to the server profile named by \a arguments.
-    \param arguments \c server: a profile name.
+    \brief Connects a live source.
+    \param arguments Exactly one of \c server (a profile name), \c candidate (a
+           number of the latest discover call) and \c endpoint (a discovered one);
+           a discovered server also takes \c name, \c securityMode and
+           \c securityPolicy.
     \param reply Receives the server facts or the reason of a failure.
 
-    Only servers of the profiles file can be reached. A connected source
-    answers with its facts again; a lost or failed one is replaced by a new
-    session. A source that fails to connect is removed again.
+    Only servers of the profiles file and servers a discover call of this
+    session found can be reached.
 */
 void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
 {
     QString server;
+    QString endpoint;
     QString detail;
-    if (!stringArgument(arguments, QStringLiteral("server"), &server, &detail) || server.isEmpty()) {
-        reply({}, QStringLiteral("invalid arguments"),
-              detail.isEmpty() ? QStringLiteral("server is required") : detail);
+    int candidate = 0;
+    if (!stringArgument(arguments, QStringLiteral("server"), &server, &detail)
+        || !stringArgument(arguments, QStringLiteral("endpoint"), &endpoint, &detail)
+        || !intArgument(arguments, QStringLiteral("candidate"), 0, &candidate, &detail)) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
         return;
+    }
+    if (int(!server.isEmpty()) + int(!endpoint.isEmpty()) + int(candidate > 0) != 1) {
+        reply({}, QStringLiteral("invalid arguments"),
+              QStringLiteral("give exactly one of server, candidate, endpoint"));
+        return;
+    }
+    if (server.isEmpty()) {
+        connectDiscovered(arguments, std::move(reply));
+        return;
+    }
+    for (const QString &key : {QStringLiteral("name"), QStringLiteral("securityMode"),
+                               QStringLiteral("securityPolicy")}) {
+        if (!arguments.value(key).toString().isEmpty()) {
+            reply({}, QStringLiteral("invalid arguments"),
+                  QStringLiteral("%1 applies only to a discovered server; the profile defines it").arg(key));
+            return;
+        }
     }
     const ServerProfile *profile = m_profiles.find(server);
     if (!profile) {
@@ -845,33 +911,146 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
                   .arg(server, known.isEmpty() ? QStringLiteral("none") : known.join(QStringLiteral(", "))));
         return;
     }
-    if (AgentSource *existing = source(server)) {
+    openLiveSource(*profile, QStringLiteral("profile"), std::move(reply));
+}
+
+/*!
+    \brief Connects a server found by a discover call.
+    \param arguments Arguments of connect with \c candidate or \c endpoint.
+    \param reply Receives the server facts or the reason of a failure.
+
+    The server is allowed for this session only and gets an anonymous login.
+    Anything no discover call returned is refused, so an agent cannot reach a
+    server that was not looked for.
+*/
+void AgentTools::connectDiscovered(const QJsonObject &arguments, Reply reply)
+{
+    QString endpoint;
+    QString name;
+    QString securityMode;
+    QString securityPolicy;
+    QString detail;
+    int candidate = 0;
+    if (!stringArgument(arguments, QStringLiteral("endpoint"), &endpoint, &detail)
+        || !intArgument(arguments, QStringLiteral("candidate"), 0, &candidate, &detail)
+        || !stringArgument(arguments, QStringLiteral("name"), &name, &detail)
+        || !stringArgument(arguments, QStringLiteral("securityMode"), &securityMode, &detail)
+        || !stringArgument(arguments, QStringLiteral("securityPolicy"), &securityPolicy, &detail)) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
+        return;
+    }
+    if (!securityMode.isEmpty() && !securityModes().contains(securityMode)) {
+        reply({}, QStringLiteral("invalid arguments"),
+              QStringLiteral("securityMode must be one of %1").arg(securityModes().join(QStringLiteral(", "))));
+        return;
+    }
+    const DiscoveredServer *server =
+        candidate > 0 ? m_discovery.byCandidate(candidate) : m_discovery.byEndpoint(endpoint);
+    if (!server) {
+        if (candidate > 0) {
+            detail = QStringLiteral("the latest discovery has no candidate %1; run discover first").arg(candidate);
+        } else {
+            detail = QStringLiteral("no discovery of this session found %1; run discover with range=%2")
+                         .arg(endpoint, QUrl(endpoint).host());
+        }
+        reply({}, QStringLiteral("unknown server"), detail);
+        return;
+    }
+    // A server whose logins are unknown gets the chance to refuse by itself.
+    if (!server->auth.isEmpty() && !server->auth.contains(QStringLiteral("Anonymous"))) {
+        reply({}, QStringLiteral("login required"),
+              QStringLiteral("%1 offers no anonymous login (%2); it needs a profile with user and passwordEnv")
+                  .arg(server->endpoint, server->auth.join(QStringLiteral(", "))));
+        return;
+    }
+    name = name.trimmed();
+    if (name.isEmpty())
+        name = defaultSourceName(*server);
+    if (m_profiles.find(name)) {
+        reply({}, QStringLiteral("name in use"),
+              QStringLiteral("a profile is named %1; choose another name").arg(name));
+        return;
+    }
+    openLiveSource(transientProfile(*server, name, securityMode, securityPolicy),
+                   QStringLiteral("discovery"), std::move(reply));
+}
+
+/*!
+    \brief Returns the connection settings for the discovered \a server.
+    \param server A server found by a discover call.
+    \param name Name of the source.
+    \param securityMode Message security mode; empty for the default, which is
+           None when the server offers it, otherwise SignAndEncrypt.
+    \param securityPolicy Security policy; empty accepts any.
+*/
+ServerProfile AgentTools::transientProfile(const DiscoveredServer &server, const QString &name,
+                                           const QString &securityMode, const QString &securityPolicy)
+{
+    ServerProfile profile;
+    profile.name = name;
+    profile.endpoint = server.endpoint;
+    if (!securityMode.isEmpty())
+        profile.securityMode = securityMode;
+    else if (!server.security.isEmpty() && !server.security.contains(QStringLiteral("None")))
+        profile.securityMode = QStringLiteral("SignAndEncrypt");
+    profile.securityPolicy = securityPolicy;
+    return profile;
+}
+
+/*!
+    \brief Returns the source name of \a server when the caller gives none.
+    \param server A server found by a discover call.
+*/
+QString AgentTools::defaultSourceName(const DiscoveredServer &server)
+{
+    return QStringLiteral("%1-%2").arg(server.address).arg(server.port);
+}
+
+/*!
+    \brief Opens the live source of \a profile, or answers with the one already open.
+    \param profile Connection settings; the source gets the profile's name.
+    \param allowedBy "profile" or "discovery", reported by the source.
+    \param reply Receives the server facts or the reason of a failure.
+
+    A connected source answers with its facts again; a lost or failed one is
+    replaced by a new session. A source that fails to connect is removed again.
+*/
+void AgentTools::openLiveSource(const ServerProfile &profile, const QString &allowedBy, Reply reply)
+{
+    const QString name = profile.name;
+    if (AgentSource *existing = source(name)) {
         auto *live = qobject_cast<LiveSource *>(existing);
         if (!live) {
             reply({}, QStringLiteral("name in use"),
-                  QStringLiteral("a snapshot source is named %1; disconnect it first").arg(server));
+                  QStringLiteral("a snapshot source is named %1; disconnect it first").arg(name));
+            return;
+        }
+        if (!sameConnection(live->profile(), profile)) {
+            reply({}, QStringLiteral("name in use"),
+                  QStringLiteral("a source named %1 has another connection; disconnect it first").arg(name));
             return;
         }
         if (live->state() == LiveSource::State::Connected || live->state() == LiveSource::State::Connecting) {
             live->connectToServer(reply);
             return;
         }
-        m_sources.remove(server);
+        m_sources.remove(name);
         live->deleteLater();
     }
-    if (m_pending.contains(server)) {
-        reply({}, QStringLiteral("name in use"), QStringLiteral("a source named %1 is being opened").arg(server));
+    if (m_pending.contains(name)) {
+        reply({}, QStringLiteral("name in use"), QStringLiteral("a source named %1 is being opened").arg(name));
         return;
     }
-    auto *live = new LiveSource(*profile, this);
-    m_sources.insert(server, live);
+    auto *live = new LiveSource(profile, this);
+    live->setAllowedBy(allowedBy);
+    m_sources.insert(name, live);
     const QPointer<AgentTools> self(this);
     const QPointer<LiveSource> guarded(live);
-    live->connectToServer([self, guarded, server, reply](const QJsonObject &result, const QString &error,
-                                                         const QString &detail) {
+    live->connectToServer([self, guarded, name, reply](const QJsonObject &result, const QString &error,
+                                                       const QString &detail) {
         if (!error.isEmpty() && self && guarded && guarded->state() != LiveSource::State::Connected) {
-            if (self->m_sources.value(server) == guarded)
-                self->m_sources.remove(server);
+            if (self->m_sources.value(name) == guarded)
+                self->m_sources.remove(name);
             guarded->deleteLater();
         }
         reply(result, error, detail);
