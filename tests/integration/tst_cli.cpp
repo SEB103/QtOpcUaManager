@@ -131,6 +131,12 @@ private slots:
     void oneShotPasswordNotInOutput();
     /*! The endpoints result keeps its members. */
     void existingCommandsUnchanged();
+    /*! discover prints the servers of a range and exits 0; nothing is connected to. */
+    void discoverFindsFixture();
+    /*! discover refuses an invalid range with exit code 2. */
+    void discoverInvalidRangeExit2();
+    /*! The usage text lists discover. */
+    void usageListsDiscover();
     /*! Ctrl+C (sent as Ctrl+Break) while a one-shot live command waits for the server ends it with exit code 3. */
     void ctrlCDuringLiveCommandIsCancelled();
 
@@ -653,6 +659,32 @@ void CliTest::existingCommandsUnchanged()
     keys.sort();
     QCOMPARE(keys, (QStringList{QStringLiteral("apiVersion"), QStringLiteral("command"),
                                 QStringLiteral("endpoints"), QStringLiteral("outcome")}));
+}
+
+void CliTest::discoverFindsFixture()
+{
+    const CliRun found = run({QStringLiteral("discover"), QStringLiteral("--range"), QStringLiteral("127.0.0.1"),
+                              QStringLiteral("--ports"), QString::number(kPort)});
+    QVERIFY2(found.exitCode == 0, found.err.right(2000).constData());
+    QCOMPARE(found.result.value(QStringLiteral("command")).toString(), QStringLiteral("discover"));
+    QCOMPARE(found.result.value(QStringLiteral("outcome")).toString(), QStringLiteral("Complete"));
+    const QJsonArray servers = found.result.value(QStringLiteral("servers")).toArray();
+    QCOMPARE(servers.size(), 1);
+    QCOMPARE(servers.first().toObject().value(QStringLiteral("endpoint")).toString(), endpoint());
+}
+
+void CliTest::discoverInvalidRangeExit2()
+{
+    const CliRun refused = run({QStringLiteral("discover"), QStringLiteral("--range"), QStringLiteral("999.1.1.1")});
+    QCOMPARE(refused.exitCode, 2);
+    QCOMPARE(refused.result.value(QStringLiteral("error")).toString(), QStringLiteral("invalid arguments"));
+}
+
+void CliTest::usageListsDiscover()
+{
+    const CliRun help = run({QStringLiteral("--help")});
+    QCOMPARE(help.exitCode, 0);
+    QVERIFY(help.out.contains("  discover   "));
 }
 
 void CliTest::fastSnapshotRuns()

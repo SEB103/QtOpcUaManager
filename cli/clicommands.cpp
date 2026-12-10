@@ -727,6 +727,85 @@ struct ToolCall
 
 /*!
  * \internal
+ * \brief Runs \a calls through the agent tools and prints the last result.
+ * \param command Name of the subcommand.
+ * \param profiles The servers the tools may reach.
+ * \param calls Tool calls in order; a failed one ends the command.
+ * \param closing Call made at the end whose answer is not printed; none without a tool.
+ * \return The exit code: 0 complete, 1 incomplete coverage, 2 error, 3 cancelled.
+ */
+int runTools(const QString &command, const Agent::ProfileSet &profiles, const QList<ToolCall> &calls,
+             const ToolCall &closing = {})
+{
+    Agent::AgentTools tools(profiles);
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    QEventLoop loop;
+    bool cancelled = false;
+    CancelRegistry::setTarget(&tools, [cancel, &cancelled, &loop]() {
+        cancel->store(true);
+        cancelled = true;
+        loop.quit();
+    });
+    // A reply can still arrive while the tools are destroyed after a cancel,
+    // when these locals are gone: it writes only to shared state.
+    struct Answer
+    {
+        QJsonObject result;
+        QString error;
+        QString detail;
+    };
+    const auto last = std::make_shared<Answer>();
+    const QPointer<QEventLoop> loopGuard(&loop);
+    const auto call = [&](const ToolCall &toolCall) {
+        const auto answered = std::make_shared<bool>(false);
+        tools.call(toolCall.tool, toolCall.arguments, cancel,
+                   [](double done, double total, const QString &message) {
+                       qInfo().noquote() << QStringLiteral("progress: %1 of %2 %3").arg(done).arg(total).arg(message);
+                   },
+                   [answered, last, loopGuard](const QJsonObject &reply, const QString &replyError,
+                                               const QString &replyDetail) {
+                       *answered = true;
+                       *last = {reply, replyError, replyDetail};
+                       if (loopGuard)
+                           loopGuard->quit();
+                   });
+        if (!*answered && !cancelled)
+            loop.exec();
+        return *answered && last->error.isEmpty();
+    };
+    for (const ToolCall &toolCall : calls) {
+        if (!call(toolCall) || cancelled)
+            break;
+    }
+    CancelRegistry::clearTarget();
+    const QJsonObject printed = last->result;
+    const QString printedError = last->error;
+    const QString printedDetail = last->detail;
+    if (!closing.tool.isEmpty() && !cancelled) {
+        // Close the session cleanly; its answer does not change the result.
+        call(closing);
+    }
+
+    if (cancelled) {
+        printResult(command, QStringLiteral("Cancelled"), {});
+        return Cli::ExitCancelled;
+    }
+    if (!printedError.isEmpty()) {
+        qWarning().noquote() << "error:" << printedError << printedDetail;
+        printResult(command, QStringLiteral("Error"),
+                    {{QStringLiteral("error"), printedError}, {QStringLiteral("detail"), printedDetail}});
+        return Cli::ExitError;
+    }
+    const QJsonValue coverage = printed.value(QStringLiteral("coverage"));
+    const bool incomplete =
+        (coverage.isObject() && !coverage.toObject().value(QStringLiteral("complete")).toBool(true))
+        || !printed.value(QStringLiteral("complete")).toBool(true);
+    printResult(command, incomplete ? QStringLiteral("Incomplete") : QStringLiteral("Complete"), printed);
+    return incomplete ? Cli::ExitIncomplete : Cli::ExitOk;
+}
+
+/*!
+ * \internal
  * \brief Runs \a calls through the agent tools on the source chosen in \a parser and prints the last result.
  * \param command Name of the subcommand.
  * \param parser The parsed command line.
@@ -792,76 +871,54 @@ int runAgentCommand(const QString &command, const QCommandLineParser &parser, co
     }
     profiles.writeDirs += writeDirs;
 
-    Agent::AgentTools tools(profiles);
-    auto cancel = std::make_shared<std::atomic_bool>(false);
-    QEventLoop loop;
-    bool cancelled = false;
-    CancelRegistry::setTarget(&tools, [cancel, &cancelled, &loop]() {
-        cancel->store(true);
-        cancelled = true;
-        loop.quit();
-    });
-    // A reply can still arrive while the tools are destroyed after a cancel,
-    // when these locals are gone: it writes only to shared state.
-    struct Answer
-    {
-        QJsonObject result;
-        QString error;
-        QString detail;
-    };
-    const auto last = std::make_shared<Answer>();
-    const QPointer<QEventLoop> loopGuard(&loop);
-    const auto call = [&](const ToolCall &toolCall, bool withSource) {
-        QJsonObject arguments = toolCall.arguments;
-        if (withSource)
-            arguments.insert(QStringLiteral("source"), source);
-        const auto answered = std::make_shared<bool>(false);
-        tools.call(toolCall.tool, arguments, cancel,
-                   [](double done, double total, const QString &message) {
-                       qInfo().noquote() << QStringLiteral("progress: %1 of %2 %3").arg(done).arg(total).arg(message);
-                   },
-                   [answered, last, loopGuard](const QJsonObject &reply, const QString &replyError,
-                                               const QString &replyDetail) {
-                       *answered = true;
-                       *last = {reply, replyError, replyDetail};
-                       if (loopGuard)
-                           loopGuard->quit();
-                   });
-        if (!*answered && !cancelled)
-            loop.exec();
-        return *answered && last->error.isEmpty();
-    };
-    bool ok = call(open, false);
-    for (const ToolCall &toolCall : calls) {
-        if (!ok || cancelled)
-            break;
-        ok = call(toolCall, true);
+    QList<ToolCall> all{open};
+    for (ToolCall toolCall : calls) {
+        toolCall.arguments.insert(QStringLiteral("source"), source);
+        all.append(toolCall);
     }
-    CancelRegistry::clearTarget();
-    const QJsonObject printed = last->result;
-    const QString printedError = last->error;
-    const QString printedDetail = last->detail;
-    if (live && !cancelled) {
-        // Close the session cleanly; its answer does not change the result.
-        call({QStringLiteral("disconnect"), {}}, true);
-    }
+    ToolCall closing;
+    if (live)
+        closing = {QStringLiteral("disconnect"), {{QStringLiteral("source"), source}}};
+    return runTools(command, profiles, all, closing);
+}
 
-    if (cancelled) {
-        printResult(command, QStringLiteral("Cancelled"), {});
-        return Cli::ExitCancelled;
-    }
-    if (!printedError.isEmpty()) {
-        qWarning().noquote() << "error:" << printedError << printedDetail;
-        printResult(command, QStringLiteral("Error"),
-                    {{QStringLiteral("error"), printedError}, {QStringLiteral("detail"), printedDetail}});
-        return Cli::ExitError;
-    }
-    const QJsonValue coverage = printed.value(QStringLiteral("coverage"));
-    const bool incomplete =
-        (coverage.isObject() && !coverage.toObject().value(QStringLiteral("complete")).toBool(true))
-        || !printed.value(QStringLiteral("complete")).toBool(true);
-    printResult(command, incomplete ? QStringLiteral("Incomplete") : QStringLiteral("Complete"), printed);
-    return incomplete ? Cli::ExitIncomplete : Cli::ExitOk;
+/*!
+ * \internal
+ * \brief Runs the \c discover subcommand with \a arguments.
+ * \param arguments Program name and the options of the command.
+ *
+ * Without \c --range the local networks of this PC are searched. Found servers
+ * are only listed; no session is opened.
+ */
+int runDiscover(const QStringList &arguments)
+{
+    const QString command = QStringLiteral("discover");
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Finds OPC UA servers in the local network or a given range.\n"
+                       "Scan only networks whose owner allows it."));
+    const QCommandLineOption range(
+        QStringLiteral("range"),
+        QStringLiteral("IPv4 addresses to search: 192.168.1.0/24, 192.168.1.1-254 or a "
+                       "single address (default: the networks of this PC)."),
+        QStringLiteral("range"));
+    const QCommandLineOption ports(QStringLiteral("ports"),
+                                   QStringLiteral("TCP ports, e.g. 4840,48010-48012 (default 4840)."),
+                                   QStringLiteral("ports"));
+    const QCommandLineOption log(QStringLiteral("log"), QStringLiteral("Also write the log lines to this file."),
+                                 QStringLiteral("file"));
+    parser.addOptions({range, ports, log});
+    if (const int code = parse(parser, arguments, command); code >= 0)
+        return code;
+    if (const QString error = openLog(parser, log); !error.isEmpty())
+        return fail(command, error);
+    AppPaths::instance().initialize();
+    QJsonObject toolArguments;
+    if (parser.isSet(range))
+        toolArguments.insert(QStringLiteral("range"), parser.value(range));
+    if (parser.isSet(ports))
+        toolArguments.insert(QStringLiteral("ports"), parser.value(ports));
+    return runTools(command, {}, {{QStringLiteral("discover"), toolArguments}});
 }
 
 /*!
@@ -1047,6 +1104,7 @@ QByteArray usage()
         "  diff       Compare two snapshot files by namespace URI.\n"
         "  twin       Write a static twin project that serves a snapshot.\n"
         "  mcp        Run the read-only MCP server for AI agents over stdio.\n"
+        "  discover   Find OPC UA servers in the local network or a given range.\n"
         "  find       Find nodes by name or path pattern (server, profile or snapshot).\n"
         "  describe   Describe one node: attributes, members, properties.\n"
         "  describe-type  Describe a DataType: fields, layout, instances.\n"
@@ -1105,6 +1163,8 @@ int Cli::run(const QStringList &arguments)
         return runTwin(subArguments);
     if (command == QLatin1String("mcp"))
         return runMcp(subArguments);
+    if (command == QLatin1String("discover"))
+        return runDiscover(subArguments);
     if (command == QLatin1String("find"))
         return runFind(subArguments);
     if (command == QLatin1String("describe"))
