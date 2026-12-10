@@ -576,6 +576,16 @@ void TwinRuntimeTest::twinSnapshotDiffsOnlyBySimplifications()
     QVERIFY(snapshot.waitForFinished(120000));
     QVERIFY2(snapshot.exitCode() == 0, snapshot.readAllStandardOutput().constData());
 
+    // The twin hands its type dictionary to a snapshot as the source does.
+    QFile file(twinSnapshot);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonArray dictionaries = QJsonDocument::fromJson(file.readAll()).object()
+                                        .value(QStringLiteral("typeDictionaries")).toArray();
+    QCOMPARE(dictionaries.size(), 3);
+    QVERIFY(std::any_of(dictionaries.cbegin(), dictionaries.cend(), [](const QJsonValue &node) {
+        return node.toObject().value(QStringLiteral("descriptionOf")).toArray().contains(kPanelEncoding);
+    }));
+
     QProcess diff;
     diff.start(QStringLiteral(OPCUA_CLI_PATH), {QStringLiteral("diff"), m_snapshot, twinSnapshot});
     QVERIFY(diff.waitForFinished(60000));

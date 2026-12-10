@@ -40,7 +40,25 @@ private slots:
     /*! Browse and attribute outcomes are compared only between two version 2 files. */
     void diffComparesOutcomesOnlyWhenBothHaveThem();
 
+    /*! Dictionary bytes and description references are compared; node counts stay the captured nodes. */
+    void comparesTypeDictionaries();
+
+    /*! The same dictionary under another namespace index is the same dictionary. */
+    void dictionaryUnderAnotherNamespaceIndex();
+
+    /*! A snapshot without the member says nothing about the dictionaries. */
+    void oneSideWithoutDictionaries();
+
+    /*! A dictionary that one side also captured as a node is matched once. */
+    void dictionaryAlsoCapturedAsNode();
+
 private:
+    /*! Returns a dictionary and its description in namespace \a ns, as the member lists them. */
+    static QJsonArray dictionaries(int ns, const QString &data, const QStringList &descriptionOf);
+
+    /*! Returns \a base with the type dictionaries \a nodes. */
+    static LoadedSnapshot withDictionaries(LoadedSnapshot base, const QJsonArray &nodes);
+
     /*! Returns a snapshot with \a uris whose nodes are \a nodes. */
     static LoadedSnapshot snapshot(const QStringList &uris, const QList<QJsonObject> &nodes);
 
@@ -73,6 +91,40 @@ QJsonObject SnapshotDiffTest::variable(const QString &nodeId, const QString &nam
                                   {QStringLiteral("name"), QStringLiteral("T")}}},
                      {QStringLiteral("valueRank"), valueRank}}},
     };
+}
+
+QJsonArray SnapshotDiffTest::dictionaries(int ns, const QString &data,
+                                          const QStringList &descriptionOf)
+{
+    const QString prefix = QStringLiteral("ns=%1;").arg(ns);
+    QJsonObject dictionary = variable(prefix + QStringLiteral("i=9"), QStringLiteral("Dict"),
+                                      QStringLiteral("ns=0;i=15"));
+    dictionary.insert(QStringLiteral("parentNodeId"), QStringLiteral("ns=0;i=93"));
+    QJsonObject attributes = dictionary.value(QStringLiteral("variable")).toObject();
+    attributes.insert(QStringLiteral("value"),
+                      QJsonObject{{QStringLiteral("variantType"), QStringLiteral("ByteString")},
+                                  {QStringLiteral("data"), data}});
+    dictionary.insert(QStringLiteral("variable"), attributes);
+    QJsonObject description = variable(prefix + QStringLiteral("s=ST_X"), QStringLiteral("ST_X"),
+                                       QStringLiteral("ns=0;i=12"));
+    description.insert(QStringLiteral("parentNodeId"), prefix + QStringLiteral("i=9"));
+    if (!descriptionOf.isEmpty())
+        description.insert(QStringLiteral("descriptionOf"), QJsonArray::fromStringList(descriptionOf));
+    QJsonArray nodes{dictionary, description};
+    for (qsizetype i = 0; i < nodes.size(); ++i) {
+        QJsonObject node = nodes.at(i).toObject();
+        node.insert(QStringLiteral("browseName"),
+                    QJsonObject{{QStringLiteral("namespaceIndex"), ns},
+                                {QStringLiteral("name"), node.value(QStringLiteral("displayName"))}});
+        nodes.replace(i, node);
+    }
+    return nodes;
+}
+
+LoadedSnapshot SnapshotDiffTest::withDictionaries(LoadedSnapshot base, const QJsonArray &nodes)
+{
+    base.header.insert(QStringLiteral("typeDictionaries"), nodes);
+    return base;
 }
 
 void SnapshotDiffTest::identicalSnapshotsHaveNoDifferences()
@@ -238,6 +290,96 @@ void SnapshotDiffTest::diffComparesOutcomesOnlyWhenBothHaveThem()
     LoadedSnapshot v1Good = snapshot(uris, {good});
     v1Good.header.insert(QStringLiteral("formatVersion"), 1);
     QVERIFY(diffSnapshots(v1Good, v2Failed).changed.isEmpty());
+}
+
+void SnapshotDiffTest::comparesTypeDictionaries()
+{
+    const QStringList uris{QStringLiteral("http://opcfoundation.org/UA/"), QStringLiteral("urn:a")};
+    const LoadedSnapshot base = snapshot(
+        uris, {variable(QStringLiteral("ns=1;s=X"), QStringLiteral("X"), QStringLiteral("i=12"))});
+    const LoadedSnapshot left = withDictionaries(
+        base, dictionaries(1, QStringLiteral("AQ=="), {QStringLiteral("ns=1;i=7")}));
+    const LoadedSnapshot right = withDictionaries(
+        base, dictionaries(1, QStringLiteral("Ag=="), {QStringLiteral("ns=1;i=8")}));
+
+    const SnapshotDiffResult diff = diffSnapshots(left, right);
+    QCOMPARE(diff.leftNodes, 1);
+    QCOMPARE(diff.rightNodes, 1);
+    QCOMPARE(diff.changed.size(), 2);
+    QCOMPARE(diff.changed.at(0).key, QStringLiteral("nsu=urn:a;i=9"));
+    QCOMPARE(diff.changed.at(0).fields.size(), 1);
+    QCOMPARE(diff.changed.at(0).fields.first().field, QStringLiteral("variable.value.data"));
+    QCOMPARE(diff.changed.at(1).fields.size(), 1);
+    QCOMPARE(diff.changed.at(1).fields.first().field, QStringLiteral("descriptionOf"));
+    QCOMPARE(diff.changed.at(1).fields.first().left,
+             QJsonValue(QJsonArray{QStringLiteral("nsu=urn:a;i=7")}));
+
+    // A server without dictionaries differs from one that has some.
+    const SnapshotDiffResult gone = diffSnapshots(left, withDictionaries(base, {}));
+    QCOMPARE(gone.onlyLeft.size(), 2);
+    QVERIFY(gone.changed.isEmpty());
+}
+
+void SnapshotDiffTest::dictionaryUnderAnotherNamespaceIndex()
+{
+    const QString ua = QStringLiteral("http://opcfoundation.org/UA/");
+    const LoadedSnapshot left = withDictionaries(
+        snapshot({ua, QStringLiteral("urn:x"), QStringLiteral("urn:y"), QStringLiteral("urn:z"),
+                  QStringLiteral("urn:a")}, {}),
+        dictionaries(4, QStringLiteral("AQ=="),
+                     {QStringLiteral("ns=4;i=7"), QStringLiteral("ns=4;i=8")}));
+    // The order of the references says nothing either.
+    const LoadedSnapshot right = withDictionaries(
+        snapshot({ua, QStringLiteral("urn:x"), QStringLiteral("urn:a")}, {}),
+        dictionaries(2, QStringLiteral("AQ=="),
+                     {QStringLiteral("ns=2;i=8"), QStringLiteral("ns=2;i=7")}));
+
+    const SnapshotDiffResult diff = diffSnapshots(left, right);
+    QVERIFY(diff.onlyLeft.isEmpty());
+    QVERIFY(diff.onlyRight.isEmpty());
+    QVERIFY2(diff.changed.isEmpty(),
+             diff.changed.isEmpty() ? "" : qPrintable(diff.changed.first().fields.first().field));
+}
+
+void SnapshotDiffTest::oneSideWithoutDictionaries()
+{
+    const QStringList uris{QStringLiteral("http://opcfoundation.org/UA/"), QStringLiteral("urn:a")};
+    const LoadedSnapshot base = snapshot(uris, {});
+    const LoadedSnapshot with = withDictionaries(
+        base, dictionaries(1, QStringLiteral("AQ=="), {QStringLiteral("ns=1;i=7")}));
+    for (const SnapshotDiffResult &diff : {diffSnapshots(with, base), diffSnapshots(base, with)}) {
+        QVERIFY(diff.onlyLeft.isEmpty());
+        QVERIFY(diff.onlyRight.isEmpty());
+        QVERIFY(diff.changed.isEmpty());
+    }
+}
+
+void SnapshotDiffTest::dictionaryAlsoCapturedAsNode()
+{
+    const QStringList uris{QStringLiteral("http://opcfoundation.org/UA/"), QStringLiteral("urn:a")};
+    const QJsonArray nodes =
+        dictionaries(1, QStringLiteral("AQ=="), {QStringLiteral("ns=1;i=7")});
+    // Captured nodes do not say what they describe, and may come without values.
+    QJsonObject captured = variable(QStringLiteral("ns=1;s=ST_X"), QStringLiteral("ST_X"),
+                                    QStringLiteral("ns=0;i=12"));
+    captured.insert(QStringLiteral("parentNodeId"), QStringLiteral("ns=1;i=9"));
+    const LoadedSnapshot whole =
+        withDictionaries(snapshot(uris, {variable(QStringLiteral("ns=1;i=9"), QStringLiteral("Dict"),
+                                                  QStringLiteral("ns=0;i=15")),
+                                         captured}),
+                         nodes);
+    const LoadedSnapshot part = withDictionaries(snapshot(uris, {}), nodes);
+
+    const SnapshotDiffResult diff = diffSnapshots(whole, part);
+    QCOMPARE(diff.leftNodes, 2);
+    QCOMPARE(diff.rightNodes, 0);
+    QVERIFY(diff.onlyLeft.isEmpty());
+    QVERIFY(diff.onlyRight.isEmpty());
+    QVERIFY(diff.changed.isEmpty());
+
+    const LoadedSnapshot changed = withDictionaries(
+        snapshot(uris, {}), dictionaries(1, QStringLiteral("Ag=="), {QStringLiteral("ns=1;i=7")}));
+    QCOMPARE(diffSnapshots(whole, changed).changed.size(), 1);
 }
 
 QTEST_GUILESS_MAIN(SnapshotDiffTest)

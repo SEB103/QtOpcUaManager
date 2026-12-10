@@ -27,6 +27,10 @@
     \c attributeErrors. Browse paths, timestamps and DataType names are not
     compared: paths follow from the parents, timestamps change with every
     read, and names follow from the DataType ids.
+
+    When both snapshots say which type dictionaries their server has, the
+    dictionary nodes are compared like the captured ones, with their
+    \c descriptionOf references.
 */
 
 namespace {
@@ -75,6 +79,22 @@ FieldReader nodeIdMember(const QString &path)
 
 /*!
  * \internal
+ * \brief Returns the \c descriptionOf ids of a node in uriNodeKey() form, sorted, or undefined.
+ */
+QJsonValue descriptionOf(const QJsonObject &node, const QStringList &uris)
+{
+    const QJsonValue value = node.value(QStringLiteral("descriptionOf"));
+    if (!value.isArray())
+        return value;
+    QStringList keys;
+    for (const QJsonValue &id : value.toArray())
+        keys.append(uriNodeKey(id.toString(), uris));
+    keys.sort();
+    return QJsonArray::fromStringList(keys);
+}
+
+/*!
+ * \internal
  * \brief Returns the URI of the browse-name namespace of a node, or undefined.
  */
 QJsonValue browseNameNamespace(const QJsonObject &node, const QStringList &uris)
@@ -110,6 +130,7 @@ const QList<std::pair<QString, FieldReader>> &comparedFields()
         {QStringLiteral("variable.userAccessLevel"),
          plain(QStringLiteral("variable.userAccessLevel"))},
         {QStringLiteral("attributeErrors"), plain(QStringLiteral("attributeErrors"))},
+        {QStringLiteral("descriptionOf"), descriptionOf},
     };
     return fields;
 }
@@ -125,6 +146,30 @@ QHash<QString, qsizetype> indexByKey(const QList<QJsonObject> &nodes, const QStr
     for (qsizetype i = 0; i < nodes.size(); ++i)
         index.insert(uriNodeKey(nodes.at(i).value(QStringLiteral("nodeId")).toString(), uris), i);
     return index;
+}
+
+/*!
+ * \internal
+ * \brief Returns the nodes of \a snapshot and of its type dictionaries.
+ *
+ * A dictionary node that was also captured appears once, as the dictionaries
+ * list it: always with its value, and with the encodings it describes.
+ */
+QList<QJsonObject> withDictionaries(const AddressSpaceSnapshot::LoadedSnapshot &snapshot)
+{
+    QList<QJsonObject> nodes = snapshot.nodes;
+    const QHash<QString, qsizetype> index = indexByKey(nodes, snapshot.namespaceUris);
+    for (const QJsonValue &entry :
+         snapshot.header.value(QStringLiteral("typeDictionaries")).toArray()) {
+        const QJsonObject node = entry.toObject();
+        const qsizetype at = index.value(
+            uriNodeKey(node.value(QStringLiteral("nodeId")).toString(), snapshot.namespaceUris), -1);
+        if (at >= 0)
+            nodes[at] = node;
+        else
+            nodes.append(node);
+    }
+    return nodes;
 }
 
 /*!
@@ -245,6 +290,9 @@ QString uriNodeKey(const QString &nodeId, const QStringList &namespaceUris)
     \brief Compares \a left with \a right node by node.
     \param left First snapshot, e.g. of the PLC.
     \param right Second snapshot, e.g. of its clone.
+
+    The type dictionaries take part when both snapshots hold them; the node
+    counts are those of the captured nodes.
 */
 SnapshotDiffResult diffSnapshots(const AddressSpaceSnapshot::LoadedSnapshot &left,
                                  const AddressSpaceSnapshot::LoadedSnapshot &right)
@@ -252,14 +300,18 @@ SnapshotDiffResult diffSnapshots(const AddressSpaceSnapshot::LoadedSnapshot &lef
     SnapshotDiffResult result;
     result.leftNodes = int(left.nodes.size());
     result.rightNodes = int(right.nodes.size());
-    const QHash<QString, qsizetype> rightIndex = indexByKey(right.nodes, right.namespaceUris);
+    const QString key = QStringLiteral("typeDictionaries");
+    const bool dictionaries = left.header.contains(key) && right.header.contains(key);
+    const QList<QJsonObject> leftNodes = dictionaries ? withDictionaries(left) : left.nodes;
+    const QList<QJsonObject> rightNodes = dictionaries ? withDictionaries(right) : right.nodes;
+    const QHash<QString, qsizetype> rightIndex = indexByKey(rightNodes, right.namespaceUris);
     const auto version = [](const AddressSpaceSnapshot::LoadedSnapshot &snapshot) {
         return snapshot.header.value(QStringLiteral("formatVersion")).toInt();
     };
     const bool compareOutcomes = version(left) >= 2 && version(right) >= 2;
     QSet<QString> matched;
 
-    for (const QJsonObject &node : left.nodes) {
+    for (const QJsonObject &node : leftNodes) {
         SnapshotNodeDiff entry;
         entry.leftNodeId = node.value(QStringLiteral("nodeId")).toString();
         entry.key = uriNodeKey(entry.leftNodeId, left.namespaceUris);
@@ -270,14 +322,14 @@ SnapshotDiffResult diffSnapshots(const AddressSpaceSnapshot::LoadedSnapshot &lef
             continue;
         }
         matched.insert(entry.key);
-        const QJsonObject &rightNode = right.nodes.at(other.value());
+        const QJsonObject &rightNode = rightNodes.at(other.value());
         entry.rightNodeId = rightNode.value(QStringLiteral("nodeId")).toString();
         entry.fields = differences(node, left.namespaceUris, rightNode, right.namespaceUris,
                                    compareOutcomes);
         if (!entry.fields.isEmpty())
             result.changed.append(entry);
     }
-    for (const QJsonObject &node : right.nodes) {
+    for (const QJsonObject &node : rightNodes) {
         SnapshotNodeDiff entry;
         entry.rightNodeId = node.value(QStringLiteral("nodeId")).toString();
         entry.key = uriNodeKey(entry.rightNodeId, right.namespaceUris);
