@@ -301,6 +301,7 @@ QJsonObject LiveSource::status() const
             {QStringLiteral("kind"), kind()},
             {QStringLiteral("endpoint"), m_profile.endpoint},
             {QStringLiteral("role"), m_profile.role},
+            {QStringLiteral("allowedBy"), m_allowedBy},
             {QStringLiteral("state"), QString::fromLatin1(states[int(m_state)])},
             {QStringLiteral("root"), rootNodeId()},
             {QStringLiteral("cachedNodes"), int(m_cache.nodes.size())}};
@@ -723,6 +724,7 @@ QJsonObject LiveSource::facts() const
     result.insert(QStringLiteral("kind"), kind());
     result.insert(QStringLiteral("endpoint"), m_profile.endpoint);
     result.insert(QStringLiteral("role"), m_profile.role);
+    result.insert(QStringLiteral("allowedBy"), m_allowedBy);
     result.insert(QStringLiteral("root"), rootNodeId());
     result.insert(QStringLiteral("security"),
                   QJsonObject{{QStringLiteral("mode"), m_connection.securityMode},

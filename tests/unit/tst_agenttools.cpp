@@ -10,12 +10,25 @@
 #include "agent/agenttools.h"
 #include "agent/mcpserver.h"
 #include "core/apppaths.h"
+#include "core/networkscanresult.h"
 #include "twintestdocument.h"
 
 using namespace Agent;
 using namespace TwinTest;
 
 namespace {
+
+QStringList g_log; //!< Lines captured by captureLog().
+
+/*!
+ * \internal
+ * \brief Keeps \a message for the secret checks.
+ * \param message Message text.
+ */
+void captureLog(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    g_log.append(message);
+}
 
 const QString kV = QStringLiteral("ns=2;s=|var|PLC 1.App.V");
 const QString kCount = QStringLiteral("ns=2;s=|var|PLC 1.App.V.Count");
@@ -133,6 +146,40 @@ private slots:
     void writePathRefusesDataDirOutsideExports();
     /*! servers lists the profiles without password values. */
     void serversListsProfilesWithoutSecrets();
+    /*! Clients see the discover tool with its optional arguments. */
+    void toolListHasDiscover();
+    /*! A scan of more than 4096 address/port pairs is refused before it starts. */
+    void discoverRejectsOversizedRange();
+    /*! A range or port list that cannot be parsed is refused. */
+    void discoverRejectsBadInput();
+    /*! connect needs exactly one of server, candidate and endpoint. */
+    void connectNeedsExactlyOneTarget();
+    /*! An endpoint or number no discovery returned is refused with a hint. */
+    void connectRefusesUndiscovered();
+    /*! A discovered server without anonymous login is not connected to. */
+    void connectLoginRequiredWithoutAnonymous();
+    /*! The name of a profile cannot be given to a discovered server. */
+    void connectNameCollidesWithProfile();
+    /*! Only the known security modes are accepted. */
+    void connectRejectsUnknownSecurityMode();
+    /*! A discovered server connects anonymously, unsecured only when it offers that. */
+    void transientProfileDefaults();
+    /*! remember and login arguments are refused unless they belong together. */
+    void connectChecksRememberArguments();
+    /*! Only environment variables meant for OPC UA passwords can be named by the agent. */
+    void connectRefusesForeignPasswordVariable();
+    /*! The password variable of one server is not sent to another one. */
+    void connectRefusesPasswordVariableOfOtherServer();
+    /*! An argument connect does not have, such as a password, is refused. */
+    void connectRefusesUnknownArgument();
+    /*! A password passed by mistake does not reach the log. */
+    void misplacedPasswordIsNotLogged();
+    /*! The hint for an unknown endpoint names its port; a host name is no range. */
+    void undiscoveredHintIsUsable();
+    /*! A security policy without a mode asks for a secured session. */
+    void policyImpliesSecuredMode();
+    /*! The refusal of a server that needs a login names its profile. */
+    void loginRequiredNamesProfile();
 
 private:
     /*!
@@ -159,6 +206,18 @@ private:
      * \return The file's path.
      */
     QString smallSnapshot(const QString &fileName);
+    /*!
+     * \brief Makes one server at 10.9.0.1:4840 the only discovered candidate.
+     * \param auth Its user token types, as the scanner reports them.
+     */
+    void discovered(const QString &auth);
+    /*!
+     * \brief Checks that connect with \a arguments fails with \a error.
+     * \param arguments Arguments of connect.
+     * \param error Expected error.
+     * \param detail Text the answer must contain.
+     */
+    void connectFails(const QJsonObject &arguments, const QByteArray &error, const QByteArray &detail = {});
 
     QTemporaryDir m_dir;                         //!< Snapshot and export files.
     std::unique_ptr<McpServer> m_server;         //!< Protocol under test.
@@ -452,6 +511,279 @@ void AgentToolsTest::serversListsProfilesWithoutSecrets()
     QVERIFY2(text.contains(QStringLiteral("test-plc")), qPrintable(text));
     QVERIFY2(!text.contains(QStringLiteral("topsecret-value")), qPrintable(text));
     QCOMPARE(servers.value(QStringLiteral("sources")).toArray().size(), 0);
+}
+
+void AgentToolsTest::toolListHasDiscover()
+{
+    const int id = m_nextId++;
+    m_server->handleLine(QJsonDocument(QJsonObject{{QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                                                   {QStringLiteral("id"), id},
+                                                   {QStringLiteral("method"), QStringLiteral("tools/list")}})
+                             .toJson(QJsonDocument::Compact));
+    QTRY_VERIFY(!responseTo(id).isEmpty());
+    const QJsonArray tools = responseTo(id).value(QStringLiteral("result")).toObject()
+                                 .value(QStringLiteral("tools")).toArray();
+    QJsonObject discover;
+    for (const QJsonValue &tool : tools) {
+        if (tool.toObject().value(QStringLiteral("name")).toString() == QLatin1String("discover"))
+            discover = tool.toObject();
+    }
+    QVERIFY(!discover.isEmpty());
+    const QJsonObject inputSchema = discover.value(QStringLiteral("inputSchema")).toObject();
+    QCOMPARE(inputSchema.value(QStringLiteral("properties")).toObject().keys(),
+             (QStringList{QStringLiteral("ports"), QStringLiteral("range")}));
+    QVERIFY(!inputSchema.contains(QStringLiteral("required")));
+}
+
+void AgentToolsTest::discoverRejectsOversizedRange()
+{
+    // 1022 addresses and 5 ports are each allowed, but not their 5110 pairs.
+    const QJsonObject pairs = callTool(QStringLiteral("discover"),
+                                       {{QStringLiteral("range"), QStringLiteral("10.0.0.0/22")},
+                                        {QStringLiteral("ports"), QStringLiteral("4840-4844")}});
+    QVERIFY(pairs.value(QStringLiteral("isError")).toBool());
+    const QByteArray text = QJsonDocument(pairs).toJson(QJsonDocument::Compact);
+    QVERIFY2(text.contains("limit exceeded"), text.constData());
+    QVERIFY2(text.contains("5110") && text.contains("4096"), text.constData());
+    QVERIFY(callTool(QStringLiteral("discover"), {{QStringLiteral("range"), QStringLiteral("10.0.0.0/16")}})
+                .value(QStringLiteral("isError"))
+                .toBool());
+}
+
+void AgentToolsTest::discoverRejectsBadInput()
+{
+    const QList<QJsonObject> inputs{
+        {{QStringLiteral("range"), QStringLiteral("127.0.0.1")}, {QStringLiteral("ports"), QStringLiteral("abc")}},
+        {{QStringLiteral("range"), QStringLiteral("999.1.1.1")}},
+        {{QStringLiteral("range"), 5}}};
+    for (const QJsonObject &arguments : inputs) {
+        const QJsonObject result = callTool(QStringLiteral("discover"), arguments);
+        const QByteArray text = QJsonDocument(result).toJson(QJsonDocument::Compact);
+        QVERIFY2(result.value(QStringLiteral("isError")).toBool(), text.constData());
+        QVERIFY2(text.contains("invalid arguments"), text.constData());
+    }
+}
+
+void AgentToolsTest::discovered(const QString &auth)
+{
+    NetworkScanResult row;
+    row.address = QStringLiteral("10.9.0.1");
+    row.port = 4840;
+    row.status = NetworkScanStatus::OpcUa;
+    row.securitySummary = QStringLiteral("None");
+    row.authSummary = auth;
+    m_tools->discovery().replace({row});
+}
+
+void AgentToolsTest::connectFails(const QJsonObject &arguments, const QByteArray &error, const QByteArray &detail)
+{
+    const QJsonObject result = callTool(QStringLiteral("connect"), arguments);
+    const QByteArray text = QJsonDocument(result).toJson(QJsonDocument::Compact);
+    QVERIFY2(result.value(QStringLiteral("isError")).toBool(), text.constData());
+    QVERIFY2(text.contains(error), text.constData());
+    QVERIFY2(text.contains(detail), text.constData());
+}
+
+void AgentToolsTest::connectNeedsExactlyOneTarget()
+{
+    discovered(QStringLiteral("Anonymous"));
+    const QByteArray rule = "exactly one of server, candidate, endpoint";
+    connectFails({}, "invalid arguments", rule);
+    connectFails({{QStringLiteral("server"), QStringLiteral("test-plc")}, {QStringLiteral("candidate"), 1}},
+                 "invalid arguments", rule);
+    connectFails({{QStringLiteral("candidate"), 1},
+                  {QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.0.1:4840")}},
+                 "invalid arguments", rule);
+    // A profile fixes its own name and security.
+    connectFails({{QStringLiteral("server"), QStringLiteral("test-plc")},
+                  {QStringLiteral("name"), QStringLiteral("other")}},
+                 "invalid arguments");
+}
+
+void AgentToolsTest::connectRefusesUndiscovered()
+{
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.9.9:4840")}}, "unknown server",
+                 "range=10.9.9.9");
+    connectFails({{QStringLiteral("candidate"), 1}}, "unknown server", "discover");
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 2}}, "unknown server");
+    // Another port of a discovered host was not discovered.
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.0.1:4841")}}, "unknown server");
+    QVERIFY(ok(QStringLiteral("servers")).value(QStringLiteral("sources")).toArray().isEmpty());
+}
+
+void AgentToolsTest::connectLoginRequiredWithoutAnonymous()
+{
+    discovered(QStringLiteral("Username"));
+    connectFails({{QStringLiteral("candidate"), 1}}, "login required", "passwordEnv");
+}
+
+void AgentToolsTest::connectNameCollidesWithProfile()
+{
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("test-plc")}},
+                 "name in use");
+    ok(QStringLiteral("snapshot_open"), {{QStringLiteral("path"), smallSnapshot(QStringLiteral("c.uasnapshot.json"))},
+                                         {QStringLiteral("name"), QStringLiteral("10.9.0.1-4840")}});
+    connectFails({{QStringLiteral("candidate"), 1}}, "name in use");
+}
+
+void AgentToolsTest::connectRejectsUnknownSecurityMode()
+{
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("securityMode"), QStringLiteral("Encrypt")}},
+                 "invalid arguments", "securityMode");
+}
+
+void AgentToolsTest::transientProfileDefaults()
+{
+    DiscoveredServer server;
+    server.endpoint = QStringLiteral("opc.tcp://10.9.0.1:4840");
+    server.address = QStringLiteral("10.9.0.1");
+    server.port = 4840;
+    server.security = {QStringLiteral("Basic256Sha256")};
+    QCOMPARE(AgentTools::defaultSourceName(server), QStringLiteral("10.9.0.1-4840"));
+    const ServerProfile secured = AgentTools::transientProfile(server, QStringLiteral("x"), {}, {});
+    QCOMPARE(secured.name, QStringLiteral("x"));
+    QCOMPARE(secured.endpoint, server.endpoint);
+    QCOMPARE(secured.securityMode, QStringLiteral("SignAndEncrypt"));
+    QVERIFY(secured.securityPolicy.isEmpty());
+    QCOMPARE(secured.role, QStringLiteral("plc"));
+    QCOMPARE(secured.auth, QStringLiteral("anonymous"));
+    QVERIFY(secured.root.isEmpty());
+
+    server.security = {QStringLiteral("None"), QStringLiteral("Basic256Sha256")};
+    QCOMPARE(AgentTools::transientProfile(server, QStringLiteral("x"), {}, {}).securityMode, QStringLiteral("None"));
+    const ServerProfile chosen = AgentTools::transientProfile(server, QStringLiteral("x"), QStringLiteral("Sign"),
+                                                              QStringLiteral("Basic256Sha256"));
+    QCOMPARE(chosen.securityMode, QStringLiteral("Sign"));
+    QCOMPARE(chosen.securityPolicy, QStringLiteral("Basic256Sha256"));
+}
+
+void AgentToolsTest::connectChecksRememberArguments()
+{
+    discovered(QStringLiteral("Anonymous"));
+    const QJsonObject candidate{{QStringLiteral("candidate"), 1}};
+    const auto with = [&candidate](const QJsonObject &more) {
+        QJsonObject arguments = candidate;
+        for (auto it = more.begin(); it != more.end(); ++it)
+            arguments.insert(it.key(), it.value());
+        return arguments;
+    };
+    const QJsonObject login{{QStringLiteral("user"), QStringLiteral("hmi")},
+                            {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_TEST_PW")}};
+    connectFails(with({{QStringLiteral("remember"), true}}), "invalid arguments", "name");
+    connectFails(with(login), "invalid arguments", "remember");
+    connectFails(with({{QStringLiteral("remember"), true}, {QStringLiteral("name"), QStringLiteral("x")},
+                       {QStringLiteral("user"), QStringLiteral("hmi")}}),
+                 "invalid arguments", "passwordEnv");
+    connectFails(with({{QStringLiteral("remember"), true}, {QStringLiteral("name"), QStringLiteral("x")},
+                       {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_TEST_PW")}}),
+                 "invalid arguments", "user");
+    connectFails({{QStringLiteral("server"), QStringLiteral("test-plc")}, {QStringLiteral("remember"), true}},
+                 "invalid arguments", "remember");
+    connectFails(with({{QStringLiteral("remember"), QStringLiteral("yes")}}), "invalid arguments", "remember");
+}
+
+void AgentToolsTest::connectRefusesForeignPasswordVariable()
+{
+    discovered(QStringLiteral("Username"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("x")},
+                  {QStringLiteral("remember"), true}, {QStringLiteral("user"), QStringLiteral("hmi")},
+                  {QStringLiteral("passwordEnv"), QStringLiteral("GITHUB_TOKEN")}},
+                 "invalid arguments", "OPCUA_");
+}
+
+void AgentToolsTest::connectRefusesPasswordVariableOfOtherServer()
+{
+    ProfileSet profiles;
+    ServerProfile other;
+    other.name = QStringLiteral("other-plc");
+    other.endpoint = QStringLiteral("opc.tcp://10.9.0.9:4840");
+    other.auth = QStringLiteral("username");
+    other.user = QStringLiteral("hmi");
+    other.passwordEnv = QStringLiteral("OPCUA_OTHER_PW");
+    profiles.profiles.append(other);
+    AgentTools tools(profiles);
+    NetworkScanResult row;
+    row.address = QStringLiteral("10.9.0.1");
+    row.port = 4840;
+    row.status = NetworkScanStatus::OpcUa;
+    row.authSummary = QStringLiteral("Username");
+    tools.discovery().replace({row});
+    QString error;
+    QString detail;
+    tools.call(QStringLiteral("connect"),
+               {{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("x")},
+                {QStringLiteral("remember"), true}, {QStringLiteral("user"), QStringLiteral("hmi")},
+                {QStringLiteral("passwordEnv"), QStringLiteral("OPCUA_OTHER_PW")}},
+               [&error, &detail](const QJsonObject &, const QString &e, const QString &d) {
+                   error = e;
+                   detail = d;
+               });
+    QCOMPARE(error, QStringLiteral("invalid arguments"));
+    QVERIFY2(detail.contains(QStringLiteral("other-plc")), qPrintable(detail));
+}
+
+void AgentToolsTest::connectRefusesUnknownArgument()
+{
+    discovered(QStringLiteral("Anonymous"));
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("password"), QStringLiteral("geheim")}},
+                 "invalid arguments", "password");
+}
+
+void AgentToolsTest::misplacedPasswordIsNotLogged()
+{
+    discovered(QStringLiteral("Username"));
+    g_log.clear();
+    const QtMessageHandler previous = qInstallMessageHandler(captureLog);
+    const QJsonObject invented = callTool(QStringLiteral("connect"),
+                                          {{QStringLiteral("candidate"), 1},
+                                           {QStringLiteral("password"), QStringLiteral("geheim-1")}});
+    const QJsonObject misplaced = callTool(QStringLiteral("connect"),
+                                           {{QStringLiteral("candidate"), 1},
+                                            {QStringLiteral("user"), QStringLiteral("hmi")},
+                                            {QStringLiteral("passwordEnv"), QStringLiteral("geheim-2")}});
+    qInstallMessageHandler(previous);
+    QVERIFY(invented.value(QStringLiteral("isError")).toBool());
+    QVERIFY(misplaced.value(QStringLiteral("isError")).toBool());
+    const QString log = g_log.join(QLatin1Char('\n'));
+    QVERIFY(log.contains(QStringLiteral("candidate")));
+    QVERIFY2(!log.contains(QStringLiteral("geheim")), qPrintable(log));
+    QVERIFY(!QJsonDocument(misplaced).toJson().contains("geheim"));
+}
+
+void AgentToolsTest::undiscoveredHintIsUsable()
+{
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://10.9.9.9:48010")}}, "unknown server",
+                 "range=10.9.9.9 ports=48010");
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("10.9.9.9")}}, "unknown server", "range=10.9.9.9");
+    connectFails({{QStringLiteral("endpoint"), QStringLiteral("opc.tcp://plc-host:4840")}}, "unknown server",
+                 "IPv4 address");
+}
+
+void AgentToolsTest::policyImpliesSecuredMode()
+{
+    DiscoveredServer server;
+    server.endpoint = QStringLiteral("opc.tcp://10.9.0.1:4840");
+    server.security = {QStringLiteral("None"), QStringLiteral("Basic256Sha256")};
+    QCOMPARE(AgentTools::transientProfile(server, QStringLiteral("x"), {}, QStringLiteral("Basic256Sha256"))
+                 .securityMode,
+             QStringLiteral("SignAndEncrypt"));
+    QCOMPARE(AgentTools::transientProfile(server, QStringLiteral("x"), {}, QStringLiteral("None")).securityMode,
+             QStringLiteral("None"));
+}
+
+void AgentToolsTest::loginRequiredNamesProfile()
+{
+    NetworkScanResult row;
+    row.address = QStringLiteral("127.0.0.1");
+    row.port = 4840;
+    row.status = NetworkScanStatus::OpcUa;
+    row.authSummary = QStringLiteral("Username");
+    m_tools->discovery().replace({row});
+    connectFails({{QStringLiteral("candidate"), 1}, {QStringLiteral("name"), QStringLiteral("x")}},
+                 "login required", "server=test-plc");
 }
 
 QTEST_GUILESS_MAIN(AgentToolsTest)

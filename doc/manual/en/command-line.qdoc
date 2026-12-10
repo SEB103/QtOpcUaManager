@@ -67,6 +67,9 @@
             \li \c twin
             \li Write a static twin project (\c{*.uaserver}) that serves a snapshot.
         \row
+            \li \c discover
+            \li Find OPC UA servers in the local network or a given range.
+        \row
             \li \c find
             \li Find nodes by name or path pattern (\c * and \c{?}).
         \row
@@ -250,8 +253,8 @@
     (\c{--log <file>}, by default \c{mcp-<date>.log} in the log folder). \c{--config
     <file>} selects another profiles file.
 
-    The assistant reaches only the servers listed in the profiles file, and only for
-    reading. It has these tools:
+    The assistant reaches the servers listed in the profiles file and the servers it
+    found on your request, and only for reading. It has these tools:
 
     \table
         \header
@@ -261,8 +264,11 @@
             \li \c servers
             \li The configured servers and the open sources.
         \row
+            \li \c discover
+            \li Find OPC UA servers in the network.
+        \row
             \li \c connect, \c disconnect
-            \li Open or close a session to a configured server.
+            \li Open or close a session to a configured or found server.
         \row
             \li \c snapshot_open
             \li Open a snapshot file as an offline source.
@@ -293,10 +299,48 @@
     Opening a large snapshot needs memory of about three and a half times the file size
     while it loads.
 
+    \section2 Finding servers
+
+    A server does not have to be in a file before you can use it. Ask the assistant, for
+    example:
+
+    \list 1
+        \li \b{“Find the OPC UA servers.”} The assistant calls \c discover, which searches
+            the networks of this PC on port 4840, and shows a numbered list. For other
+            addresses, name them: “search 192.168.1.0/24” (at most 1024 addresses, 16
+            ports and 4096 combinations of both at a time).
+        \li \b{“Connect to number 2.”} The server is allowed for this session only: after
+            the assistant is restarted, it has to be found again.
+        \li \b{“Connect to number 2 and remember it as line-3.”} Once the connection
+            succeeds, the server is also added to \c servers.json. From then on
+            “connect to line-3” is enough.
+    \endlist
+
+    \c discover only looks for servers; it opens no session. Search only networks you are
+    allowed to search: a monitored plant network may report the search as a port scan.
+
+    A server without anonymous login needs a user name and a password. Put the password
+    into an environment variable whose name starts with \c{OPCUA_} and start the
+    assistant from the same console:
+
+    \badcode
+    $env:OPCUA_LINE3_PASSWORD = Read-Host "Password"
+    \endcode
+
+    Then ask: “connect to number 2 as user operator, the password is in
+    OPCUA_LINE3_PASSWORD, and remember it as line-3.” Never tell the assistant the
+    password itself.
+
+    The same search on the command line:
+
+    \badcode
+    & "C:\Program Files\OPC UA Manager\opcuamanager-cli.exe" discover --range 192.168.1.0/24
+    \endcode
+
     \section2 Server profiles
 
-    \c servers.json lists the servers the assistant may use. A missing file means no
-    servers; snapshot files can still be opened.
+    \c servers.json lists the servers the assistant may always use. A missing file means
+    that no server is configured: servers can still be found, and snapshot files opened.
 
     \badcode
     {
@@ -430,8 +474,13 @@
     \list
         \li The server never writes values and never calls methods, whatever the
             assistant asks.
-        \li Only servers from the profiles file are reachable; the assistant cannot add
-            endpoints.
+        \li Only servers from the profiles file and servers found by \c discover in the
+            same session are reachable; any other address is refused.
+        \li The assistant is told to search, connect and remember only when you ask. If
+            you want to confirm each step, keep the client's approval prompt for
+            \c discover and \c connect.
+        \li Remembering only adds entries to \c servers.json; existing ones are never
+            changed.
         \li Passwords come only from environment variables; they never appear in tool
             results, on standard output or in the log.
         \li \c export writes only into the exports folder or a \c writeDirs folder.

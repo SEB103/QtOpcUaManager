@@ -50,6 +50,8 @@ struct ProfileSet
     QList<ServerProfile> profiles;
     /** Directories below which tools may write files besides the data directory. */
     QStringList writeDirs;
+    /** File the set was loaded from; empty when it was not loaded from a file. */
+    QString path;
 
     /** Returns the profile named \a name, or nullptr. */
     const ServerProfile *find(const QString &name) const;
@@ -66,6 +68,20 @@ QString defaultProfilesPath();
 
 /** Returns \a profile as JSON without any secret. */
 QJsonObject profileJson(const ServerProfile &profile);
+
+/** Returns \a profile in the form stored in servers.json; never contains a password. */
+QJsonObject profileFileJson(const ServerProfile &profile);
+
+/** Returns whether the endpoint URLs \a a and \a b name the same scheme, host (any case) and port. */
+bool sameEndpoint(const QString &a, const QString &b);
+
+/**
+ * Appends \a profile to the profiles file \a path, keeping every other key and entry.
+ * Refuses a taken name ("name in use: <name>") or an endpoint an existing profile has
+ * ("already allowed: <name>"); creates a missing file. Returns false with \a error and
+ * without writing on any refusal or I/O error.
+ */
+bool appendProfile(const QString &path, const ServerProfile &profile, QString *error);
 
 /**
  * Fills \a connection for \a profile, reading the password from the environment

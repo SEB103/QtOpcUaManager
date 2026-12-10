@@ -4,13 +4,19 @@
 #include "mcpserver.h"
 #include "snapshotsource.h"
 #include "core/apppaths.h"
+#include "core/iprange.h"
+#include "core/networkscanner.h"
+#include "core/opcuaendpointaddress.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
+#include <QTimer>
+#include <QUrl>
 
 Q_LOGGING_CATEGORY(lcAgent, "opcua.agent")
 
@@ -41,6 +47,34 @@ constexpr int kMaxBrowseLimit = 5000;
  * \brief Most matches one find answer may hold (hard cap).
  */
 constexpr int kMaxFindLimit = 2000;
+
+/*!
+ * \internal
+ * \brief Most address/port pairs one discover call may probe (hard cap).
+ */
+constexpr qsizetype kMaxDiscoveryTargets = 4096;
+
+/*!
+ * \internal
+ * \brief Port discover scans when none is given.
+ */
+constexpr int kDefaultOpcUaPort = 4840;
+
+/*!
+ * \internal
+ * \brief How often a running discover call reports progress and checks for a cancel.
+ */
+constexpr int kDiscoveryPollMs = 100;
+
+/*!
+ * \internal
+ * \brief Prefix of the environment variables an agent may name as a password.
+ *
+ * Without it an agent could have any variable of its process, such as an
+ * access token, sent as a password to a server it discovered. Profiles the
+ * user writes into the file may name any variable.
+ */
+constexpr QLatin1StringView kPasswordVariablePrefix("OPCUA_");
 
 /*!
  * \internal
@@ -201,6 +235,28 @@ bool isInside(const QString &path, const QString &directory)
 
 /*!
  * \internal
+ * \brief Returns the message security modes connect accepts.
+ */
+QStringList securityModes()
+{
+    return {QStringLiteral("None"), QStringLiteral("Sign"), QStringLiteral("SignAndEncrypt")};
+}
+
+/*!
+ * \internal
+ * \brief Returns whether \a a and \a b describe the same session to the same server.
+ * \param a First connection settings.
+ * \param b Second connection settings.
+ */
+bool sameConnection(const ServerProfile &a, const ServerProfile &b)
+{
+    return sameEndpoint(a.endpoint, b.endpoint) && a.securityMode == b.securityMode
+           && a.securityPolicy == b.securityPolicy && a.auth == b.auth && a.user == b.user
+           && a.passwordEnv == b.passwordEnv;
+}
+
+/*!
+ * \internal
  * \brief Returns the tool definitions, in the order clients list them.
  */
 QList<ToolDefinition> definitions()
@@ -220,17 +276,70 @@ QList<ToolDefinition> definitions()
                       {QStringLiteral("description"),
                        QStringLiteral("Node references (at most 100 per call).")}};
 
+    QJsonObject candidate = property(QStringLiteral("integer"),
+                                     QStringLiteral("Number of a server in the latest discover result."));
+    candidate.insert(QStringLiteral("minimum"), 1);
+    QJsonObject securityMode =
+        property(QStringLiteral("string"),
+                 QStringLiteral("Message security of a discovered server. Default: None when the server "
+                                "offers it and no securityPolicy is given, otherwise SignAndEncrypt."));
+    securityMode.insert(QStringLiteral("enum"), QJsonArray::fromStringList(securityModes()));
+
     return {
         {QStringLiteral("servers"), QStringLiteral("Servers and sources"),
          QStringLiteral("Lists the OPC UA servers the user allowed in the server profiles file "
-                        "(no passwords) and the sources open now."),
+                        "(no passwords), the sources open now and the servers found by the "
+                        "latest discover call."),
          schema({})},
+        {QStringLiteral("discover"), QStringLiteral("Find OPC UA servers"),
+         QStringLiteral("Scans the network for OPC UA servers and lists them as numbered candidates "
+                        "for connect. Run it only when the user asks to find servers. Without "
+                        "arguments it scans the local subnets of this PC on port 4840. A new "
+                        "discovery renumbers the candidates. A candidate with a profile is "
+                        "connected with that profile."),
+         schema({{QStringLiteral("range"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("IPv4 addresses to scan: 10.10.1.0/24, 10.10.1.1-254 or a "
+                                          "single address. Default: the local subnets."))},
+                 {QStringLiteral("ports"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Ports to scan, e.g. 4840,48010-48012. Default: 4840."))}}),
+         false},
         {QStringLiteral("connect"), QStringLiteral("Connect to a server"),
-         QStringLiteral("Opens a read-only session to a server of the profiles file; the session "
-                        "becomes a source named like the profile."),
+         QStringLiteral("Opens a read-only session to a server, which becomes a source. Give exactly "
+                        "one of server (a profile), candidate or endpoint (a server discover found). "
+                        "A discovered server is allowed for this session only; connect to one only "
+                        "when the user chose it. With remember it is also stored as a profile for "
+                        "later sessions; use remember only when the user asks for it. To remember a "
+                        "server that is connected already, disconnect it and connect again with "
+                        "remember. Never ask for or pass a password."),
          schema({{QStringLiteral("server"),
-                  property(QStringLiteral("string"), QStringLiteral("Profile name from the servers tool."))}},
-                {QStringLiteral("server")})},
+                  property(QStringLiteral("string"), QStringLiteral("Profile name from the servers tool."))},
+                 {QStringLiteral("candidate"), candidate},
+                 {QStringLiteral("endpoint"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Endpoint of a server a discover call of this session found."))},
+                 {QStringLiteral("name"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Source name of a discovered server. Default: <address>-<port>."))},
+                 {QStringLiteral("securityMode"), securityMode},
+                 {QStringLiteral("securityPolicy"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Security policy of a discovered server, e.g. Basic256Sha256. "
+                                          "Default: any."))},
+                 {QStringLiteral("remember"),
+                  property(QStringLiteral("boolean"),
+                           QStringLiteral("Store a discovered server as the profile name after "
+                                          "connecting. Needs name."))},
+                 {QStringLiteral("user"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("User name of a discovered server that needs a login. "
+                                          "Needs remember and passwordEnv."))},
+                 {QStringLiteral("passwordEnv"),
+                  property(QStringLiteral("string"),
+                           QStringLiteral("Name of the environment variable holding the password, never "
+                                          "the password itself. The name must start with OPCUA_."))}}),
+         false},
         {QStringLiteral("disconnect"), QStringLiteral("Close a source"),
          QStringLiteral("Closes a server session or an opened snapshot."),
          schema({{QStringLiteral("source"), sourceProperty()}})},
@@ -328,6 +437,56 @@ QList<ToolDefinition> definitions()
     };
 }
 
+/*!
+ * \internal
+ * \brief Returns the argument schemas of \a tool by argument name; empty for an unknown tool.
+ * \param tool Tool name.
+ */
+QJsonObject declaredArguments(const QString &tool)
+{
+    for (const ToolDefinition &definition : definitions()) {
+        if (definition.name == tool)
+            return definition.inputSchema.value(QStringLiteral("properties")).toObject();
+    }
+    return {};
+}
+
+/*!
+ * \internal
+ * \brief Returns \a arguments of \a tool as they may appear in the log.
+ * \param tool Tool name.
+ * \param arguments Arguments of the call, not validated yet.
+ *
+ * A model may pass a password although no tool takes one: as an argument it
+ * made up, or in place of the variable's name. Such values are left out.
+ */
+QJsonObject loggedArguments(const QString &tool, const QJsonObject &arguments)
+{
+    const QJsonObject declared = declaredArguments(tool);
+    QJsonObject logged = arguments;
+    for (auto it = logged.begin(); it != logged.end(); ++it) {
+        const bool misplaced = it.key() == QLatin1String("passwordEnv")
+                               && !it.value().toString().startsWith(kPasswordVariablePrefix);
+        if (misplaced || !declared.contains(it.key()))
+            it.value() = QStringLiteral("(not logged)");
+    }
+    return logged;
+}
+
+/*!
+ * \internal
+ * \brief Returns which discover call could find \a endpoint.
+ * \param endpoint Endpoint URL no discovery has returned.
+ */
+QString discoverHint(const QString &endpoint)
+{
+    const QUrl url = OpcUaEndpointAddress::normalizeDiscoveryUrl(endpoint);
+    if (QHostAddress(url.host()).protocol() != QAbstractSocket::IPv4Protocol)
+        return QStringLiteral("run discover with the IPv4 address of the server as range");
+    const QString range = QStringLiteral("run discover with range=%1").arg(url.host());
+    return url.port() == kDefaultOpcUaPort ? range : QStringLiteral("%1 ports=%2").arg(range).arg(url.port());
+}
+
 } // namespace
 
 /*!
@@ -397,9 +556,9 @@ bool resolveWritePath(const ProfileSet &profiles, const QString &requested, bool
     an operation of one source, after checking the arguments and the load
     limits. The same calls serve the MCP server (registerTools()) and the
     one-shot CLI commands (call()). Every call is logged under the category
-    \c opcua.agent with its arguments, duration and result size or error;
-    tool arguments carry no secrets (passwords stay in environment variables
-    named by the profiles).
+    \c opcua.agent with its arguments, duration and result size or error.
+    Passwords stay in environment variables named by the profiles; a value
+    that could be one passed by mistake is left out of the log.
 */
 
 /*!
@@ -469,7 +628,7 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
     QElapsedTimer timer;
     timer.start();
     const QString argumentText =
-        QString::fromUtf8(QJsonDocument(arguments).toJson(QJsonDocument::Compact));
+        QString::fromUtf8(QJsonDocument(loggedArguments(tool, arguments)).toJson(QJsonDocument::Compact));
     qCInfo(lcAgent).noquote() << "call" << tool << argumentText;
     const Reply answer = [tool, timer, reply](const QJsonObject &result, const QString &error,
                                               const QString &detail) {
@@ -493,8 +652,12 @@ void AgentTools::call(const QString &tool, const QJsonObject &arguments, CancelT
         answer(servers(), {}, {});
         return;
     }
+    if (tool == QLatin1String("discover")) {
+        discover(arguments, cancel, progress, answer);
+        return;
+    }
     if (tool == QLatin1String("connect")) {
-        connectSource(arguments, answer);
+        connectSource(arguments, cancel, answer);
         return;
     }
     if (tool == QLatin1String("snapshot_open")) {
@@ -786,22 +949,58 @@ void AgentTools::snapshotOpen(const QJsonObject &arguments, Reply reply)
 }
 
 /*!
-    \brief Connects to the server profile named by \a arguments.
-    \param arguments \c server: a profile name.
+    \brief Connects a live source.
+    \param arguments Exactly one of \c server (a profile name), \c candidate (a
+           number of the latest discover call) and \c endpoint (a discovered one);
+           a discovered server also takes \c name, \c securityMode,
+           \c securityPolicy, \c remember, \c user and \c passwordEnv.
+    \param cancel Set when the caller gives up; nothing is remembered then.
     \param reply Receives the server facts or the reason of a failure.
 
-    Only servers of the profiles file can be reached. A connected source
-    answers with its facts again; a lost or failed one is replaced by a new
-    session. A source that fails to connect is removed again.
+    Only servers of the profiles file and servers a discover call of this
+    session found can be reached.
 */
-void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
+void AgentTools::connectSource(const QJsonObject &arguments, CancelToken cancel, Reply reply)
 {
+    // An invented argument such as "password" must not look accepted.
+    const QJsonObject declared = declaredArguments(QStringLiteral("connect"));
+    for (const QString &key : arguments.keys()) {
+        if (!declared.contains(key)) {
+            reply({}, QStringLiteral("invalid arguments"),
+                  QStringLiteral("connect has no argument %1; a password is never passed, only the name "
+                                 "of its environment variable (passwordEnv)")
+                      .arg(key));
+            return;
+        }
+    }
     QString server;
+    QString endpoint;
     QString detail;
-    if (!stringArgument(arguments, QStringLiteral("server"), &server, &detail) || server.isEmpty()) {
-        reply({}, QStringLiteral("invalid arguments"),
-              detail.isEmpty() ? QStringLiteral("server is required") : detail);
+    int candidate = 0;
+    if (!stringArgument(arguments, QStringLiteral("server"), &server, &detail)
+        || !stringArgument(arguments, QStringLiteral("endpoint"), &endpoint, &detail)
+        || !intArgument(arguments, QStringLiteral("candidate"), 0, &candidate, &detail)) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
         return;
+    }
+    if (int(!server.isEmpty()) + int(!endpoint.isEmpty()) + int(candidate > 0) != 1) {
+        reply({}, QStringLiteral("invalid arguments"),
+              QStringLiteral("give exactly one of server, candidate, endpoint"));
+        return;
+    }
+    if (server.isEmpty()) {
+        connectDiscovered(arguments, std::move(cancel), std::move(reply));
+        return;
+    }
+    for (const QString &key : {QStringLiteral("name"), QStringLiteral("securityMode"),
+                               QStringLiteral("securityPolicy"), QStringLiteral("remember"),
+                               QStringLiteral("user"), QStringLiteral("passwordEnv")}) {
+        const QJsonValue value = arguments.value(key);
+        if (!value.toString().isEmpty() || value.toBool()) {
+            reply({}, QStringLiteral("invalid arguments"),
+                  QStringLiteral("%1 applies only to a discovered server; the profile defines it").arg(key));
+            return;
+        }
     }
     const ServerProfile *profile = m_profiles.find(server);
     if (!profile) {
@@ -813,33 +1012,239 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
                   .arg(server, known.isEmpty() ? QStringLiteral("none") : known.join(QStringLiteral(", "))));
         return;
     }
-    if (AgentSource *existing = source(server)) {
+    openLiveSource(*profile, QStringLiteral("profile"), std::move(reply));
+}
+
+/*!
+    \brief Connects a server found by a discover call.
+    \param arguments Arguments of connect with \c candidate or \c endpoint.
+    \param cancel Set when the caller gives up; nothing is remembered then.
+    \param reply Receives the server facts or the reason of a failure.
+
+    A server that has a profile is connected with it, unless other arguments ask
+    for a connection of its own. Any other server is allowed for this session
+    only and gets an anonymous login, unless \c remember asks to store it as a
+    profile, which may have a login.
+    Anything no discover call returned is refused, so an agent cannot reach a
+    server that was not looked for.
+*/
+void AgentTools::connectDiscovered(const QJsonObject &arguments, CancelToken cancel, Reply reply)
+{
+    QString endpoint;
+    QString name;
+    QString securityMode;
+    QString securityPolicy;
+    QString user;
+    QString passwordEnv;
+    QString detail;
+    bool remember = false;
+    int candidate = 0;
+    if (!stringArgument(arguments, QStringLiteral("endpoint"), &endpoint, &detail)
+        || !intArgument(arguments, QStringLiteral("candidate"), 0, &candidate, &detail)
+        || !stringArgument(arguments, QStringLiteral("name"), &name, &detail)
+        || !stringArgument(arguments, QStringLiteral("securityMode"), &securityMode, &detail)
+        || !stringArgument(arguments, QStringLiteral("securityPolicy"), &securityPolicy, &detail)
+        || !boolArgument(arguments, QStringLiteral("remember"), false, &remember, &detail)
+        || !stringArgument(arguments, QStringLiteral("user"), &user, &detail)
+        || !stringArgument(arguments, QStringLiteral("passwordEnv"), &passwordEnv, &detail)) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
+        return;
+    }
+    if (!securityMode.isEmpty() && !securityModes().contains(securityMode)) {
+        reply({}, QStringLiteral("invalid arguments"),
+              QStringLiteral("securityMode must be one of %1").arg(securityModes().join(QStringLiteral(", "))));
+        return;
+    }
+    name = name.trimmed();
+    if (remember && name.isEmpty())
+        detail = QStringLiteral("remember needs name");
+    else if (user.isEmpty() != passwordEnv.isEmpty())
+        detail = QStringLiteral("user and passwordEnv belong together");
+    else if (!user.isEmpty() && !remember)
+        detail = QStringLiteral("user and passwordEnv need remember");
+    else if (!passwordEnv.isEmpty() && !passwordEnv.startsWith(kPasswordVariablePrefix))
+        detail = QStringLiteral("passwordEnv must start with %1").arg(kPasswordVariablePrefix);
+    if (!detail.isEmpty()) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
+        return;
+    }
+    const DiscoveredServer *server =
+        candidate > 0 ? m_discovery.byCandidate(candidate) : m_discovery.byEndpoint(endpoint);
+    if (!server) {
+        if (candidate > 0) {
+            detail = QStringLiteral("the latest discovery has no candidate %1; run discover first").arg(candidate);
+        } else {
+            detail = QStringLiteral("no discovery of this session found %1; %2")
+                         .arg(endpoint, discoverHint(endpoint));
+        }
+        reply({}, QStringLiteral("unknown server"), detail);
+        return;
+    }
+    const ServerProfile *known = nullptr;
+    for (const ServerProfile &entry : std::as_const(m_profiles.profiles)) {
+        if (!known && sameEndpoint(entry.endpoint, server->endpoint))
+            known = &entry;
+        // Otherwise an agent could send the password of one server to another.
+        if (!passwordEnv.isEmpty() && entry.passwordEnv.compare(passwordEnv, Qt::CaseInsensitive) == 0
+            && !sameEndpoint(entry.endpoint, server->endpoint)) {
+            reply({}, QStringLiteral("invalid arguments"),
+                  QStringLiteral("%1 holds the password of the profile %2, which is another server")
+                      .arg(passwordEnv, entry.name));
+            return;
+        }
+    }
+    if (known && name.isEmpty() && securityMode.isEmpty() && securityPolicy.isEmpty()) {
+        openLiveSource(*known, QStringLiteral("profile"), std::move(reply));
+        return;
+    }
+    // A server whose logins are unknown gets the chance to refuse by itself.
+    if (user.isEmpty() && !server->auth.isEmpty() && !server->auth.contains(QStringLiteral("Anonymous"))) {
+        reply({}, QStringLiteral("login required"),
+              QStringLiteral("%1 offers no anonymous login (%2); %3")
+                  .arg(server->endpoint, server->auth.join(QStringLiteral(", ")),
+                       known ? QStringLiteral("connect with its profile: server=%1").arg(known->name)
+                             : QStringLiteral("use remember with user and passwordEnv")));
+        return;
+    }
+    if (name.isEmpty())
+        name = defaultSourceName(*server);
+    if (m_profiles.find(name)) {
+        reply({}, QStringLiteral("name in use"),
+              QStringLiteral("a profile is named %1; choose another name").arg(name));
+        return;
+    }
+    ServerProfile profile = transientProfile(*server, name, securityMode, securityPolicy);
+    if (!user.isEmpty()) {
+        profile.auth = QStringLiteral("username");
+        profile.user = user;
+        profile.passwordEnv = passwordEnv;
+    }
+    if (!remember) {
+        openLiveSource(profile, QStringLiteral("discovery"), std::move(reply));
+        return;
+    }
+    const QPointer<AgentTools> self(this);
+    openLiveSource(profile, QStringLiteral("discovery"),
+                   [self, profile, cancel, reply](const QJsonObject &facts, const QString &error,
+                                                  const QString &detail) {
+                       // Whoever cancelled gets no answer, so would not learn of the new profile.
+                       if (!self || !error.isEmpty() || cancel->load())
+                           reply(facts, error, detail);
+                       else
+                           reply(self->rememberProfile(profile, facts), {}, {});
+                   });
+}
+
+/*!
+    \brief Stores the connected \a profile in the profiles file.
+    \param profile Connection settings of a source that is connected now.
+    \param facts Result of the connect call.
+    \return \a facts with \c remembered, or with \c rememberError when it was not stored.
+
+    The file only grows: a profile with the same name or endpoint is never
+    replaced. The session stays open either way.
+*/
+QJsonObject AgentTools::rememberProfile(const ServerProfile &profile, QJsonObject facts)
+{
+    QString error = QStringLiteral("no server profiles file is in use");
+    if (m_profiles.path.isEmpty() || !appendProfile(m_profiles.path, profile, &error)) {
+        // Refusals read "<reason>: <profile>"; anything else is a file problem.
+        QString reason = error.section(QStringLiteral(": "), 0, 0);
+        if (reason != QLatin1String("name in use") && reason != QLatin1String("already allowed"))
+            reason = QStringLiteral("not stored");
+        facts.insert(QStringLiteral("rememberError"),
+                     QJsonObject{{QStringLiteral("error"), reason}, {QStringLiteral("detail"), error}});
+        return facts;
+    }
+    m_profiles.profiles.append(profile);
+    if (auto *live = qobject_cast<LiveSource *>(source(profile.name)))
+        live->setAllowedBy(QStringLiteral("profile"));
+    facts.insert(QStringLiteral("allowedBy"), QStringLiteral("profile"));
+    facts.insert(QStringLiteral("remembered"),
+                 QJsonObject{{QStringLiteral("name"), profile.name},
+                             {QStringLiteral("file"),
+                              QDir::toNativeSeparators(QFileInfo(m_profiles.path).absoluteFilePath())}});
+    return facts;
+}
+
+/*!
+    \brief Returns the connection settings for the discovered \a server.
+    \param server A server found by a discover call.
+    \param name Name of the source.
+    \param securityMode Message security mode; empty for the default, which is
+           None when the server offers it and no policy is given, otherwise
+           SignAndEncrypt.
+    \param securityPolicy Security policy; empty accepts any.
+*/
+ServerProfile AgentTools::transientProfile(const DiscoveredServer &server, const QString &name,
+                                           const QString &securityMode, const QString &securityPolicy)
+{
+    ServerProfile profile;
+    profile.name = name;
+    profile.endpoint = server.endpoint;
+    if (!securityMode.isEmpty())
+        profile.securityMode = securityMode;
+    else if ((!securityPolicy.isEmpty() && securityPolicy != QLatin1String("None"))
+             || (!server.security.isEmpty() && !server.security.contains(QStringLiteral("None"))))
+        profile.securityMode = QStringLiteral("SignAndEncrypt");
+    profile.securityPolicy = securityPolicy;
+    return profile;
+}
+
+/*!
+    \brief Returns the source name of \a server when the caller gives none.
+    \param server A server found by a discover call.
+*/
+QString AgentTools::defaultSourceName(const DiscoveredServer &server)
+{
+    return QStringLiteral("%1-%2").arg(server.address).arg(server.port);
+}
+
+/*!
+    \brief Opens the live source of \a profile, or answers with the one already open.
+    \param profile Connection settings; the source gets the profile's name.
+    \param allowedBy "profile" or "discovery", reported by the source.
+    \param reply Receives the server facts or the reason of a failure.
+
+    A connected source answers with its facts again; a lost or failed one is
+    replaced by a new session. A source that fails to connect is removed again.
+*/
+void AgentTools::openLiveSource(const ServerProfile &profile, const QString &allowedBy, Reply reply)
+{
+    const QString name = profile.name;
+    if (AgentSource *existing = source(name)) {
         auto *live = qobject_cast<LiveSource *>(existing);
         if (!live) {
             reply({}, QStringLiteral("name in use"),
-                  QStringLiteral("a snapshot source is named %1; disconnect it first").arg(server));
+                  QStringLiteral("a snapshot source is named %1; disconnect it first").arg(name));
+            return;
+        }
+        if (!sameConnection(live->profile(), profile)) {
+            reply({}, QStringLiteral("name in use"),
+                  QStringLiteral("a source named %1 has another connection; disconnect it first").arg(name));
             return;
         }
         if (live->state() == LiveSource::State::Connected || live->state() == LiveSource::State::Connecting) {
             live->connectToServer(reply);
             return;
         }
-        m_sources.remove(server);
+        m_sources.remove(name);
         live->deleteLater();
     }
-    if (m_pending.contains(server)) {
-        reply({}, QStringLiteral("name in use"), QStringLiteral("a source named %1 is being opened").arg(server));
+    if (m_pending.contains(name)) {
+        reply({}, QStringLiteral("name in use"), QStringLiteral("a source named %1 is being opened").arg(name));
         return;
     }
-    auto *live = new LiveSource(*profile, this);
-    m_sources.insert(server, live);
+    auto *live = new LiveSource(profile, this);
+    live->setAllowedBy(allowedBy);
+    m_sources.insert(name, live);
     const QPointer<AgentTools> self(this);
     const QPointer<LiveSource> guarded(live);
-    live->connectToServer([self, guarded, server, reply](const QJsonObject &result, const QString &error,
-                                                         const QString &detail) {
+    live->connectToServer([self, guarded, name, reply](const QJsonObject &result, const QString &error,
+                                                       const QString &detail) {
         if (!error.isEmpty() && self && guarded && guarded->state() != LiveSource::State::Connected) {
-            if (self->m_sources.value(server) == guarded)
-                self->m_sources.remove(server);
+            if (self->m_sources.value(name) == guarded)
+                self->m_sources.remove(name);
             guarded->deleteLater();
         }
         reply(result, error, detail);
@@ -847,7 +1252,124 @@ void AgentTools::connectSource(const QJsonObject &arguments, Reply reply)
 }
 
 /*!
-    \brief Returns the profiles (without secrets), the open sources and the write directories.
+    \brief Scans the network for OPC UA servers.
+    \param arguments \c range (default: the local subnets) and \c ports (default 4840).
+    \param cancel Set when the caller gives up; the scan stops.
+    \param progress Receives the number of probed address/port pairs.
+    \param reply Receives the servers found, or why the scan was refused.
+
+    The scan only connects to TCP ports and sends the unauthenticated
+    FindServers and GetEndpoints requests; it opens no session. One scan runs
+    at a time. A complete scan replaces the numbered candidates of connect. A
+    cancelled one answers with what it found so far but leaves the candidates
+    alone: an MCP client gets no answer to a call it cancelled, so renumbering
+    would make connect reach a server nobody was shown.
+*/
+void AgentTools::discover(const QJsonObject &arguments, CancelToken cancel, Progress progress, Reply reply)
+{
+    QString range;
+    QString ports;
+    QString detail;
+    if (!stringArgument(arguments, QStringLiteral("range"), &range, &detail)
+        || !stringArgument(arguments, QStringLiteral("ports"), &ports, &detail)) {
+        reply({}, QStringLiteral("invalid arguments"), detail);
+        return;
+    }
+    if (m_discovering) {
+        reply({}, QStringLiteral("busy"), QStringLiteral("a discovery is running"));
+        return;
+    }
+    if (ports.trimmed().isEmpty())
+        ports = QStringLiteral("4840");
+    const IpRange::PortList portList = IpRange::parsePorts(ports);
+    if (!portList.error.isEmpty()) {
+        reply({}, QStringLiteral("invalid arguments"), portList.error);
+        return;
+    }
+
+    QStringList ranges;
+    if (!range.trimmed().isEmpty()) {
+        ranges.append(range.trimmed());
+    } else {
+        const QList<IpRange::Subnet> subnets = IpRange::localSubnets();
+        for (const IpRange::Subnet &subnet : subnets)
+            ranges.append(subnet.cidr);
+        if (ranges.isEmpty()) {
+            reply({}, QStringLiteral("invalid arguments"), QStringLiteral("no local IPv4 subnet; pass range"));
+            return;
+        }
+    }
+    QList<QHostAddress> addresses;
+    for (const QString &part : std::as_const(ranges)) {
+        const IpRange::AddressList list = IpRange::parseRange(part);
+        if (!list.error.isEmpty()) {
+            reply({}, QStringLiteral("invalid arguments"), list.error);
+            return;
+        }
+        addresses.append(list.addresses);
+    }
+    const qsizetype targets = addresses.size() * portList.ports.size();
+    if (targets > kMaxDiscoveryTargets) {
+        reply({}, QStringLiteral("limit exceeded"),
+              QStringLiteral("%1 targets; at most %2 per call").arg(targets).arg(kMaxDiscoveryTargets));
+        return;
+    }
+
+    // Kept for later calls: destroying a scanner can wait seconds for its client.
+    if (!m_scanner)
+        m_scanner = new NetworkScanner(this);
+    m_discovering = true;
+
+    // Everything of this call hangs on one context object, deleted with the answer.
+    auto *scan = new QObject(this);
+    auto *poll = new QTimer(scan);
+    const auto rows = std::make_shared<QList<NetworkScanResult>>();
+    connect(m_scanner, &NetworkScanner::resultChanged, scan, [rows](const NetworkScanResult &row) {
+        for (NetworkScanResult &known : *rows) {
+            if (known.address == row.address && known.port == row.port) {
+                known = row;
+                return;
+            }
+        }
+        rows->append(row);
+    });
+    connect(m_scanner, &NetworkScanner::stateChanged, scan,
+            [this, scan, poll, rows, reply, range = ranges.join(QStringLiteral(", ")),
+             ports = ports.trimmed()](NetworkScanner::State state) {
+                if (state != NetworkScanner::State::Finished && state != NetworkScanner::State::Cancelled)
+                    return;
+                const bool complete = state == NetworkScanner::State::Finished;
+                DiscoveryRegistry partial;
+                DiscoveryRegistry &registry = complete ? m_discovery : partial;
+                registry.replace(*rows);
+                m_discovering = false;
+                poll->stop();
+                m_scanner->disconnect(scan);
+                scan->deleteLater();
+                reply({{QStringLiteral("complete"), complete},
+                       {QStringLiteral("elapsedMs"), m_scanner->elapsedMs()},
+                       {QStringLiteral("range"), range},
+                       {QStringLiteral("ports"), ports},
+                       {QStringLiteral("probed"), m_scanner->probedTargets()},
+                       {QStringLiteral("openPorts"), m_scanner->openPorts()},
+                       {QStringLiteral("servers"), registry.candidatesJson(m_profiles)},
+                       {QStringLiteral("otherOpenPorts"), DiscoveryRegistry::otherOpenPortsJson(*rows)}},
+                      {}, {});
+            });
+    poll->setInterval(kDiscoveryPollMs);
+    connect(poll, &QTimer::timeout, scan, [this, cancel, progress]() {
+        if (cancel->load())
+            m_scanner->cancel();
+        else
+            progress(m_scanner->probedTargets(), m_scanner->totalTargets(), QStringLiteral("probing"));
+    });
+    poll->start();
+    m_scanner->start(addresses, portList.ports);
+}
+
+/*!
+    \brief Returns the profiles (without secrets), the open sources, the write
+    directories and the candidates of the latest discovery.
 */
 QJsonObject AgentTools::servers() const
 {
@@ -861,6 +1383,7 @@ QJsonObject AgentTools::servers() const
     }
     return {{QStringLiteral("profiles"), profiles},
             {QStringLiteral("sources"), sources},
+            {QStringLiteral("discovered"), m_discovery.candidatesJson(m_profiles)},
             {QStringLiteral("writeDirs"), QJsonArray::fromStringList(m_profiles.writeDirs)}};
 }
 
