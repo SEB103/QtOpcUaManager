@@ -219,7 +219,7 @@ function Build-InstallerWorkTree {
     # package meta: package.xml + scripts + UI + license texts.
     Copy-WithTokens (Join-Path $InstallerSrc "packages/$ComponentId/meta/package.xml.in")   (Join-Path $workPkgMeta 'package.xml')
     Copy-WithTokens (Join-Path $InstallerSrc "packages/$ComponentId/meta/installscript.qs") (Join-Path $workPkgMeta 'installscript.qs')
-    Copy-Item (Join-Path $InstallerSrc "packages/$ComponentId/meta/desktopcheckbox.ui")     (Join-Path $workPkgMeta 'desktopcheckbox.ui') -Force
+    Copy-Item (Join-Path $InstallerSrc "packages/$ComponentId/meta/*.ui")                   $workPkgMeta -Force
     Copy-Item (Join-Path $Root 'LICENSE')                (Join-Path $workPkgMeta 'license-gpl.txt') -Force
     Copy-Item (Join-Path $Root 'THIRD_PARTY_NOTICES.md') (Join-Path $workPkgMeta 'third-party.txt') -Force
 
