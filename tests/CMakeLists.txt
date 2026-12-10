@@ -496,6 +496,18 @@ target_link_libraries(tst_serverprofiles
 
 add_test(NAME ServerProfiles.Unit COMMAND tst_serverprofiles)
 
+qt_add_executable(tst_discoveryregistry
+    unit/tst_discoveryregistry.cpp
+)
+
+target_link_libraries(tst_discoveryregistry
+    PRIVATE
+        OpcUaAgentCore
+        Qt6::Test
+)
+
+add_test(NAME DiscoveryRegistry.Unit COMMAND tst_discoveryregistry)
+
 qt_add_executable(tst_mcpserver
     unit/tst_mcpserver.cpp
 )
