@@ -127,6 +127,14 @@ QTreeView::indicator:unchecked:disabled {
     border: 1px solid #4a565c;
 }
 
+/* Selected row of the component tree. Without this rule the Windows 11 style
+   marks the current row with a short accent bar left of the row, which looks
+   like a misplaced check box next to a mandatory component. */
+QTreeView::item:selected {
+    background: #1f4d49;
+    color: #e6edef;
+}
+
 QGroupBox {
     border: 1px solid #37424a;
     border-radius: 4px;

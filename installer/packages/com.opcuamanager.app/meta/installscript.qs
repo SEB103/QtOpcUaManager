@@ -8,7 +8,8 @@
     are Qt IFW runtime variables resolved during installation.
 
     It also stops the server host and runtime before an update or uninstall
-    replaces their files and removes the host autostart entry on uninstall.
+    replaces their files and removes the host autostart entry on uninstall,
+    and refreshes the Maintenance Tool's wizard configuration (update.rcc).
     The Windows Firewall rule is the separate component com.opcuamanager.firewall;
     this script only keeps the rule of installations that chose it in 1.7.0.
 */
@@ -118,6 +119,16 @@ Component.prototype.createOperations = function()
             "iconPath=" + exe, "iconId=0",
             "description=Launch @ProductName@");
     }
+
+    // IFW writes the Maintenance Tool's wizard configuration (config.xml, style
+    // sheet, images) only on the first installation and keeps the variables of
+    // that installation, so an updated tool still showed the first version's
+    // title and style. The payload carries the current configuration as
+    // update.rcc; IFW uses DefaultResourceReplacement when it writes the tool at
+    // the end of this run. The variables are stored in the tool's .ini file.
+    installer.setValue("DefaultResourceReplacement", target + "/update.rcc");
+    installer.setValue("Title", "@ProductName@ @Version@ Setup");
+    installer.setValue("ProductVersion", "@Version@");
 
     // Version 1.7.0 offered the firewall rule as a checkbox of this component and
     // stored the choice in FirewallRule. An update replaces this component's

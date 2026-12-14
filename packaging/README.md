@@ -210,6 +210,20 @@ program files and preserve user data.
 `-Theme light` (default) or `-Theme dark` selects the wizard style
 (`installer/styles/*.qss`). It matches the app's accent; the Modern wizard layout
 itself is fixed by Qt IFW, so this is an accent/branding pass, not a full re-skin.
+The component tree styles its unchecked check box and its selected row itself:
+under a style sheet the Windows 11 style of IFW 4.10 draws no unchecked item check
+box and marks the current row with an accent bar left of the row.
+
+**Maintenance Tool refresh.** IFW writes the Maintenance Tool's wizard
+configuration (`config.xml`, style sheet, images) only on the first installation
+and keeps that installation's variables (`Title`, `ProductVersion`) in its `.ini`.
+`Build-InstallerWorkTree` therefore compiles the current configuration with
+`binarycreator --hybrid -rcc` into `update.rcc` in the application component's
+data; the component's install script sets `DefaultResourceReplacement` to that
+file and refreshes `Title` and `ProductVersion`, so every install or update writes
+the tool with the current configuration (IFW deletes `update.rcc` afterwards). The
+tool's executable is not replaced. The uninstall entry in Windows (*Apps*) keeps
+the version of the first installation.
 
 ---
 

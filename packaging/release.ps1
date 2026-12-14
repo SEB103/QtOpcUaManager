@@ -234,6 +234,22 @@ function Build-InstallerWorkTree {
     Copy-Item (Join-Path $Root 'LICENSE')                (Join-Path $workPkgMeta 'license-gpl.txt') -Force
     Copy-Item (Join-Path $Root 'THIRD_PARTY_NOTICES.md') (Join-Path $workPkgMeta 'third-party.txt') -Force
 
+    # Maintenance Tool resource. IFW writes the tool's wizard configuration only
+    # on the first installation, so the application component carries the
+    # current one as update.rcc and its install script hands it to IFW as
+    # DefaultResourceReplacement. Compiled like the installer's own resource:
+    # --hybrid, from the configuration and the component metadata.
+    $binarycreator = Join-Path $QtIfwRoot 'bin/binarycreator.exe'
+    if (-not (Test-Path $binarycreator)) { throw "binarycreator not found: $binarycreator (set -QtIfwRoot)." }
+    Push-Location $WorkDir
+    try {
+        & $binarycreator --hybrid -c (Join-Path $workConfig 'config.xml') -p (Join-Path $WorkDir 'packages') -rcc | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'binarycreator -rcc failed.' }
+    } finally {
+        Pop-Location
+    }
+    Move-Item (Join-Path $WorkDir 'update.rcc') (Join-Path $workPkgData 'update.rcc') -Force
+
     # component data = canonical deployment.
     Copy-Item (Join-Path $DeployDir '*') $workPkgData -Recurse -Force
 
