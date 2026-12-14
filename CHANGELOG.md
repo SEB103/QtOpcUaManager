@@ -19,6 +19,8 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-14
+
 ### Changed
 - **Installer**: the Windows Firewall rule for the OPC UA server is now an optional component,
   *Windows Firewall rule*. It can be selected during installation, and added or removed later
@@ -456,6 +458,7 @@ built-in server studio.
   `packaging/product.json`; installed-vs-portable data locations are handled by
   `AppPaths`.
 
+[1.7.1]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.1
 [1.7.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.0
 [1.6.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.6.0
 [1.5.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.5.0
