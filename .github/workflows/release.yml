@@ -508,6 +508,16 @@ jobs:
           {
             echo "OPC UA Manager ${VERSION} for Windows x64."
             echo
+            # The changes of this version, from its CHANGELOG.md section.
+            changes=$(awk -v head="## [${VERSION}]" \
+              'index($0, head) == 1 { found = 1; next } found && /^## \[/ { exit } found' CHANGELOG.md)
+            if [[ -n "${changes//[[:space:]]/}" ]]; then
+              echo "## What's new"
+              echo "$changes"
+              echo
+              echo '## Downloads'
+              echo
+            fi
             echo '* `*-Setup.exe` - installer (creates the Maintenance Tool for in-place updates).'
             echo '* `*-win64.zip` - portable package (unzip and run; update by replacing the folder).'
             echo '* *Source code (zip / tar.gz)* - build it yourself with CMake or `packaging/release.ps1`.'

@@ -96,7 +96,8 @@
             \e{Bei Anmeldung starten} ein, damit er bei jeder Anmeldung startet.
         \li \b{Andere PCs können sich nicht verbinden.} Die Windows-Firewall blockiert
             eingehende Verbindungen für \c OpcUaServerRuntime.exe. Erstellen Sie die Regel
-            mit dem Befehl aus dem Dialog.
+            mit dem Befehl aus dem Dialog oder fügen Sie im Maintenance Tool die Komponente
+            \e{Windows Firewall rule} hinzu.
         \li \b{Details.} Öffnen Sie den Protokollordner über den Dialog und lesen Sie
             \c host.log und \c runtime.log.
     \endlist

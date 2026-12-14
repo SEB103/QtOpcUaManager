@@ -10,6 +10,7 @@
     <Description>OPC UA engineering client for browsing, monitoring and testing OPC UA servers.</Description>
     <Version>@Version@</Version>
     <ReleaseDate>@ReleaseDate@</ReleaseDate>
+    <SortingPriority>100</SortingPriority>
 
     <!-- Single mandatory component; cannot be deselected. -->
     <Default>true</Default>
@@ -22,7 +23,6 @@
 
     <UserInterfaces>
         <UserInterface>desktopcheckbox.ui</UserInterface>
-        <UserInterface>firewallcheckbox.ui</UserInterface>
     </UserInterfaces>
 
     <Script>installscript.qs</Script>

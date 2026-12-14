@@ -99,7 +99,8 @@
             avviarlo a ogni accesso.
         \li \b{Gli altri PC non riescono a collegarsi.} Windows Firewall blocca le
             connessioni in ingresso per \c OpcUaServerRuntime.exe. Create la regola con il
-            comando mostrato nella finestra.
+            comando mostrato nella finestra, oppure aggiungete il componente \e{Windows
+            Firewall rule} nel Maintenance Tool.
         \li \b{Dettagli.} Aprite la cartella dei log dalla finestra e leggete \c host.log e
             \c runtime.log.
     \endlist

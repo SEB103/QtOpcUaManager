@@ -19,6 +19,13 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+### Changed
+- **Installer**: the Windows Firewall rule for the OPC UA server is now an optional component,
+  *Windows Firewall rule*. It can be selected during installation, and added or removed later
+  in the Maintenance Tool under *Add or remove components*; version 1.7.0 offered it only as a
+  checkbox on a new installation, so an updated installation could not get it. A rule chosen
+  with the 1.7.0 installer is kept.
+
 ## [1.7.0] - 2026-12-14
 
 ### Added

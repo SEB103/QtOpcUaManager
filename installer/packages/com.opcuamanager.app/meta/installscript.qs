@@ -8,9 +8,9 @@
     are Qt IFW runtime variables resolved during installation.
 
     It also stops the server host and runtime before an update or uninstall
-    replaces their files, removes the host autostart entry on uninstall, and
-    optionally adds an inbound Windows Firewall rule for the server runtime
-    (offered during installation; adding the rule asks for administrator rights).
+    replaces their files and removes the host autostart entry on uninstall.
+    The Windows Firewall rule is the separate component com.opcuamanager.firewall;
+    this script only keeps the rule of installations that chose it in 1.7.0.
 */
 
 var AutostartValueName = "OpcUaManagerServerHost";
@@ -44,18 +44,6 @@ function Component()
                                         QInstaller.StartMenuSelection);
         } catch (e) {
             // The checkbox is optional; ignore if the page item cannot be added.
-        }
-
-        // Offered on every fresh install. The installer normally runs as invoker and is not
-        // elevated yet when components are loaded, so hasAdminRights() would hide the option;
-        // the netsh call is an elevated operation and asks for administrator rights itself.
-        if (installer.isInstaller()) {
-            try {
-                installer.addWizardPageItem(component, "FirewallForm",
-                                            QInstaller.StartMenuSelection);
-            } catch (e) {
-                // Optional page item; the rule is then simply not offered.
-            }
         }
 
         // Autostart cleanup on uninstall only: the stop operation below also
@@ -131,18 +119,11 @@ Component.prototype.createOperations = function()
             "description=Launch @ProductName@");
     }
 
-    // Optional inbound firewall rule for the server runtime (default off).
-    // On an update the page is not shown, so reuse the stored choice.
-    var wantFirewall = (installer.value("FirewallRule") === "true");
-    try {
-        var fwPage = component.userInterface("FirewallForm");
-        if (fwPage && fwPage.firewallCheckBox)
-            wantFirewall = fwPage.firewallCheckBox.checked;
-    } catch (e) {
-        // Page not present (updater or uninstaller): keep the stored value.
-    }
-    installer.setValue("FirewallRule", wantFirewall ? "true" : "false");
-    if (wantFirewall) {
+    // Version 1.7.0 offered the firewall rule as a checkbox of this component and
+    // stored the choice in FirewallRule. An update replaces this component's
+    // operations, which would remove that rule, so it is added again here for
+    // those installations only. New installations use com.opcuamanager.firewall.
+    if (installer.value("FirewallRule") === "true") {
         component.addElevatedOperation("Execute", "netsh", "advfirewall", "firewall",
             "add", "rule", "name=" + FirewallRuleName, "dir=in", "action=allow",
             "program=" + target.replace(/\//g, "\\") + "\\OpcUaServerRuntime.exe",

@@ -191,9 +191,10 @@ function Invoke-Verify {
 }
 
 function Build-InstallerWorkTree {
-    # Assemble a token-substituted IFW config + packages tree whose single
-    # component's data/ is the canonical deployment. Shared by installer and
-    # repository generation.
+    # Assemble a token-substituted IFW config + packages tree. The application
+    # component's data/ is the canonical deployment; every other component under
+    # installer/packages (such as the firewall rule) carries only its meta/.
+    # Shared by installer and repository generation.
     if (-not (Test-Path $DeployDir)) { throw "Deployment missing: $DeployDir (run Deploy first)." }
     if (Test-Path $WorkDir) { Remove-Item -Recurse -Force $WorkDir }
 
@@ -216,10 +217,20 @@ function Build-InstallerWorkTree {
         -DisplayName $Meta.displayName `
         -IconSource (Join-Path $Root 'resources/images/app/OpcUaManagerLogo.png')
 
-    # package meta: package.xml + scripts + UI + license texts.
-    Copy-WithTokens (Join-Path $InstallerSrc "packages/$ComponentId/meta/package.xml.in")   (Join-Path $workPkgMeta 'package.xml')
-    Copy-WithTokens (Join-Path $InstallerSrc "packages/$ComponentId/meta/installscript.qs") (Join-Path $workPkgMeta 'installscript.qs')
-    Copy-Item (Join-Path $InstallerSrc "packages/$ComponentId/meta/*.ui")                   $workPkgMeta -Force
+    # package meta of every component: package.xml + script + UI files.
+    foreach ($package in Get-ChildItem (Join-Path $InstallerSrc 'packages') -Directory) {
+        $srcMeta = Join-Path $package.FullName 'meta'
+        $dstMeta = Join-Path $WorkDir "packages/$($package.Name)/meta"
+        New-Item -ItemType Directory -Path $dstMeta -Force | Out-Null
+        Copy-WithTokens (Join-Path $srcMeta 'package.xml.in') (Join-Path $dstMeta 'package.xml')
+        if (Test-Path (Join-Path $srcMeta 'installscript.qs')) {
+            Copy-WithTokens (Join-Path $srcMeta 'installscript.qs') (Join-Path $dstMeta 'installscript.qs')
+        }
+        if (Test-Path (Join-Path $srcMeta '*.ui')) {
+            Copy-Item (Join-Path $srcMeta '*.ui') $dstMeta -Force
+        }
+    }
+    # License texts of the application component.
     Copy-Item (Join-Path $Root 'LICENSE')                (Join-Path $workPkgMeta 'license-gpl.txt') -Force
     Copy-Item (Join-Path $Root 'THIRD_PARTY_NOTICES.md') (Join-Path $workPkgMeta 'third-party.txt') -Force
 

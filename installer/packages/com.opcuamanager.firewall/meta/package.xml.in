@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Optional component: the inbound Windows Firewall rule for the OPC UA server
+    runtime. It carries no files, only the operation that adds the rule (and
+    removes it again when the component is deselected or uninstalled), so it
+    can be added or removed later in the Maintenance Tool.
+
+    The component version is fixed on purpose: a new version would make every
+    product update remove and re-add the rule, with an administrator prompt each
+    time. Raise it only when installscript.qs changes.
+-->
+<Package>
+    <DisplayName>Windows Firewall rule</DisplayName>
+    <Description>Allows other PCs to connect to the OPC UA server of @ProductName@ (inbound rule for OpcUaServerRuntime.exe, network profiles Domain and Private). Adding or removing the rule asks for administrator rights.</Description>
+    <Version>1.0.0</Version>
+    <ReleaseDate>2026-12-14</ReleaseDate>
+    <SortingPriority>10</SortingPriority>
+
+    <Default>false</Default>
+    <Dependencies>@ComponentId@</Dependencies>
+
+    <Script>installscript.qs</Script>
+</Package>

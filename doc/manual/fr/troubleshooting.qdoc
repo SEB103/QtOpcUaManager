@@ -104,7 +104,8 @@
             session.
         \li \b{Les autres PC ne peuvent pas se connecter.} Le pare-feu Windows bloque les
             connexions entrantes pour \c OpcUaServerRuntime.exe. Créez la règle avec la
-            commande de la boîte de dialogue.
+            commande de la boîte de dialogue, ou ajoutez le composant \e{Windows Firewall
+            rule} dans le Maintenance Tool.
         \li \b{Détails.} Ouvrez le dossier des journaux depuis la boîte de dialogue et lisez
             \c host.log et \c runtime.log.
     \endlist

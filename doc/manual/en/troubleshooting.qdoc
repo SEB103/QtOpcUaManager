@@ -89,7 +89,8 @@
             \c{opcuamanager-cli host start}; turn on \e{Start at logon} to start it at
             every logon.
         \li \b{Other PCs cannot connect.} Windows Firewall blocks incoming connections for
-            \c OpcUaServerRuntime.exe. Create the rule with the command from the dialog.
+            \c OpcUaServerRuntime.exe. Create the rule with the command from the dialog, or add
+            the component \e{Windows Firewall rule} in the Maintenance Tool.
         \li \b{Details.} Open the log folder from the dialog and read \c host.log and
             \c runtime.log.
     \endlist

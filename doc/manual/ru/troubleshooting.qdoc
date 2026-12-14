@@ -90,7 +90,8 @@
             \c{opcuamanager-cli host start}; включите \e{Запускать при входе}, чтобы хост
             стартовал при каждом входе.
         \li \b{Другие ПК не могут подключиться.} Брандмауэр Windows блокирует входящие
-            подключения для \c OpcUaServerRuntime.exe. Создайте правило командой из диалога.
+            подключения для \c OpcUaServerRuntime.exe. Создайте правило командой из диалога
+            или добавьте в Maintenance Tool компонент \e{Windows Firewall rule}.
         \li \b{Подробности.} Откройте папку журналов из диалога и прочитайте \c host.log и
             \c runtime.log.
     \endlist
