@@ -19,7 +19,7 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
-## [1.7.0] - 2026-12-10
+## [1.7.0] - 2026-12-14
 
 ### Added
 - **Autostart server**: *Server Studio > Autostart server…* deploys the open server project
