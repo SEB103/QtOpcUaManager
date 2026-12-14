@@ -19,6 +19,17 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-12-14
+
+### Fixed
+- **Installer**: the check box of the optional *Windows Firewall rule* component was not drawn
+  while unchecked, so the component could not be selected and *Next* stayed disabled under
+  *Add or remove components*; the current row no longer shows an accent bar that looked like a
+  misplaced check box next to *OPC UA Manager*.
+- **Maintenance Tool**: an update now also refreshes the Maintenance Tool's own wizard
+  configuration, so it shows the current version in its title and the current style; it kept
+  the configuration of the first installation before.
+
 ## [1.7.1] - 2026-12-14
 
 ### Changed
@@ -458,6 +469,7 @@ built-in server studio.
   `packaging/product.json`; installed-vs-portable data locations are handled by
   `AppPaths`.
 
+[1.7.2]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.2
 [1.7.1]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.1
 [1.7.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.0
 [1.6.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.6.0
