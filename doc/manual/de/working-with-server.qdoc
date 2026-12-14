@@ -238,6 +238,11 @@
 
     \section2 Aktualisieren und Deinstallieren
 
+    Zum Deinstallieren wählen Sie im Maintenance Tool \e{Alle Komponenten entfernen} oder
+    wählen unter \e{Komponenten hinzufügen oder entfernen} \e{OPC UA Manager} ab. Nach einer
+    Rückfrage entfernt das Tool das Programm vollständig, mit seinen Komponenten und dem
+    Maintenance Tool selbst.
+
     Vor einer Aktualisierung oder Deinstallation beendet das Installationsprogramm den Host
     und seine Runtime, die sonst ihre Dateien sperren würden. Nach einer Aktualisierung
     startet das Installationsprogramm den Host nicht wieder; er kehrt bei der nächsten

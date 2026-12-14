@@ -21,11 +21,20 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [1.7.2] - 2026-12-14
 
+### Changed
+- **Maintenance Tool**: *OPC UA Manager* can be cleared under *Add or remove components*; after
+  a confirmation the tool removes the program completely, like *Remove all components* (its
+  button then reads *Uninstall*). Before,
+  the component was mandatory without a check box, so the page offered no way to remove it.
+  Its description there says what clearing it does; the page's long subtitle, which ran under
+  the product name of the header, is no longer shown.
+
 ### Fixed
 - **Installer**: the check box of the optional *Windows Firewall rule* component was not drawn
   while unchecked, so the component could not be selected and *Next* stayed disabled under
   *Add or remove components*; the current row no longer shows an accent bar that looked like a
-  misplaced check box next to *OPC UA Manager*.
+  misplaced check box next to *OPC UA Manager*, and the check mark of a selected row stays
+  visible.
 - **Maintenance Tool**: an update now also refreshes the Maintenance Tool's own wizard
   configuration, so it shows the current version in its title and the current style; it kept
   the configuration of the first installation before.

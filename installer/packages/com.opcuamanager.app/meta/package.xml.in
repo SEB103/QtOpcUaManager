@@ -12,9 +12,9 @@
     <ReleaseDate>@ReleaseDate@</ReleaseDate>
     <SortingPriority>100</SortingPriority>
 
-    <!-- Single mandatory component; cannot be deselected. -->
+    <!-- Selected by default. Not forced, so that it can be cleared in the
+         Maintenance Tool, which then removes the program (installscript.qs). -->
     <Default>true</Default>
-    <ForcedInstallation>true</ForcedInstallation>
 
     <Licenses>
         <License name="GNU General Public License v3.0 or later" file="license-gpl.txt" />

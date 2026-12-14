@@ -240,6 +240,11 @@
 
     \section2 Mise à jour et désinstallation
 
+    Pour désinstaller, choisissez dans le Maintenance Tool la suppression de tous les
+    composants, ou décochez \e{OPC UA Manager} en ajoutant ou supprimant des composants.
+    Après confirmation, l'outil supprime entièrement le programme, avec ses composants et le
+    Maintenance Tool lui-même.
+
     Avant une mise à jour ou une désinstallation, l'installateur arrête l'hôte et son
     runtime, qui verrouilleraient sinon leurs fichiers. Après une mise à jour, l'installateur
     ne redémarre pas l'hôte ; il revient à la prochaine ouverture de session, ou lorsque

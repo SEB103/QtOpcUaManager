@@ -215,6 +215,11 @@
 
     \section2 Updating and uninstalling
 
+    To uninstall, choose \e{Remove all components} in the Maintenance Tool, or clear
+    \e{OPC UA Manager} under \e{Add or remove components}. After a confirmation the tool
+    removes the program completely, together with its components and the Maintenance Tool
+    itself.
+
     Before an update or an uninstall, the installer stops the host and its runtime, which
     would otherwise lock their files. After an update the host is not started again by the
     installer; it returns at the next logon, or when you choose \e Start in the dialog or

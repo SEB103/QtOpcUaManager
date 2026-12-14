@@ -212,7 +212,19 @@ program files and preserve user data.
 itself is fixed by Qt IFW, so this is an accent/branding pass, not a full re-skin.
 The component tree styles its unchecked check box and its selected row itself:
 under a style sheet the Windows 11 style of IFW 4.10 draws no unchecked item check
-box and marks the current row with an accent bar left of the row.
+box and marks the current row with an accent bar left of the row. The selected row
+is teal with white text because that style draws the check mark in the row's text
+colour, so a light selection turns a checked box into a dark square.
+
+**Clearing the application component.** `com.opcuamanager.app` is selected by
+default but not forced, so it has a check box in the Maintenance Tool. Clearing it
+there and pressing *Next* makes its install script ask whether to remove the
+program; *Yes* turns the run into a complete uninstallation (`installer.setUninstaller()`),
+and relabels the page's button; *No* returns to the component page. Removing the component alone would leave the
+tool, the folder and the uninstall entry behind. In that mode the script also sets
+the component description to say what clearing it does and blanks the page's
+two-line subtitle, which ran under the product name of the banner. The texts are in
+the script, by installer language (EN, DE, FR, IT, RU, UK; English otherwise).
 
 **Maintenance Tool refresh.** IFW writes the Maintenance Tool's wizard
 configuration (`config.xml`, style sheet, images) only on the first installation

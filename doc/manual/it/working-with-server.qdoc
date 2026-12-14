@@ -236,6 +236,11 @@
 
     \section2 Aggiornamento e disinstallazione
 
+    Per disinstallare, scegliere nel Maintenance Tool la rimozione di tutti i componenti,
+    oppure deselezionare \e{OPC UA Manager} aggiungendo o rimuovendo componenti. Dopo una
+    conferma lo strumento rimuove completamente il programma, con i suoi componenti e lo
+    stesso Maintenance Tool.
+
     Prima di un aggiornamento o di una disinstallazione, il programma di installazione
     arresta l'host e il suo runtime, che altrimenti bloccherebbero i propri file. Dopo un
     aggiornamento l'host non viene riavviato dal programma di installazione; torna al
