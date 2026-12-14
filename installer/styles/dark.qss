@@ -131,8 +131,8 @@ QTreeView::indicator:unchecked:disabled {
    marks the current row with a short accent bar left of the row, which looks
    like a misplaced check box next to a mandatory component. */
 QTreeView::item:selected {
-    background: #1f4d49;
-    color: #e6edef;
+    background: #009688;
+    color: #ffffff;
 }
 
 QGroupBox {
