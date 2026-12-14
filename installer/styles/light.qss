@@ -107,6 +107,21 @@ QTreeView, QListView, QTableView {
     selection-color: #ffffff;
 }
 
+/* Check boxes of the component tree. The Windows 11 style does not draw an
+   unchecked item indicator under a style sheet, so the empty box is styled here;
+   the checked and partially checked states keep the native drawing. */
+QTreeView::indicator:unchecked {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #5a6b70;
+    border-radius: 3px;
+    background: #ffffff;
+}
+
+QTreeView::indicator:unchecked:disabled {
+    border: 1px solid #c3ccce;
+}
+
 QGroupBox {
     border: 1px solid #d5dcde;
     border-radius: 4px;
