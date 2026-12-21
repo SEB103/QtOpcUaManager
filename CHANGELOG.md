@@ -19,6 +19,8 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-21
+
 ### Fixed
 - **Static twin**: children are served in the source's browse order (the declaration order
   on CODESYS) instead of the snapshot file's alphabetical browse-path order. The twin report
@@ -494,6 +496,7 @@ built-in server studio.
   `packaging/product.json`; installed-vs-portable data locations are handled by
   `AppPaths`.
 
+[1.7.3]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.3
 [1.7.2]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.2
 [1.7.1]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.1
 [1.7.0]: https://github.com/SEB103/QtOpcUaManager/releases/tag/v1.7.0
