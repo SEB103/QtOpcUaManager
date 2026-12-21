@@ -837,20 +837,13 @@ int elementCount(const TwinNode &node)
 QList<qsizetype> memberIndices(const TwinModel &model, const QString &nodeId)
 {
     QList<qsizetype> members;
-    for (const qsizetype index : model.childrenOf(nodeId)) {
+    for (const qsizetype index : model.orderedChildren(nodeId)) {
         const TwinNode &child = model.nodes.at(index);
         if (child.nodeClass != 2 || child.referenceTypeId == kHasProperty
             || child.typeDefinitionId == kPropertyType)
             continue;
         members.append(index);
     }
-    std::stable_sort(members.begin(), members.end(), [&model](qsizetype a, qsizetype b) {
-        const int left = model.nodes.at(a).browseIndex;
-        const int right = model.nodes.at(b).browseIndex;
-        if (left < 0 || right < 0)
-            return left >= 0 && right < 0;
-        return left < right;
-    });
     return members;
 }
 

@@ -30,6 +30,59 @@ QString typeName(const TwinModel &model, const QString &typeId)
     return name.isEmpty() ? typeId : name;
 }
 
+/*!
+ * \internal
+ * \brief Returns the number of captured nodes of \a model without a browse index.
+ *
+ * The root has no siblings, so it never needs one. Snapshots of format 1 and
+ * template copies of the Fast profile carry no index.
+ */
+qsizetype nodesWithoutBrowseIndex(const TwinModel &model)
+{
+    return std::count_if(model.nodes.cbegin(), model.nodes.cend(), [&model](const TwinNode &node) {
+        return node.browseIndex < 0 && node.nodeId != model.rootNodeId;
+    });
+}
+
+/*!
+ * \internal
+ * \brief Counts the parents of \a model whose browse order open62541 cannot reproduce.
+ * \param model The twin model.
+ * \param beyondArray Receives the parents with more than 16 children of one reference type.
+ * \param interleaved Receives the parents whose children alternate between reference types.
+ *
+ * open62541 keeps the references of a node per reference type, the types in
+ * the order their first reference was added. Up to 16 references of one type
+ * are kept in the order they were added; above that they are ordered by the
+ * target's NodeId hash. Browse returns them type by type in that order, so
+ * the source's order is kept only when the children of each type are at most
+ * 16 and every type's children are contiguous in the browse order.
+ */
+void countUnreproducibleOrders(const TwinModel &model, qsizetype *beyondArray, qsizetype *interleaved)
+{
+    constexpr int kArrayLimit = 16;
+    *beyondArray = 0;
+    *interleaved = 0;
+    for (auto it = model.children.cbegin(); it != model.children.cend(); ++it) {
+        QHash<QString, int> perReferenceType;
+        QStringList runs;
+        bool alternates = false;
+        for (const qsizetype child : model.orderedChildren(it.key())) {
+            const QString &referenceType = model.nodes.at(child).referenceTypeId;
+            ++perReferenceType[referenceType];
+            if (runs.isEmpty() || runs.constLast() != referenceType) {
+                alternates = alternates || runs.contains(referenceType);
+                runs.append(referenceType);
+            }
+        }
+        if (std::any_of(perReferenceType.cbegin(), perReferenceType.cend(),
+                        [](int count) { return count > kArrayLimit; }))
+            ++*beyondArray;
+        if (alternates)
+            ++*interleaved;
+    }
+}
+
 } // namespace
 
 /*!
@@ -62,8 +115,28 @@ ServerProject::ProjectData makeTwinProject(const QString &snapshotPath, const Tw
  */
 QStringList knownSimplifications(const TwinModel &model)
 {
-    QStringList list = {
-        QStringLiteral("browse order of children may differ from the source"),
+    QStringList list;
+    if (const qsizetype unordered = nodesWithoutBrowseIndex(model); unordered > 0) {
+        list.append(QStringLiteral("%1 node(s) have no captured browse index; they are served after "
+                                   "their indexed siblings, in browse-path order")
+                        .arg(unordered));
+    }
+    qsizetype large = 0;
+    qsizetype interleaved = 0;
+    countUnreproducibleOrders(model, &large, &interleaved);
+    if (large > 0) {
+        list.append(QStringLiteral("%1 node(s) have more than 16 children of one reference type; "
+                                   "the server serves those children in its own order, not the "
+                                   "source's browse order")
+                        .arg(large));
+    }
+    if (interleaved > 0) {
+        list.append(QStringLiteral("%1 node(s) alternate between reference types among their "
+                                   "children; the server lists those children grouped by "
+                                   "reference type")
+                        .arg(interleaved));
+    }
+    list += {
         QStringLiteral("STRING(n) capacity and enumeration ranges are not enforced"),
         QStringLiteral("per-attribute errors of the source are not reproduced"),
         QStringLiteral("Description and MinimumSamplingInterval are not captured"),

@@ -40,6 +40,13 @@ QJsonValue valueToJson(const QVariant &value);
 /** Returns the essentials of the node at \a index: names, ids, path, type and access. */
 QJsonObject nodeSummary(const Twin::TwinModel &model, qsizetype index);
 
+/**
+ * Returns "browse" when the children of the node at \a index are listed in the
+ * server's browse order, or "file" when some lack a captured browse index and
+ * follow in browse-path order instead.
+ */
+QString childOrder(const Twin::TwinModel &model, qsizetype index);
+
 /** Returns the children of the node at \a index in browse order, nested up to \a depth levels. */
 QJsonArray browseChildren(const Twin::TwinModel &model, qsizetype index, int depth, int limit,
                           bool *truncated);

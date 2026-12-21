@@ -23,8 +23,10 @@
     \c typeDefinition, \c variable.dataType.nodeId, \c variable.valueRank,
     \c variable.arrayDimensions, \c variable.accessLevel,
     \c variable.userAccessLevel, \c variable.value.variantType and
-    \c variable.value.data (only when both sides carry \c data), and
-    \c attributeErrors. Browse paths, timestamps and DataType names are not
+    \c variable.value.data (only when both sides carry \c data),
+    \c browseIndex (only when both sides carry it, so snapshots of format
+    version 1 and template copies stay comparable), and \c attributeErrors.
+    Browse paths, timestamps and DataType names are not
     compared: paths follow from the parents, timestamps change with every
     read, and names follow from the DataType ids.
 
@@ -195,6 +197,11 @@ QList<SnapshotFieldDiff> differences(const QJsonObject &left, const QStringList 
         if (a != b)
             result.append({name, a, b});
     }
+    // The position among the siblings is compared only when both sides captured it.
+    const QJsonValue leftIndex = left.value(QStringLiteral("browseIndex"));
+    const QJsonValue rightIndex = right.value(QStringLiteral("browseIndex"));
+    if (!leftIndex.isUndefined() && !rightIndex.isUndefined() && leftIndex != rightIndex)
+        result.append({QStringLiteral("browseIndex"), leftIndex, rightIndex});
     // A value is compared only when both sides read one.
     const QJsonValue leftData = member(left, QStringLiteral("variable.value.data"));
     const QJsonValue rightData = member(right, QStringLiteral("variable.value.data"));

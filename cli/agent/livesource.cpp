@@ -1163,6 +1163,7 @@ void LiveSource::answerBrowse(const QString &nodeId, int depth, int limit, const
     const QJsonArray children = browseChildren(m_cache, index, depth, limit, &truncated);
     done({{QStringLiteral("source"), name()},
           {QStringLiteral("node"), nodeSummary(m_cache, index)},
+          {QStringLiteral("order"), childOrder(m_cache, index)},
           {QStringLiteral("children"), children},
           {QStringLiteral("truncated"), truncated}},
          {}, {});

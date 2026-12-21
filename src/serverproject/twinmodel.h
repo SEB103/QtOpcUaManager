@@ -157,6 +157,13 @@ struct TwinModel
     qsizetype indexOf(const QString &nodeId) const;
     /** Returns the indices of the nodes whose parent is \a nodeId. */
     QList<qsizetype> childrenOf(const QString &nodeId) const;
+    /**
+     * Returns the children of \a nodeId in the server's browse order; children
+     * without a browse index follow in the order of nodes.
+     */
+    QList<qsizetype> orderedChildren(const QString &nodeId) const;
+    /** Returns whether every child of \a nodeId carries a browse index. */
+    bool hasBrowseOrder(const QString &nodeId) const;
 
     /** Node id -> index, filled by parseModel(). */
     QHash<QString, qsizetype> index;

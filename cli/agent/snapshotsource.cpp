@@ -256,6 +256,7 @@ void SnapshotSource::browse(const QString &ref, int depth, int limit, CancelToke
     const QJsonArray children = browseChildren(m_model, index, depth, limit, &truncated);
     reply({{QStringLiteral("source"), name()},
            {QStringLiteral("node"), nodeSummary(m_model, index)},
+           {QStringLiteral("order"), childOrder(m_model, index)},
            {QStringLiteral("children"), children},
            {QStringLiteral("truncated"), truncated}},
           {}, {});

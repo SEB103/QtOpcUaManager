@@ -356,7 +356,9 @@ QList<ToolDefinition> definitions()
          schema({{QStringLiteral("source"), sourceProperty()}})},
         {QStringLiteral("browse"), QStringLiteral("Browse children"),
          QStringLiteral("Children of a node in browse order with class, NodeId, DataType, type "
-                        "definition, access and array shape."),
+                        "definition, access and array shape. order is \"browse\" when the listed "
+                        "order is the server's, \"file\" when some children have no captured "
+                        "position (older snapshots) and follow by name instead."),
          schema({{QStringLiteral("source"), sourceProperty()},
                  {QStringLiteral("node"), node},
                  {QStringLiteral("depth"), depth},

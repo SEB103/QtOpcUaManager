@@ -52,6 +52,9 @@ private slots:
     /*! A dictionary that one side also captured as a node is matched once. */
     void dictionaryAlsoCapturedAsNode();
 
+    /*! A changed browse position is reported; a position missing on one side is not compared. */
+    void comparesBrowseIndexOnlyWhenBothHaveIt();
+
 private:
     /*! Returns a dictionary and its description in namespace \a ns, as the member lists them. */
     static QJsonArray dictionaries(int ns, const QString &data, const QStringList &descriptionOf);
@@ -380,6 +383,28 @@ void SnapshotDiffTest::dictionaryAlsoCapturedAsNode()
     const LoadedSnapshot changed = withDictionaries(
         snapshot(uris, {}), dictionaries(1, QStringLiteral("Ag=="), {QStringLiteral("ns=1;i=7")}));
     QCOMPARE(diffSnapshots(whole, changed).changed.size(), 1);
+}
+
+void SnapshotDiffTest::comparesBrowseIndexOnlyWhenBothHaveIt()
+{
+    const QStringList uris{QStringLiteral("http://opcfoundation.org/UA/"), QStringLiteral("urn:a")};
+    const QJsonObject plain = variable(QStringLiteral("ns=1;s=X"), QStringLiteral("X"), QStringLiteral("i=6"));
+    QJsonObject first = plain;
+    first.insert(QStringLiteral("browseIndex"), 0);
+    QJsonObject third = plain;
+    third.insert(QStringLiteral("browseIndex"), 2);
+
+    QVERIFY(diffSnapshots(snapshot(uris, {first}), snapshot(uris, {first})).changed.isEmpty());
+    // Format version 1 and template copies carry no position: nothing to compare.
+    QVERIFY(diffSnapshots(snapshot(uris, {first}), snapshot(uris, {plain})).changed.isEmpty());
+    QVERIFY(diffSnapshots(snapshot(uris, {plain}), snapshot(uris, {third})).changed.isEmpty());
+
+    const SnapshotDiffResult diff = diffSnapshots(snapshot(uris, {first}), snapshot(uris, {third}));
+    QCOMPARE(diff.changed.size(), 1);
+    QCOMPARE(diff.changed.first().fields.size(), 1);
+    QCOMPARE(diff.changed.first().fields.first().field, QStringLiteral("browseIndex"));
+    QCOMPARE(diff.changed.first().fields.first().left, QJsonValue(0));
+    QCOMPARE(diff.changed.first().fields.first().right, QJsonValue(2));
 }
 
 QTEST_GUILESS_MAIN(SnapshotDiffTest)

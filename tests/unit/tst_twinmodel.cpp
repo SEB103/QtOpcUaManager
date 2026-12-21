@@ -3,6 +3,8 @@
 
 #include <QtTest>
 
+#include <algorithm>
+
 #include "serverproject/twinmodel.h"
 #include "serverproject/twinproject.h"
 #include "twintestdocument.h"
@@ -33,6 +35,10 @@ private slots:
     void parsesTypeDictionaries();
     /*! What is missing of the type dictionaries is named as a simplification. */
     void namesMissingDictionaries();
+    /*! Children come in browse order, those without an index after, in file order. */
+    void ordersChildrenByBrowseIndex();
+    /*! The browse-order simplifications are named only when they apply, with counts. */
+    void namesBrowseOrderSimplifications();
 };
 
 void TwinModelTest::parsesNodesAndNamespaces()
@@ -294,6 +300,100 @@ void TwinModelTest::namesMissingDictionaries()
     QVERIFY(Twin::parseModel(TwinTest::document(referenced), &model, &error));
     QVERIFY(!model.hasTypeDictionaries);
     QVERIFY(!Twin::knownSimplifications(model).contains(missing));
+}
+
+/*!
+ * \internal
+ * \brief Returns a model whose root has the children \a names with \a indexes, in that file order.
+ *
+ * An index below 0 leaves the child without a browse index.
+ */
+static Twin::TwinModel childrenModel(const QStringList &names, const QList<int> &indexes)
+{
+    const QString rootId = QStringLiteral("ns=2;s=Root");
+    QJsonArray nodes{variable(rootId, QString(), QStringLiteral("Root"), QStringLiteral("ns=0;i=6"), -1,
+                              value(0, QStringLiteral("Int32")))};
+    for (qsizetype i = 0; i < names.size(); ++i) {
+        nodes.append(variable(QStringLiteral("ns=2;s=Root.") + names.at(i), rootId, names.at(i),
+                              QStringLiteral("ns=0;i=6"), indexes.at(i), value(1, QStringLiteral("Int32"))));
+    }
+    Twin::TwinModel model;
+    QString error;
+    if (!Twin::parseModel(TwinTest::document(nodes), &model, &error))
+        qWarning("%s", qPrintable(error));
+    return model;
+}
+
+/*!
+ * \internal
+ * \brief Returns the BrowseNames of \a indices of \a model.
+ */
+static QStringList namesOf(const Twin::TwinModel &model, const QList<qsizetype> &indices)
+{
+    QStringList names;
+    for (const qsizetype index : indices)
+        names.append(model.nodes.at(index).browseName);
+    return names;
+}
+
+void TwinModelTest::ordersChildrenByBrowseIndex()
+{
+    const QString rootId = QStringLiteral("ns=2;s=Root");
+
+    // The file lists siblings by name; the server declared them in reverse.
+    const Twin::TwinModel reversed =
+        childrenModel({QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")}, {2, 1, 0});
+    QCOMPARE(namesOf(reversed, reversed.orderedChildren(rootId)),
+             (QStringList{QStringLiteral("c"), QStringLiteral("b"), QStringLiteral("a")}));
+    QVERIFY(reversed.hasBrowseOrder(rootId));
+
+    // Children without an index follow the indexed ones in file order; ties keep file order.
+    const Twin::TwinModel mixed = childrenModel(
+        {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c"), QStringLiteral("d"),
+         QStringLiteral("e"), QStringLiteral("f")},
+        {2, -1, 0, 1, -1, 1});
+    QCOMPARE(namesOf(mixed, mixed.orderedChildren(rootId)),
+             (QStringList{QStringLiteral("c"), QStringLiteral("d"), QStringLiteral("f"),
+                          QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("e")}));
+    QVERIFY(!mixed.hasBrowseOrder(rootId));
+
+    // A leaf has no order to doubt.
+    QVERIFY(mixed.orderedChildren(QStringLiteral("ns=2;s=Root.a")).isEmpty());
+    QVERIFY(mixed.hasBrowseOrder(QStringLiteral("ns=2;s=Root.a")));
+}
+
+void TwinModelTest::namesBrowseOrderSimplifications()
+{
+    const auto containsStart = [](const QStringList &list, const QString &start) {
+        return std::any_of(list.cbegin(), list.cend(),
+                           [&start](const QString &entry) { return entry.startsWith(start); });
+    };
+    const QString unindexed = QStringLiteral("2 node(s) have no captured browse index");
+    const QString beyond = QStringLiteral("1 node(s) have more than 16 children of one reference type");
+
+    const QStringList ordered = Twin::knownSimplifications(
+        childrenModel({QStringLiteral("a"), QStringLiteral("b")}, {1, 0}));
+    QVERIFY(!containsStart(ordered, QStringLiteral("browse order")));
+    QVERIFY(!ordered.join(QLatin1Char('\n')).contains(QStringLiteral("browse index")));
+    QVERIFY(!ordered.join(QLatin1Char('\n')).contains(QStringLiteral("more than 16 children")));
+
+    QVERIFY(containsStart(Twin::knownSimplifications(childrenModel(
+                              {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")},
+                              {0, -1, -1})),
+                          unindexed));
+
+    QStringList names;
+    QList<int> indexes;
+    for (int i = 0; i < 17; ++i) {
+        names.append(QStringLiteral("m%1").arg(i, 2, 10, QLatin1Char('0')));
+        indexes.append(i);
+    }
+    QVERIFY(containsStart(Twin::knownSimplifications(childrenModel(names, indexes)), beyond));
+    names.removeLast();
+    indexes.removeLast();
+    QVERIFY(!Twin::knownSimplifications(childrenModel(names, indexes))
+                 .join(QLatin1Char('\n'))
+                 .contains(QStringLiteral("more than 16 children")));
 }
 
 QTEST_GUILESS_MAIN(TwinModelTest)

@@ -22,28 +22,6 @@ bool isProperty(const Twin::TwinNode &node)
 
 /*!
  * \internal
- * \brief Returns the indices of the children of \a nodeId in browse order.
- * \param model The model.
- * \param nodeId Parent NodeId.
- *
- * Children with a captured browseIndex come first in that order; the others
- * follow in the order the model holds them.
- */
-QList<qsizetype> orderedChildren(const Twin::TwinModel &model, const QString &nodeId)
-{
-    QList<qsizetype> children = model.childrenOf(nodeId);
-    std::stable_sort(children.begin(), children.end(), [&model](qsizetype a, qsizetype b) {
-        const int left = model.nodes.at(a).browseIndex;
-        const int right = model.nodes.at(b).browseIndex;
-        if ((left < 0) != (right < 0))
-            return left >= 0;
-        return left < right;
-    });
-    return children;
-}
-
-/*!
- * \internal
  * \brief Returns the case-insensitive, anchored expression of the glob \a pattern.
  * \param pattern Glob where '*' matches any text and '?' one character; every
  *        other character, brackets included, is literal.
@@ -115,7 +93,7 @@ qsizetype indexOfAnySpelling(const Twin::TwinModel &model, const QString &nodeId
  */
 qsizetype childNamed(const Twin::TwinModel &model, const QString &parentId, const QString &name)
 {
-    for (const qsizetype child : orderedChildren(model, parentId)) {
+    for (const qsizetype child : model.orderedChildren(parentId)) {
         if (model.nodes.at(child).browseName == name)
             return child;
     }
@@ -241,7 +219,7 @@ QJsonArray collectChildren(const Twin::TwinModel &model, qsizetype index, int de
                            bool *truncated)
 {
     QJsonArray out;
-    for (const qsizetype child : orderedChildren(model, model.nodes.at(index).nodeId)) {
+    for (const qsizetype child : model.orderedChildren(model.nodes.at(index).nodeId)) {
         if (*budget <= 0) {
             *truncated = true;
             break;
@@ -256,9 +234,11 @@ QJsonArray collectChildren(const Twin::TwinModel &model, qsizetype index, int de
             entry.insert(QStringLiteral("childCount"), QJsonValue::Null);
         else
             entry.insert(QStringLiteral("childCount"), int(grandChildren.size()));
-        if (depth > 1 && !grandChildren.isEmpty())
+        if (depth > 1 && !grandChildren.isEmpty()) {
+            entry.insert(QStringLiteral("order"), childOrder(model, child));
             entry.insert(QStringLiteral("children"),
                          collectChildren(model, child, depth - 1, budget, truncated));
+        }
         out.append(entry);
     }
     return out;
@@ -516,6 +496,22 @@ QJsonObject nodeSummary(const Twin::TwinModel &model, qsizetype index)
 }
 
 /*!
+ * \brief Returns where the order of the children of the node at \a index comes from.
+ * \param model The model.
+ * \param index Parent node.
+ *
+ * "browse" when every child carries the browse index the server gave it, so
+ * the listed order is the server's; "file" when some child has none (snapshots
+ * of format version 1, template copies of the Fast profile): those children
+ * follow in browse-path order, which must not be taken for the server's order.
+ */
+QString childOrder(const Twin::TwinModel &model, qsizetype index)
+{
+    return model.hasBrowseOrder(model.nodes.at(index).nodeId) ? QStringLiteral("browse")
+                                                               : QStringLiteral("file");
+}
+
+/*!
  * \brief Returns the children of the node at \a index in browse order.
  * \param model The model.
  * \param index Parent node.
@@ -525,7 +521,7 @@ QJsonObject nodeSummary(const Twin::TwinModel &model, qsizetype index)
  *
  * Every entry is a nodeSummary() with \c browseIndex (when known) and
  * \c childCount, which is null when the child itself was never browsed;
- * nested levels are in \c children.
+ * nested levels are in \c children, with their childOrder() in \c order.
  */
 QJsonArray browseChildren(const Twin::TwinModel &model, qsizetype index, int depth, int limit,
                           bool *truncated)
@@ -570,7 +566,7 @@ FindResult findNodes(const Twin::TwinModel &model, qsizetype rootIndex, const Fi
             else
                 result.truncated = true;
         }
-        const QList<qsizetype> children = orderedChildren(model, node.nodeId);
+        const QList<qsizetype> children = model.orderedChildren(node.nodeId);
         for (auto it = children.crbegin(); it != children.crend(); ++it)
             stack.append(*it);
     }
@@ -583,7 +579,8 @@ FindResult findNodes(const Twin::TwinModel &model, qsizetype rootIndex, const Fi
  * \param index A node of the model.
  *
  * Adds to nodeSummary() the parent, the reference from it, the browse
- * position, attribute errors, the child count, the variable children
+ * position, attribute errors, the child count, the childOrder() of the
+ * children (\c order, when there are any), the variable children
  * (\c members, without properties), the properties by name and the captured
  * value.
  */
@@ -603,8 +600,10 @@ QJsonObject describeNode(const Twin::TwinModel &model, qsizetype index)
     if (!node.browseComplete)
         description.insert(QStringLiteral("browseComplete"), false);
 
-    const QList<qsizetype> children = orderedChildren(model, node.nodeId);
+    const QList<qsizetype> children = model.orderedChildren(node.nodeId);
     description.insert(QStringLiteral("childCount"), int(children.size()));
+    if (!children.isEmpty())
+        description.insert(QStringLiteral("order"), childOrder(model, index));
     QJsonArray members;
     QJsonArray properties;
     for (const qsizetype child : children) {

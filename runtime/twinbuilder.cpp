@@ -759,10 +759,34 @@ bool TwinRuntime::build(UA_Server *server, const Twin::TwinModel &model, TwinRep
         dictionaryNodes.insert(node.nodeId, &node);
     QList<const Twin::TwinNode *> nodes;
     QSet<QString> nodeIds;
-    for (const Twin::TwinNode &node : model.nodes) {
+    const auto appendCaptured = [&](const Twin::TwinNode &node) {
         const Twin::TwinNode *dictionaryNode = dictionaryNodes.value(node.nodeId);
         nodes.append(dictionaryNode && dictionaryNode->hasValue ? dictionaryNode : &node);
         nodeIds.insert(node.nodeId);
+    };
+    // The snapshot file lists its nodes by browse path. open62541 serves the
+    // children of a node in the order their references were added (up to 16
+    // per reference type), so the nodes are added in a pre-order walk from the
+    // root along the captured browse order. Nodes the walk does not reach
+    // follow in the file's order.
+    QList<bool> reached(model.nodes.size(), false);
+    QList<qsizetype> walk;
+    const qsizetype rootIndex = model.indexOf(model.rootNodeId);
+    if (rootIndex >= 0)
+        walk.append(rootIndex);
+    while (!walk.isEmpty()) {
+        const qsizetype index = walk.takeLast();
+        if (reached.at(index))
+            continue;
+        reached[index] = true;
+        appendCaptured(model.nodes.at(index));
+        const QList<qsizetype> children = model.orderedChildren(model.nodes.at(index).nodeId);
+        for (auto it = children.crbegin(); it != children.crend(); ++it)
+            walk.append(*it);
+    }
+    for (qsizetype i = 0; i < model.nodes.size(); ++i) {
+        if (!reached.at(i))
+            appendCaptured(model.nodes.at(i));
     }
     for (const Twin::TwinNode &node : model.dictionaryNodes) {
         if (nodeIds.contains(node.nodeId))

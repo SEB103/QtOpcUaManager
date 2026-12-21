@@ -248,6 +248,42 @@ QList<qsizetype> TwinModel::childrenOf(const QString &nodeId) const
 }
 
 /*!
+ * \brief Returns the children of \a nodeId in the server's browse order.
+ * \param nodeId NodeId of the parent.
+ *
+ * Children with a captured browse index come first, by that index. Children
+ * without one (format 1 snapshots, template copies of the Fast profile) follow
+ * in the order of nodes, which is the snapshot file's browse-path order; that
+ * order is not the server's and hasBrowseOrder() tells the two cases apart.
+ * The sort is stable, so equal indices keep the order of nodes as well.
+ */
+QList<qsizetype> TwinModel::orderedChildren(const QString &nodeId) const
+{
+    QList<qsizetype> ordered = childrenOf(nodeId);
+    std::stable_sort(ordered.begin(), ordered.end(), [this](qsizetype a, qsizetype b) {
+        const int left = nodes.at(a).browseIndex;
+        const int right = nodes.at(b).browseIndex;
+        if ((left < 0) != (right < 0))
+            return left >= 0;
+        return left < right;
+    });
+    return ordered;
+}
+
+/*!
+ * \brief Returns whether every child of \a nodeId carries a browse index.
+ * \param nodeId NodeId of the parent.
+ *
+ * True as well when the node has no children: there is no order to doubt.
+ */
+bool TwinModel::hasBrowseOrder(const QString &nodeId) const
+{
+    const QList<qsizetype> list = childrenOf(nodeId);
+    return std::all_of(list.cbegin(), list.cend(),
+                       [this](qsizetype child) { return nodes.at(child).browseIndex >= 0; });
+}
+
+/*!
  * \brief Reads the snapshot file \a snapshotPath into \a model.
  * \param snapshotPath Path of a \c{*.uasnapshot.json} file.
  * \param model Receives the twin model.

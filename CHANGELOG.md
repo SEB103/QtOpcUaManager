@@ -19,6 +19,22 @@ update repository. To cut a release, bump that single field, then rebuild and ru
 
 ## [Unreleased]
 
+### Fixed
+- **Static twin**: children are served in the source's browse order (the declaration order
+  on CODESYS) instead of the snapshot file's alphabetical browse-path order. The twin report
+  names, with counts, the nodes whose order cannot be reproduced: nodes without a captured
+  browse position (snapshots of format 1, template copies of the *Fast* strategy), parents
+  with more than 16 children of one reference type (open62541 orders those by NodeId hash)
+  and parents whose children alternate between reference types.
+
+### Changed
+- **Snapshot diff** compares `browseIndex` when both snapshots carry it, so a changed child
+  order is reported. Diffs of a PLC against a twin built by an older version therefore list
+  order changes.
+- **Assistant tools**: `browse` and `describe_node` answer `order`: `"browse"` when the
+  children are listed in the server's order, `"file"` when some have no captured position and
+  follow by browse path instead.
+
 ## [1.7.2] - 2026-12-14
 
 ### Changed

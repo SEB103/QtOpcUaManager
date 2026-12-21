@@ -149,6 +149,8 @@ private slots:
     void browseUnbrowsedChildCountIsNull();
     /*! Merging a shallower piece keeps the browsed state of a node browsed before. */
     void mergeKeepsBrowsedState();
+    /*! The answers say whether the children are in the server's order or in file order. */
+    void reportsWhereTheChildOrderComesFrom();
 };
 
 void NodeQueriesTest::resolvesAllThreeForms()
@@ -358,6 +360,33 @@ void NodeQueriesTest::mergeKeepsBrowsedState()
     mergeModel(&cache, piece);
     QVERIFY(cache.nodes.at(cache.indexOf(kAfb)).browseComplete);
     QCOMPARE(cache.childrenOf(kAfb).size(), 1);
+}
+
+void NodeQueriesTest::reportsWhereTheChildOrderComesFrom()
+{
+    const Twin::TwinModel m = model();
+    QCOMPARE(childOrder(m, m.indexOf(kV)), QStringLiteral("browse"));
+    QCOMPARE(describeNode(m, m.indexOf(kPanel)).value(QStringLiteral("order")).toString(),
+             QStringLiteral("browse"));
+    QVERIFY(!describeNode(m, m.indexOf(kCount)).contains(QStringLiteral("order")));
+    bool truncated = false;
+    const QJsonArray nested = browseChildren(m, m.indexOf(kV), 2, 100, &truncated);
+    QCOMPARE(nested.first().toObject().value(QStringLiteral("order")).toString(),
+             QStringLiteral("browse"));
+
+    // A format 1 snapshot carries no browse index: the order is the file's.
+    const QString rootId = QStringLiteral("ns=2;s=Root");
+    Twin::TwinModel old;
+    QString error;
+    QVERIFY2(Twin::parseModel(
+                 TwinTest::document({object(rootId, QString(), QStringLiteral("Root"), -1),
+                                     object(QStringLiteral("ns=2;s=Root.b"), rootId, QStringLiteral("b"), -1),
+                                     object(QStringLiteral("ns=2;s=Root.a"), rootId, QStringLiteral("a"), -1)}),
+                 &old, &error),
+             qPrintable(error));
+    QCOMPARE(childOrder(old, old.indexOf(rootId)), QStringLiteral("file"));
+    QCOMPARE(describeNode(old, old.indexOf(rootId)).value(QStringLiteral("order")).toString(),
+             QStringLiteral("file"));
 }
 
 QTEST_GUILESS_MAIN(NodeQueriesTest)

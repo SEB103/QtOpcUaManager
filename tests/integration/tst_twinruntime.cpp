@@ -26,10 +26,13 @@
 #include <QOpcUaProvider>
 #include <QOpcUaReferenceDescription>
 
+#include <open62541/client.h>
+#include <open62541/client_config_default.h>
 #include <open62541/plugin/log_stdout.h>
 #include <open62541/server.h>
 #include <open62541/server_config_default.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -179,6 +182,8 @@ private slots:
         simplifications (the M3 acceptance check).
     */
     void twinSnapshotDiffsOnlyBySimplifications();
+    /*! Children are served in the source's browse order, also in pages of BrowseNext. */
+    void servesChildrenInBrowseOrder();
 
     void cleanupTestCase();
 
@@ -197,6 +202,12 @@ private:
     /*! Returns the targets of the \a referenceTypeId references of \a nodeId, subtypes included. */
     QStringList browseTargets(QOpcUaClient *client, const QString &nodeId,
                               const QString &referenceTypeId);
+    /*!
+        Browses the Object and Variable children of \a nodeId on \a port with
+        \a maxReferences per Browse/BrowseNext page; returns the targets in the
+        order received, or an empty list on failure.
+    */
+    static QStringList browseInPages(quint16 port, const QString &nodeId, quint32 maxReferences);
     /*! Returns the document of the fixture's snapshot. */
     QJsonObject snapshotDocument() const;
     /*!
@@ -273,6 +284,74 @@ QStringList TwinRuntimeTest::browseTargets(QOpcUaClient *client, const QString &
          spy.takeFirst().at(0).value<QList<QOpcUaReferenceDescription>>())
         targets.append(reference.targetNodeId().nodeId());
     return targets;
+}
+
+QStringList TwinRuntimeTest::browseInPages(quint16 port, const QString &nodeId, quint32 maxReferences)
+{
+    UA_Client *client = UA_Client_new();
+    UA_ClientConfig_setDefault(UA_Client_getConfig(client));
+    const QByteArray url = QStringLiteral("opc.tcp://127.0.0.1:%1").arg(port).toUtf8();
+    if (UA_Client_connect(client, url.constData()) != UA_STATUSCODE_GOOD) {
+        UA_Client_delete(client);
+        return {};
+    }
+    const QByteArray id = nodeId.toUtf8();
+    UA_BrowseDescription description;
+    UA_BrowseDescription_init(&description);
+    UA_NodeId_parse(&description.nodeId, UA_STRING(const_cast<char *>(id.constData())));
+    description.browseDirection = UA_BROWSEDIRECTION_FORWARD;
+    description.referenceTypeId = UA_NODEID_NUMERIC(0, UA_NS0ID_HIERARCHICALREFERENCES);
+    description.includeSubtypes = true;
+    description.nodeClassMask = UA_NODECLASS_OBJECT | UA_NODECLASS_VARIABLE;
+    description.resultMask = UA_BROWSERESULTMASK_ALL;
+    UA_BrowseRequest request;
+    UA_BrowseRequest_init(&request);
+    request.requestedMaxReferencesPerNode = maxReferences;
+    request.nodesToBrowse = &description;
+    request.nodesToBrowseSize = 1;
+
+    QStringList targets;
+    UA_ByteString continuation = UA_BYTESTRING_NULL;
+    bool ok = true;
+    // Appends the targets of one page and keeps its continuation point.
+    const auto collect = [&](const UA_BrowseResult &result) {
+        if (result.statusCode != UA_STATUSCODE_GOOD) {
+            ok = false;
+            return;
+        }
+        for (size_t i = 0; i < result.referencesSize; ++i) {
+            UA_String printed = UA_STRING_NULL;
+            UA_NodeId_print(&result.references[i].nodeId.nodeId, &printed);
+            targets.append(QString::fromUtf8(reinterpret_cast<const char *>(printed.data),
+                                              qsizetype(printed.length)));
+            UA_String_clear(&printed);
+        }
+        UA_ByteString_clear(&continuation);
+        UA_ByteString_copy(&result.continuationPoint, &continuation);
+    };
+    UA_BrowseResponse response = UA_Client_Service_browse(client, request);
+    if (response.resultsSize == 1)
+        collect(response.results[0]);
+    else
+        ok = false;
+    UA_BrowseResponse_clear(&response);
+    for (int page = 0; ok && continuation.length > 0 && page < 1000; ++page) {
+        UA_BrowseNextRequest next;
+        UA_BrowseNextRequest_init(&next);
+        next.continuationPoints = &continuation;
+        next.continuationPointsSize = 1;
+        UA_BrowseNextResponse nextResponse = UA_Client_Service_browseNext(client, next);
+        if (nextResponse.resultsSize == 1)
+            collect(nextResponse.results[0]);
+        else
+            ok = false;
+        UA_BrowseNextResponse_clear(&nextResponse);
+    }
+    UA_ByteString_clear(&continuation);
+    UA_NodeId_clear(&description.nodeId);
+    UA_Client_disconnect(client);
+    UA_Client_delete(client);
+    return ok ? targets : QStringList();
 }
 
 QJsonObject TwinRuntimeTest::snapshotDocument() const
@@ -516,7 +595,8 @@ void TwinRuntimeTest::operationLimitsApplied()
 void TwinRuntimeTest::reportListsSimplifications()
 {
     const QString report = m_twinLines.join(QLatin1Char('\n'));
-    QVERIFY2(report.contains(QStringLiteral("browse order")), qPrintable(report));
+    // Every captured node has its browse position, so the order is reproduced.
+    QVERIFY2(!report.contains(QStringLiteral("no captured browse index")), qPrintable(report));
     QVERIFY2(report.contains(QStringLiteral("whole")), qPrintable(report));
     // The 2-byte enumeration was fitted to the captured body.
     QVERIFY2(report.contains(QStringLiteral("ST_Panel (verified)")), qPrintable(report));
@@ -550,6 +630,8 @@ void TwinRuntimeTest::buildsFromOldSnapshot()
     QProcess runtime;
     QStringList lines;
     QVERIFY2(startRuntime(runtime, project, kOldTwinPort, &lines), "old-snapshot twin not ready");
+    QVERIFY2(lines.join(QLatin1Char('\n')).contains(QStringLiteral("no captured browse index")),
+             qPrintable(lines.join(QLatin1Char('\n'))));
     {
         std::unique_ptr<QOpcUaClient> client = connectTo(kOldTwinPort);
         QVERIFY(client);
@@ -614,6 +696,37 @@ void TwinRuntimeTest::twinSnapshotDiffsOnlyBySimplifications()
         }
     }
     QVERIFY2(defects.isEmpty(), qPrintable(defects.join(QLatin1Char('\n'))));
+}
+
+void TwinRuntimeTest::servesChildrenInBrowseOrder()
+{
+    // The members of Panel as captured, by their position in the source's Browse.
+    QList<std::pair<int, QString>> captured;
+    for (const QJsonValue &value : snapshotDocument().value(QStringLiteral("nodes")).toArray()) {
+        const QJsonObject node = value.toObject();
+        if (node.value(QStringLiteral("parentNodeId")).toString() != kPanel)
+            continue;
+        captured.append({node.value(QStringLiteral("browseIndex")).toInt(-1),
+                         node.value(QStringLiteral("nodeId")).toString()});
+    }
+    std::sort(captured.begin(), captured.end());
+    QStringList expected;
+    for (const auto &[index, nodeId] : captured) {
+        QVERIFY2(index >= 0, qPrintable(nodeId));
+        expected.append(nodeId);
+    }
+    QVERIFY(expected.size() >= 3);
+    // The declaration order is not the order of the names.
+    QVERIFY(expected != [&] {
+        QStringList ids = expected;
+        ids.sort();
+        return ids;
+    }());
+
+    QCOMPARE(browseInPages(kFixturePort, kPanel, 0), expected);
+    QCOMPARE(browseInPages(kTwinPort, kPanel, 0), expected);
+    QCOMPARE(browseInPages(kTwinPort, kPanel, 2), expected);
+    QCOMPARE(browseInPages(kTwinPort, kPanel, 3), expected);
 }
 
 void TwinRuntimeTest::emptyStringsStayEmpty()
